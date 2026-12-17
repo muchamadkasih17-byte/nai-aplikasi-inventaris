@@ -87,6 +87,60 @@ export function saveLocalState(state: AppDataState): void {
   }
 }
 
+const DAILY_CEK_SESSION_KEY = 'nawasena_daily_cek_session_v1';
+
+export interface DailyRoomCheckSession {
+  tanggal: string;
+  petugas: string;
+  drafts: Record<string, RoomGICheck>;
+  skippedRooms: string[];
+  sentRooms: string[];
+}
+
+export function loadDailyCekSession(): DailyRoomCheckSession {
+  const today = todayISO();
+  const empty: DailyRoomCheckSession = {
+    tanggal: today,
+    petugas: '',
+    drafts: {},
+    skippedRooms: [],
+    sentRooms: [],
+  };
+  try {
+    const raw = localStorage.getItem(DAILY_CEK_SESSION_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<DailyRoomCheckSession>;
+    const drafts =
+      parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {};
+    const hasPendingDrafts = Object.keys(drafts).length > 0;
+
+    // Jika sudah ganti hari dan tidak ada draft tertunda dari kemarin, mulai sesi baru untuk hari ini
+    if (parsed.tanggal && parsed.tanggal !== today && !hasPendingDrafts) {
+      return empty;
+    }
+
+    return {
+      tanggal: parsed.tanggal || today,
+      petugas: typeof parsed.petugas === 'string' ? parsed.petugas : '',
+      drafts,
+      skippedRooms: Array.isArray(parsed.skippedRooms)
+        ? parsed.skippedRooms
+        : [],
+      sentRooms: Array.isArray(parsed.sentRooms) ? parsed.sentRooms : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveDailyCekSession(session: DailyRoomCheckSession): void {
+  try {
+    localStorage.setItem(DAILY_CEK_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Abaikan jika penyimpanan browser penuh
+  }
+}
+
 export function isValidAppsScriptUrl(url: string): boolean {
   return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(
     (url || '').trim()

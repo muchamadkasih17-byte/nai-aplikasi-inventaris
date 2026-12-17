@@ -9,11 +9,9 @@ import {
   BarChart3,
   BedDouble,
   Home,
-  Lock,
   Package,
   PackageCheck,
   Settings,
-  ShieldCheck,
   ShoppingCart,
 } from 'lucide-react';
 import {
@@ -38,6 +36,7 @@ import {
   postToAppsScript,
   pullFromAppsScript,
   saveLocalState,
+  todayISO,
 } from './services/storageService';
 import { FeedbackBanner, FeedbackMessage } from './components/FeedbackBanner';
 import { HomeScreen } from './components/HomeScreen';
@@ -63,7 +62,7 @@ import { AdminPasswordModal } from './components/AdminPasswordModal';
 import { ParsedExternalPayload } from './utils/dataTransfer';
 
 const SCREEN_LABELS: Record<MenuScreen, string> = {
-  home: 'Menu Utama',
+  home: 'Dashboard',
   inventaris: 'Inventaris Total',
   inventaris_form: 'Form Barang',
   room_gi: 'Cek Kamar',
@@ -347,7 +346,7 @@ export default function App() {
   }, [goBack]);
 
   const navigate = (next: MenuScreen) => {
-    if (!isAdmin && (next === 'settings' || next === 'inventaris_form')) {
+    if (!isAdmin && (next === 'inventaris_form' || next === 'data_transfer')) {
       setShowAdminModal(true);
       return;
     }
@@ -414,7 +413,11 @@ export default function App() {
 
   const handleExitAdmin = () => {
     setIsAdmin(false);
-    if (screen === 'settings' || screen === 'inventaris_form') {
+    if (
+      screen === 'settings' ||
+      screen === 'inventaris_form' ||
+      screen === 'data_transfer'
+    ) {
       const rootStack: MenuScreen[] = ['home'];
       historyStackRef.current = rootStack;
       setHistoryStack(rootStack);
@@ -518,6 +521,10 @@ export default function App() {
 
   const handleSyncFromSheet = useCallback(
     async (withFeedback = false): Promise<boolean> => {
+      if (!isAdmin) {
+        setShowAdminModal(true);
+        return false;
+      }
       const res = await pullFromAppsScript(state.appsScriptUrl);
       if (res.ok && res.data) {
         applyRemoteData(res.data);
@@ -542,7 +549,7 @@ export default function App() {
       }
       return false;
     },
-    [applyRemoteData, state.appsScriptUrl]
+    [applyRemoteData, isAdmin, state.appsScriptUrl]
   );
 
   const handleSaveNewRoom = async (
@@ -631,9 +638,25 @@ export default function App() {
 
   const handleAddRoomItemToInventaris = async (
     roomName: string,
-    draft: Omit<InventarisItem, 'id' | 'nomor'>
+    draft: Omit<InventarisItem, 'id' | 'nomor'>,
+    alsoToInventaris = true
   ) => {
-    if (!isAdmin) return;
+    setState((prev) => ({
+      ...prev,
+      rooms: prev.rooms.some((r) => r.toLowerCase() === roomName.toLowerCase())
+        ? prev.rooms
+        : [...prev.rooms, roomName],
+    }));
+
+    if (!isAdmin || !alsoToInventaris) {
+      showFeedback(
+        'success',
+        'BARANG KAMAR DITAMBAHKAN',
+        `"${draft.namaBarang}" masuk ke daftar kamar ${roomName}. Klik SIMPAN CEK KAMAR untuk menyimpan hasil pengecekan.`
+      );
+      return;
+    }
+
     const nextNo =
       state.inventaris.length > 0
         ? Math.max(...state.inventaris.map((i) => i.nomor)) + 1
@@ -647,7 +670,9 @@ export default function App() {
 
     setState((prev) => {
       const existsIdx = prev.inventaris.findIndex(
-        (x) => x.namaBarang.toLowerCase() === newItem.namaBarang.toLowerCase()
+        (x) =>
+          (x.kelompok || '').toLowerCase() === roomName.toLowerCase() &&
+          x.namaBarang.toLowerCase() === newItem.namaBarang.toLowerCase()
       );
       const updated =
         existsIdx >= 0
@@ -669,32 +694,285 @@ export default function App() {
       'success',
       'BARANG KAMAR TERSIMPAN',
       syncRes.synced
-        ? `"${newItem.namaBarang}" (${roomName}) tersimpan sesuai template & masuk ke Google Spreadsheet.`
-        : `"${newItem.namaBarang}" (${roomName}) tersimpan di daftar kamar.`
+        ? `"${newItem.namaBarang}" (${roomName}) tersimpan ke kamar & masuk ke Inventaris Total (Spreadsheet).`
+        : `"${newItem.namaBarang}" (${roomName}) tersimpan di daftar kamar & Inventaris Total.`
     );
   };
 
-  // --- MENU 2: ROOM GI ---
-  const handleSaveRoomGI = async (check: RoomGICheck) => {
+  const handlePromoteRoomsToInventaris = async () => {
+    if (!isAdmin) {
+      setShowAdminModal(true);
+      return;
+    }
+
+    const latestByRoom = new Map<string, RoomGICheck>();
+    state.roomChecks.forEach((chk) => {
+      const key = chk.kamar.trim().toLowerCase();
+      if (!latestByRoom.has(key)) {
+        latestByRoom.set(key, chk);
+      }
+    });
+
+    const candidateItems: Array<{
+      roomName: string;
+      namaBarang: string;
+      qty: number;
+      baik: number;
+      kurang: number;
+      buruk: number;
+      tanggal: string;
+    }> = [];
+
+    latestByRoom.forEach((chk) => {
+      chk.items.forEach((it) => {
+        const qty = Math.max(
+          Number(it.jumlahPasti || 0),
+          Number(it.baik || 0) + Number(it.kurang || 0) + Number(it.buruk || 0)
+        );
+        if (qty > 0) {
+          candidateItems.push({
+            roomName: chk.kamar,
+            namaBarang: it.barang,
+            qty,
+            baik: Number(it.baik || 0),
+            kurang: Number(it.kurang || 0),
+            buruk: Number(it.buruk || 0),
+            tanggal: chk.tanggal || todayISO(),
+          });
+        }
+      });
+    });
+
+    if (state.hasilCekData?.rooms?.length) {
+      state.hasilCekData.rooms.forEach((roomObj) => {
+        const roomName = roomObj.name;
+        if (!roomName || latestByRoom.has(roomName.trim().toLowerCase())) return;
+        Object.entries(roomObj.values || {}).forEach(([barang, rawQty]) => {
+          const qty = Number(rawQty || 0);
+          if (qty > 0) {
+            candidateItems.push({
+              roomName,
+              namaBarang: barang,
+              qty,
+              baik: qty,
+              kurang: 0,
+              buruk: 0,
+              tanggal: todayISO(),
+            });
+          }
+        });
+      });
+    }
+
+    if (candidateItems.length === 0) {
+      showFeedback(
+        'error',
+        'BELUM ADA DATA RUANGAN',
+        'Belum ada barang dengan jumlah terisi di data ruangan. Silakan isi Cek Kamar dulu ya.'
+      );
+      return;
+    }
+
+    let nextNomor =
+      state.inventaris.length > 0
+        ? Math.max(...state.inventaris.map((i) => i.nomor)) + 1
+        : 1;
+    const mergedMap = new Map<string, InventarisItem>(
+      state.inventaris.map((it) => [
+        `${(it.kelompok || '').trim().toLowerCase()}__${it.namaBarang.trim().toLowerCase()}`,
+        it,
+      ])
+    );
+
+    const promotedItems: InventarisItem[] = [];
+    candidateItems.forEach((c, idx) => {
+      const key = `${c.roomName.trim().toLowerCase()}__${c.namaBarang.trim().toLowerCase()}`;
+      const existing = mergedMap.get(key);
+      const nextItem: InventarisItem = {
+        id: existing?.id || `inv_room_${Date.now()}_${idx}`,
+        nomor: existing?.nomor || nextNomor++,
+        kelompok: c.roomName,
+        inspectionDate: c.tanggal,
+        namaBarang: c.namaBarang,
+        stock: c.qty,
+        tanggalMasuk: existing?.tanggalMasuk || c.tanggal,
+        qtyIn: existing?.qtyIn ?? 0,
+        tanggalKeluar: existing?.tanggalKeluar || '',
+        qtyOut: existing?.qtyOut ?? 0,
+        baik: c.baik,
+        kurang: c.kurang,
+        buruk: c.buruk,
+        totalStock: c.qty,
+        customValues: existing?.customValues || {},
+      };
+      mergedMap.set(key, nextItem);
+      promotedItems.push(nextItem);
+    });
+
+    const nextInventaris = Array.from(mergedMap.values());
     setState((prev) => ({
       ...prev,
-      roomChecks: [check, ...prev.roomChecks],
+      inventaris: nextInventaris,
+      lastSyncedAt: new Date().toISOString(),
     }));
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'addCekKamar',
-      check,
-      ...check,
+      action: 'importDataBatch',
+      rooms: state.rooms,
+      inventaris: promotedItems,
+      customColumns: state.customColumns,
     });
 
     showFeedback(
       'success',
-      'BERHASIL DISIMPAN',
+      'BERHASIL SINKRON KE INVENTARIS TOTAL',
       syncRes.synced
-        ? `Hasil cek ${check.kamar} sudah masuk ke Spreadsheet & Menu Hasil Pengecekan.`
-        : `Hasil cek ${check.kamar} sudah tersimpan dan otomatis masuk ke Hasil Pengecekan.`
+        ? `${promotedItems.length} data barang ruangan sudah masuk ke Inventaris Total & Google Spreadsheet.`
+        : `${promotedItems.length} data barang ruangan sudah dimasukkan ke Inventaris Total.`
     );
-    void syncMenuFromApi('hasil_cek');
+  };
+
+  // --- MENU 2: ROOM GI ---
+  const handleSaveRoomChecksBatch = async (
+    checks: RoomGICheck[],
+    alsoSyncToInventaris = false
+  ): Promise<boolean> => {
+    if (checks.length === 0) return false;
+
+    const syncedItems: InventarisItem[] = [];
+
+    setState((prev) => {
+      let nextInventaris = prev.inventaris;
+
+      if (isAdmin && alsoSyncToInventaris) {
+        let nextNomor =
+          prev.inventaris.length > 0
+            ? Math.max(...prev.inventaris.map((i) => i.nomor)) + 1
+            : 1;
+        const map = new Map<string, InventarisItem>(
+          prev.inventaris.map((it) => [
+            `${(it.kelompok || '').trim().toLowerCase()}__${it.namaBarang.trim().toLowerCase()}`,
+            it,
+          ])
+        );
+
+        checks.forEach((check) => {
+          check.items.forEach((it, idx) => {
+            const total = Math.max(
+              Number(it.jumlahPasti || 0),
+              Number(it.baik || 0) +
+                Number(it.kurang || 0) +
+                Number(it.buruk || 0)
+            );
+            if (total <= 0) return;
+
+            const key = `${check.kamar.trim().toLowerCase()}__${it.barang.trim().toLowerCase()}`;
+            const existing = map.get(key);
+            const itemObj: InventarisItem = {
+              id: existing?.id || `inv_gi_${Date.now()}_${syncedItems.length}_${idx}`,
+              nomor: existing?.nomor || nextNomor++,
+              kelompok: check.kamar,
+              inspectionDate: check.tanggal || todayISO(),
+              namaBarang: it.barang,
+              stock: total,
+              tanggalMasuk:
+                existing?.tanggalMasuk || check.tanggal || todayISO(),
+              qtyIn: existing?.qtyIn ?? 0,
+              tanggalKeluar: existing?.tanggalKeluar || '',
+              qtyOut: existing?.qtyOut ?? 0,
+              baik: Number(it.baik || 0),
+              kurang: Number(it.kurang || 0),
+              buruk: Number(it.buruk || 0),
+              totalStock: total,
+              customValues: existing?.customValues || {},
+            };
+            map.set(key, itemObj);
+            syncedItems.push(itemObj);
+          });
+        });
+
+        nextInventaris = Array.from(map.values());
+      }
+
+      // Gantikan entri kamar+periode yang sama bila diperbarui hari ini
+      const incomingKeys = new Set(
+        checks.map(
+          (c) => `${c.kamar.trim().toLowerCase()}__${c.periode.trim()}`
+        )
+      );
+      const filteredExisting = prev.roomChecks.filter(
+        (old) =>
+          !incomingKeys.has(
+            `${old.kamar.trim().toLowerCase()}__${old.periode.trim()}`
+          )
+      );
+
+      return {
+        ...prev,
+        roomChecks: [...checks, ...filteredExisting],
+        inventaris: nextInventaris,
+      };
+    });
+
+    // Kirim sekaligus dalam 1 batch jika didukung, atau fallback per kamar via addCekKamar
+    let allSynced = false;
+    const batchRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'importDataBatch',
+      rooms: checks.map((c) => c.kamar),
+      roomChecks: checks,
+      inventaris:
+        isAdmin && alsoSyncToInventaris && syncedItems.length > 0
+          ? syncedItems
+          : [],
+      customColumns: state.customColumns,
+    });
+
+    if (batchRes.synced) {
+      allSynced = true;
+    } else {
+      let okCount = 0;
+      for (const chk of checks) {
+        const res = await postToAppsScript(state.appsScriptUrl, {
+          action: 'addCekKamar',
+          check: chk,
+          ...chk,
+        });
+        if (res.synced) okCount++;
+      }
+      if (isAdmin && alsoSyncToInventaris && syncedItems.length > 0) {
+        for (const item of syncedItems) {
+          await postToAppsScript(state.appsScriptUrl, {
+            action: 'addBarangBaru',
+            item,
+            ...item,
+            customColumns: state.customColumns,
+          });
+        }
+      }
+      allSynced = okCount === checks.length;
+    }
+
+    const roomListLabel = checks.map((c) => c.kamar).join(', ');
+    if (allSynced) {
+      showFeedback(
+        'success',
+        `${checks.length} KAMAR TERKIRIM KE SPREADSHEET`,
+        `Hasil cek (${roomListLabel})${
+          isAdmin && alsoSyncToInventaris && syncedItems.length > 0
+            ? ` beserta ${syncedItems.length} barang Inventaris Total`
+            : ''
+        } sudah masuk ke Google Spreadsheet & Hasil Pengecekan.`
+      );
+      void syncMenuFromApi('hasil_cek');
+    } else {
+      showFeedback(
+        'error',
+        'GAGAL MENGIRIM SEBAGIAN DATA KE SPREADSHEET',
+        'Data masih tersimpan aman di perangkat. Periksa koneksi internet lalu coba kirim ulang.'
+      );
+    }
+
+    return allSynced;
   };
 
   // --- MENU 4: PENGAJUAN ---
@@ -877,6 +1155,10 @@ export default function App() {
   };
 
   const handlePullData = (remoteData: Partial<AppDataState>) => {
+    if (!isAdmin) {
+      setShowAdminModal(true);
+      return;
+    }
     applyRemoteData(remoteData);
   };
 
@@ -894,10 +1176,15 @@ export default function App() {
         if (payload.inventaris.length === 0) return prev.inventaris;
         if (replaceMode === 'replace') return payload.inventaris;
         const map = new Map(
-          prev.inventaris.map((i) => [i.namaBarang.toLowerCase(), i])
+          prev.inventaris.map((i) => [
+            `${(i.kelompok || '').trim().toLowerCase()}__${i.namaBarang.trim().toLowerCase()}`,
+            i,
+          ])
         );
         payload.inventaris.forEach((incoming) => {
-          map.set(incoming.namaBarang.toLowerCase(), incoming);
+          const key = `${(incoming.kelompok || '').trim().toLowerCase()}__${incoming.namaBarang.trim().toLowerCase()}`;
+          const existing = map.get(key);
+          map.set(key, existing ? { ...incoming, id: existing.id, nomor: existing.nomor } : incoming);
         });
         return Array.from(map.values()).map((it, idx) => ({
           ...it,
@@ -1047,44 +1334,6 @@ export default function App() {
     },
   ];
 
-  const mobileBottomMenus: Array<{
-    label: string;
-    screen: MenuScreen;
-    match: MenuScreen[];
-    icon: typeof Package;
-  }> = [
-    {
-      label: 'Inventaris',
-      screen: 'inventaris',
-      match: ['inventaris', 'inventaris_form'],
-      icon: Package,
-    },
-    {
-      label: 'Cek Kamar',
-      screen: 'room_gi',
-      match: ['room_gi'],
-      icon: BedDouble,
-    },
-    {
-      label: 'Hasil Cek',
-      screen: 'hasil_cek',
-      match: ['hasil_cek'],
-      icon: BarChart3,
-    },
-    {
-      label: 'Pengajuan',
-      screen: 'pengajuan',
-      match: ['pengajuan', 'pengajuan_form'],
-      icon: ShoppingCart,
-    },
-    {
-      label: 'Opname',
-      screen: 'opname',
-      match: ['opname'],
-      icon: PackageCheck,
-    },
-  ];
-
   return (
     <div className="min-h-screen bg-[#F6F8FA] text-slate-900 md:flex">
       {/* SIDEBAR LAPTOP (LAYAR BESAR): Tetap di kiri + logo kecil di atas nama */}
@@ -1132,70 +1381,34 @@ export default function App() {
               );
             })}
 
-            <button
-              type="button"
-              onClick={() => navigate('data_transfer')}
-              className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-colors ${
-                isMenuActive(['data_transfer'])
-                  ? 'bg-[#1A5276] text-white shadow-sm'
-                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-              }`}
-            >
-              <ArrowLeftRight className="h-5 w-5 shrink-0" />
-              <span className="truncate">
-                {isAdmin ? 'Tarik & Data Keluar' : 'Ekspor Data Keluar'}
-              </span>
-            </button>
-
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => navigate('settings')}
+                onClick={() => navigate('data_transfer')}
                 className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-colors ${
-                  isMenuActive(['settings'])
+                  isMenuActive(['data_transfer'])
                     ? 'bg-[#1A5276] text-white shadow-sm'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
                 }`}
               >
-                <Settings className="h-5 w-5 shrink-0" />
-                <span className="truncate">Pengaturan Sheet</span>
+                <ArrowLeftRight className="h-5 w-5 shrink-0" />
+                <span className="truncate">Tarik &amp; Data Keluar</span>
               </button>
             )}
-          </nav>
-        </div>
 
-        <div className="border-t border-slate-200 p-4">
-          {isAdmin ? (
-            <button
-              type="button"
-              onClick={handleExitAdmin}
-              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-emerald-700"
-            >
-              <ShieldCheck className="h-4 w-4 shrink-0" />
-              <span>Mode Admin · Keluar</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowAdminModal(true)}
-              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1A5276] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-blue-900"
-            >
-              <Lock className="h-4 w-4 shrink-0" />
-              <span>Mode Staff · Masuk Admin</span>
-            </button>
-          )}
+          </nav>
         </div>
       </aside>
 
       {/* KOLOM KONTEN UTAMA */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* HEADER HP (LAYAR KECIL): Logo kecil di kiri atas + tombol mode di kanan */}
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm md:hidden">
-          <div className="flex items-center justify-between gap-3 px-4 py-3">
+        {/* HEADER ATAS (HP & LAPTOP): Menu Pengaturan & Mode Staff/Admin hanya ada di atas */}
+        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <button
               type="button"
               onClick={() => navigate('home')}
-              className="flex min-w-0 items-center gap-2.5 text-left"
+              className="flex min-w-0 items-center gap-2.5 text-left md:hidden"
             >
               <img
                 src="/assets/logo-nawasena.png"
@@ -1207,22 +1420,48 @@ export default function App() {
               </span>
             </button>
 
-            <div className="shrink-0">
+            <div className="hidden min-w-0 items-center gap-2 md:flex">
+              <span className="truncate text-sm font-extrabold text-slate-900">
+                {SCREEN_LABELS[screen]}
+              </span>
+              <span className="text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="truncate text-xs font-semibold text-slate-500">
+                Yayasan Nawasena Arsa Indonesia
+              </span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('settings')}
+                aria-label="Buka Pengaturan"
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
+                  isMenuActive(['settings'])
+                    ? 'bg-[#5E217A] text-white'
+                    : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <Settings className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span>Pengaturan</span>
+              </button>
+
               {isAdmin ? (
                 <button
                   type="button"
                   onClick={handleExitAdmin}
-                  className="min-h-[40px] rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
+                  className="min-h-[40px] rounded-xl bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-red-700 whitespace-nowrap sm:text-sm"
                 >
-                  Admin · Keluar
+                  Mode Admin
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => setShowAdminModal(true)}
-                  className="min-h-[40px] rounded-xl bg-[#1A5276] px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-blue-900 whitespace-nowrap"
+                  className="min-h-[40px] rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap sm:text-sm"
                 >
-                  Mode Admin
+                  Mode Staff
                 </button>
               )}
             </div>
@@ -1230,7 +1469,7 @@ export default function App() {
         </header>
 
         {/* Main Content */}
-        <main className="mx-auto w-full max-w-6xl px-4 pt-5 pb-28 sm:px-6 md:py-8 md:pb-12">
+        <main className="mx-auto w-full max-w-6xl px-4 pt-5 pb-10 sm:px-6 md:py-8 md:pb-12">
           <FeedbackBanner
             feedback={feedback}
             onClose={() => setFeedback(null)}
@@ -1242,8 +1481,7 @@ export default function App() {
             isAdmin={isAdmin}
             onNavigate={navigate}
             onOpenDataTransfer={() => navigate('data_transfer')}
-            onSyncSheet={() => handleSyncFromSheet(true)}
-            onRequestAdmin={() => setShowAdminModal(true)}
+            onSyncSheet={isAdmin ? () => handleSyncFromSheet(true) : undefined}
             onQuickAddBarang={() => {
               if (!isAdmin) return;
               setEditingInventaris(null);
@@ -1259,10 +1497,15 @@ export default function App() {
             items={state.inventaris}
             customColumns={state.customColumns}
             rooms={state.rooms}
+            hasRoomSourceData={
+              state.roomChecks.length > 0 ||
+              Boolean(state.hasilCekData?.rooms?.length)
+            }
             isAdmin={isAdmin}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
-            onSyncSheet={() => handleSyncFromSheet(true)}
+            onSyncSheet={isAdmin ? () => handleSyncFromSheet(true) : undefined}
+            onPromoteRoomsToInventaris={handlePromoteRoomsToInventaris}
             onAddNew={() => {
               if (!isAdmin) return;
               setEditingInventaris(null);
@@ -1310,10 +1553,11 @@ export default function App() {
                 setShowAdminModal(true);
               }
             }}
-            onSyncSheet={() => handleSyncFromSheet(true)}
+            onSyncSheet={isAdmin ? () => handleSyncFromSheet(true) : undefined}
             onOpenImportTemplate={() => navigate('data_transfer')}
             onAddRoomItemToInventaris={handleAddRoomItemToInventaris}
-            onSaveCheck={handleSaveRoomGI}
+            onSaveAllChecks={handleSaveRoomChecksBatch}
+            onShowFeedback={showFeedback}
             onValidationError={(msg) => showFeedback('error', msg)}
           />
         )}
@@ -1324,8 +1568,10 @@ export default function App() {
             inventaris={state.inventaris}
             roomChecks={state.roomChecks}
             hasilCekData={state.hasilCekData}
+            isAdmin={isAdmin}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
+            onPromoteRoomsToInventaris={handlePromoteRoomsToInventaris}
           />
         )}
 
@@ -1366,68 +1612,53 @@ export default function App() {
           />
         )}
 
-        {screen === 'data_transfer' && (
+        {screen === 'data_transfer' && isAdmin && (
           <DataTransferScreen
             state={state}
             isAdmin={isAdmin}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onRequestAdmin={() => setShowAdminModal(true)}
-            onSyncFromMainSheet={() => handleSyncFromSheet(false)}
+            onSyncFromMainSheet={
+              isAdmin ? () => handleSyncFromSheet(false) : async () => false
+            }
             onApplyImportedData={handleApplyImportedData}
             onRecordBarangKeluar={handleRecordBarangKeluar}
             onShowFeedback={showFeedback}
           />
         )}
 
-        {screen === 'settings' && isAdmin && (
+        {screen === 'settings' && (
           <SettingsScreen
             state={state}
+            isAdmin={isAdmin}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
+            onRequestAdmin={() => setShowAdminModal(true)}
+            onExitAdmin={handleExitAdmin}
             onSaveConfig={handleSaveConfig}
             onPullData={handlePullData}
+            onApplyImportedData={handleApplyImportedData}
+            onQuickSaveRoomOrInventarisItem={handleAddRoomItemToInventaris}
+            onOpenAddRoom={() => setShowAddRoomModal(true)}
+            onOpenAddColumn={() => setShowAddColumnModal(true)}
+            onOpenInventarisForm={() => {
+              setEditingInventaris(null);
+              navigate('inventaris_form');
+            }}
+            onOpenDataTransfer={() => navigate('data_transfer')}
+            onNavigate={navigate}
             onShowFeedback={showFeedback}
           />
         )}
         </main>
       </div>
 
-      {/* MENU BAWAH HP (LAYAR KECIL): 5 tombol besar di bawah */}
-      <nav
-        aria-label="Navigasi Cepat HP 5 Menu"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-1.5 py-1.5 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.08)] md:hidden"
-      >
-        <div className="grid grid-cols-5 gap-1">
-          {mobileBottomMenus.map((item) => {
-            const Icon = item.icon;
-            const active = isMenuActive(item.match);
-            return (
-              <button
-                key={item.screen}
-                type="button"
-                onClick={() => navigate(item.screen)}
-                className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-center transition-colors ${
-                  active
-                    ? 'bg-[#1A5276] text-white'
-                    : 'text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Icon className="h-5 w-5 shrink-0" strokeWidth={2.25} />
-                <span className="text-[11px] font-extrabold leading-none">
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
       {exitConfirmVisible && (
         <div
           role="status"
           aria-live="polite"
-          className="animate-pop-in fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-slate-700 bg-slate-900 px-5 py-3 text-center text-sm font-bold text-white shadow-xl sm:text-base md:bottom-5"
+          className="animate-pop-in fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-slate-700 bg-slate-900 px-5 py-3 text-center text-sm font-bold text-white shadow-xl sm:text-base"
         >
           Tekan Kembali sekali lagi untuk keluar
         </div>

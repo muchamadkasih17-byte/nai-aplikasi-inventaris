@@ -104,7 +104,6 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   );
   const effectiveTab: 'tarik' | 'keluar' = isAdmin ? activeTab : 'keluar';
 
-  // State Sinkronisasi & Tarik Data (Khusus Mode Admin)
   const [syncingMain, setSyncingMain] = useState(false);
   const [pushingMain, setPushingMain] = useState(false);
   const [externalUrl, setExternalUrl] = useState('');
@@ -113,7 +112,6 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   const [pulling, setPulling] = useState(false);
   const [savingImport, setSavingImport] = useState(false);
 
-  // State Pencocokan Sheet & Kolom
   const [sourceLabel, setSourceLabel] = useState('');
   const [mappedSheets, setMappedSheets] = useState<EditableSheetState[]>([]);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
@@ -122,11 +120,11 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   const [alsoRegisterRoomItemsToInventaris, setAlsoRegisterRoomItemsToInventaris] =
     useState(true);
 
-  // State Input Cepat Ruangan & Barang Template Spreadsheet
   const [quickRoomName, setQuickRoomName] = useState(
     state.rooms[0] || 'Kamar 1'
   );
   const [quickCustomRoom, setQuickCustomRoom] = useState('');
+  const [quickAlsoInventaris, setQuickAlsoInventaris] = useState(true);
   const [quickRows, setQuickRows] = useState<QuickRoomTemplateRow[]>([
     {
       id: `qr_${Date.now()}`,
@@ -142,13 +140,15 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   ]);
   const [savingQuickRoom, setSavingQuickRoom] = useState(false);
 
-  // State Data Keluar (Barang Keluar)
   const [selectedItemId, setSelectedItemId] = useState(
     state.inventaris[0]?.id || ''
   );
   const [keluarQty, setKeluarQty] = useState<number>(1);
   const [keluarTanggal, setKeluarTanggal] = useState(todayISO());
   const [savingKeluar, setSavingKeluar] = useState(false);
+
+  const uploadStep =
+    mappedSheets.length > 0 || directBackupPayload ? 2 : 1;
 
   const loadWorkbookIntoMatcher = (
     label: string,
@@ -168,6 +168,10 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   };
 
   const handleSyncMain = async () => {
+    if (!isAdmin) {
+      onRequestAdmin();
+      return;
+    }
     setSyncingMain(true);
     const ok = await onSyncFromMainSheet();
     setSyncingMain(false);
@@ -175,7 +179,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       onShowFeedback(
         'success',
         'SINKRONISASI BERHASIL',
-        'Data terbaru dari Google Spreadsheet (barang, kamar, cek kamar, pengajuan, dan opname) sudah dimuat ke aplikasi.'
+        'Data terbaru dari Google Spreadsheet sudah dimuat ke aplikasi.'
       );
     } else {
       onShowFeedback(
@@ -207,6 +211,10 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   };
 
   const handlePullUrl = async (urlToFetch: string) => {
+    if (!isAdmin) {
+      onRequestAdmin();
+      return;
+    }
     const clean = urlToFetch.trim();
     if (!clean) {
       onShowFeedback(
@@ -238,7 +246,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       onShowFeedback(
         'success',
         'DATA BERHASIL DITARIK',
-        'Periksa ringkasan di bawah lalu klik SIMPAN & MASUKKAN DATA.'
+        'Periksa pratinjau di bawah lalu klik SIMPAN DATA.'
       );
       return;
     }
@@ -252,12 +260,16 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       onShowFeedback(
         'success',
         'DATA SIAP DICOCOKKAN',
-        'Cocokkan dulu nama sheet & kolomnya di bawah sebelum menekan Simpan.'
+        'Cocokkan sheet & kolomnya di langkah 2 sebelum menyimpan.'
       );
     }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAdmin) {
+      onRequestAdmin();
+      return;
+    }
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -271,7 +283,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
         onShowFeedback(
           'error',
           'File tidak berisi data atau kolom yang terbaca.',
-          'Gunakan file Excel (.xlsx/.xls), CSV, atau JSON dengan baris header kolom yang jelas.'
+          'Gunakan file Excel (.xlsx/.xls), CSV, atau JSON dengan baris judul kolom yang jelas.'
         );
         return;
       }
@@ -283,10 +295,10 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       );
       onShowFeedback(
         'success',
-        `FILE "${file.name}" BERHASIL DIBACA`,
+        `FILE "${file.name}" DIBACA`,
         session.sheets.length > 0
-          ? `Ditemukan ${session.sheets.length} sheet. Silakan cocokkan antar sheet & kolomnya di bawah.`
-          : 'File backup siap dimasukkan.'
+          ? `Ditemukan ${session.sheets.length} sheet. Cocokkan sheet & kolomnya di bawah.`
+          : 'File siap disimpan.'
       );
     } catch {
       onShowFeedback(
@@ -318,7 +330,6 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
     }));
   };
 
-  // Hitung hasil pencocokan secara real-time untuk preview & simpan
   const computedPayload = useMemo<ParsedExternalPayload | null>(() => {
     if (mappedSheets.length === 0 && directBackupPayload) {
       return directBackupPayload;
@@ -339,15 +350,17 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       state.customColumns
     );
 
-    // Jika mencocokkan barang per kamar (room_gi) & opsi aktif, daftarkan juga ke Inventaris Total (kelompok = kamar)
     if (alsoRegisterRoomItemsToInventaris && payload.roomChecks.length > 0) {
-      const existingNames = new Set(
-        payload.inventaris.map((i) => i.namaBarang.toLowerCase())
+      const existingKeys = new Set(
+        payload.inventaris.map(
+          (i) => `${(i.kelompok || '').toLowerCase()}__${i.namaBarang.toLowerCase()}`
+        )
       );
       payload.roomChecks.forEach((chk) => {
         chk.items.forEach((it) => {
-          if (!existingNames.has(it.barang.toLowerCase())) {
-            existingNames.add(it.barang.toLowerCase());
+          const key = `${chk.kamar.toLowerCase()}__${it.barang.toLowerCase()}`;
+          if (!existingKeys.has(key)) {
+            existingKeys.add(key);
             payload.inventaris.push({
               id: `inv_rm_${Date.now()}_${payload.inventaris.length}`,
               nomor: payload.inventaris.length + 1,
@@ -383,6 +396,10 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   ]);
 
   const handleConfirmImport = async () => {
+    if (!isAdmin) {
+      onRequestAdmin();
+      return;
+    }
     if (!computedPayload) return;
     const total =
       computedPayload.inventaris.length +
@@ -394,7 +411,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       onShowFeedback(
         'error',
         'Belum ada data yang cocok untuk disimpan.',
-        'Pastikan minimal kolom wajib (seperti Nama Barang / Barang) sudah dicocokkan pada tabel di atas.'
+        'Pastikan kolom wajib (Nama Barang / Barang) sudah dicocokkan.'
       );
       return;
     }
@@ -405,7 +422,6 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
     setDirectBackupPayload(null);
   };
 
-  // --- INPUT CEPAT BARANG PER KAMAR (TEMPLATE SAMA SPREADSHEET) ---
   const effectiveQuickRoom =
     quickRoomName === '__new__' ? quickCustomRoom.trim() : quickRoomName;
 
@@ -446,24 +462,26 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
     }
 
     setSavingQuickRoom(true);
-    const invItems: InventarisItem[] = validRows.map((r, idx) => ({
-      id: `inv_quick_${Date.now()}_${idx}`,
-      nomor: state.inventaris.length + idx + 1,
-      kelompok: effectiveQuickRoom,
-      inspectionDate: r.inspectionDate || todayISO(),
-      namaBarang: r.namaBarang.trim(),
-      stock: Number(r.stock || 0),
-      tanggalMasuk: r.inspectionDate || todayISO(),
-      qtyIn: Number(r.qtyIn || 0),
-      tanggalKeluar: '',
-      qtyOut: Number(r.qtyOut || 0),
-      baik: Number(r.baik || 0),
-      kurang: Number(r.kurang || 0),
-      buruk: Number(r.buruk || 0),
-      totalStock:
-        Number(r.baik || 0) + Number(r.kurang || 0) + Number(r.buruk || 0),
-      customValues: {},
-    }));
+    const invItems: InventarisItem[] = quickAlsoInventaris
+      ? validRows.map((r, idx) => ({
+          id: `inv_quick_${Date.now()}_${idx}`,
+          nomor: state.inventaris.length + idx + 1,
+          kelompok: effectiveQuickRoom,
+          inspectionDate: r.inspectionDate || todayISO(),
+          namaBarang: r.namaBarang.trim(),
+          stock: Number(r.stock || 0),
+          tanggalMasuk: r.inspectionDate || todayISO(),
+          qtyIn: Number(r.qtyIn || 0),
+          tanggalKeluar: '',
+          qtyOut: Number(r.qtyOut || 0),
+          baik: Number(r.baik || 0),
+          kurang: Number(r.kurang || 0),
+          buruk: Number(r.buruk || 0),
+          totalStock:
+            Number(r.baik || 0) + Number(r.kurang || 0) + Number(r.buruk || 0),
+          customValues: {},
+        }))
+      : [];
 
     const roomCheck = {
       id: `gi_quick_${Date.now()}`,
@@ -486,12 +504,12 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       bersih: 'Ya' as const,
       rapi: 'Ya' as const,
       dilarang: 'Tidak Ada' as const,
-      keteranganKamar: 'Input template kamar',
+      keteranganKamar: 'Input barang per ruangan',
     };
 
     await onApplyImportedData(
       {
-        sourceLabel: `Input Template Ruangan (${effectiveQuickRoom})`,
+        sourceLabel: `Input Ruangan (${effectiveQuickRoom})`,
         inventaris: invItems,
         pengajuan: [],
         opnameEntries: [],
@@ -523,7 +541,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       onShowFeedback(
         'success',
         'RINGKASAN DISALIN',
-        'Laporan ringkas siap ditempel langsung ke WhatsApp atau catatan.'
+        'Laporan ringkas siap ditempel langsung ke WhatsApp.'
       );
     } catch {
       onShowFeedback('error', 'Gagal menyalin otomatis ke clipboard.');
@@ -564,7 +582,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
     if (p.roomChecks.length > 0) parts.push(`${p.roomChecks.length} Cek Kamar`);
     if (p.pengajuan.length > 0) parts.push(`${p.pengajuan.length} Pengajuan`);
     if (p.opnameEntries.length > 0)
-      parts.push(`${p.opnameEntries.length} Stok Opname`);
+      parts.push(`${p.opnameEntries.length} Opname`);
     return parts.join(' · ') || '0 data';
   };
 
@@ -578,141 +596,161 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
     state.inventaris[0];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto max-w-5xl space-y-4 sm:space-y-5">
+      {/* Baris Tombol Atas */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100"
+          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 sm:min-h-[48px] sm:px-4 sm:text-sm"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-4 w-4" />
           <span>{backLabel}</span>
         </button>
 
-        <button
-          type="button"
-          disabled={syncingMain}
-          onClick={handleSyncMain}
-          className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-3 text-base font-extrabold text-white hover:bg-blue-900 disabled:opacity-60"
-        >
-          <RefreshCw
-            className={`h-5 w-5 ${syncingMain ? 'animate-spin' : ''}`}
-          />
-          <span>
-            {syncingMain ? 'MENYINKRONKAN...' : 'Sinkronkan Google Sheet'}
-          </span>
-        </button>
+        {isAdmin && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={syncingMain}
+              onClick={handleSyncMain}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1A5276] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 sm:min-h-[48px] sm:text-sm"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${syncingMain ? 'animate-spin' : ''}`}
+              />
+              <span>{syncingMain ? 'MENYINKRONKAN...' : 'Tarik dari Sheet'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={pushingMain}
+              onClick={handlePushLocalToMainSheet}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 sm:min-h-[48px] sm:text-sm"
+            >
+              <CloudUpload className="h-4 w-4" />
+              <span>{pushingMain ? 'MENGIRIM...' : 'Kirim ke Sheet'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Header & Switch Tab */}
-      <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">
-            {isAdmin
-              ? 'Sinkronisasi Sheet, Tarik & Cocokkan Data'
-              : 'Data Keluar (Ekspor Laporan)'}
-          </h1>
-          <p className="mt-1 text-base text-slate-600">
-            {isAdmin
-              ? 'Sinkronkan data Google Spreadsheet dengan aplikasi, input ruangan & barang dengan template Spreadsheet, atau unggah Excel/CSV dan cocokkan antar sheet serta kolomnya.'
-              : 'Unduh data keluar ke Excel (CSV) atau salin ringkasan laporan. Fitur Tarik & Impor Data khusus untuk Mode Admin.'}
-          </p>
+      {/* Header & Tab Switcher Ringkas */}
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
+        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+          <div>
+            <h1 className="text-lg font-extrabold text-slate-900 sm:text-2xl">
+              {isAdmin
+                ? 'Tarik, Upload & Sinkronisasi Data'
+                : 'Ekspor Data Keluar'}
+            </h1>
+            <p className="text-xs text-slate-600 sm:text-sm">
+              {isAdmin
+                ? 'Unggah Excel/CSV atau tarik link Sheet -> cocokkan kolom -> simpan ke Ruangan & Inventaris Total.'
+                : 'Unduh laporan Excel (CSV) atau salin ringkasan WhatsApp. Impor & Tarik Data khusus Mode Admin.'}
+            </p>
+          </div>
+          {state.lastSyncedAt && (
+            <span className="text-xs font-semibold text-emerald-700">
+              Sinkron: {new Date(state.lastSyncedAt).toLocaleString('id-ID')}
+            </span>
+          )}
         </div>
 
         {isAdmin && (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => setActiveTab('tarik')}
-              className={`flex min-h-[56px] items-center justify-center gap-2 rounded-2xl border-2 px-4 py-3 text-base font-extrabold transition-colors ${
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
                 effectiveTab === 'tarik'
                   ? 'border-[#1A5276] bg-[#1A5276] text-white'
                   : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
               }`}
             >
-              <ArrowDownToLine className="h-5 w-5 shrink-0" />
-              <span>Tarik, Cocokkan & Input</span>
+              <ArrowDownToLine className="h-4 w-4 shrink-0" />
+              <span>Tarik &amp; Upload Data</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('keluar')}
-              className={`flex min-h-[56px] items-center justify-center gap-2 rounded-2xl border-2 px-4 py-3 text-base font-extrabold transition-colors ${
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
                 effectiveTab === 'keluar'
                   ? 'border-emerald-700 bg-emerald-700 text-white'
                   : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
               }`}
             >
-              <ArrowUpFromLine className="h-5 w-5 shrink-0" />
-              <span>Data Keluar</span>
+              <ArrowUpFromLine className="h-4 w-4 shrink-0" />
+              <span>Data Keluar &amp; Ekspor</span>
             </button>
           </div>
         )}
       </section>
 
-      {/* TAB 1: TARIK, COCOKKAN SHEET/KOLOM & SINKRONKAN (KHUSUS MODE ADMIN) */}
+      {/* TAB 1: UPLOAD / TARIK DATA ALUR PENDAFTARAN BERSIH (KHUSUS ADMIN) */}
       {isAdmin && effectiveTab === 'tarik' && (
-        <div className="space-y-6">
-          {/* 0. SINKRONISASI DUA ARAH GOOGLE SHEET <-> APLIKASI */}
-          <section className="space-y-4 rounded-3xl border-2 border-[#1A5276]/25 bg-white p-6">
-            <div className="flex items-center gap-2.5">
-              <RefreshCw className="h-6 w-6 text-[#1A5276]" />
-              <h2 className="text-lg font-extrabold text-slate-900">
-                1. Sinkronkan Data Google Spreadsheet ↔ Aplikasi
-              </h2>
-            </div>
-            <p className="text-sm text-slate-600">
-              Tarik pembaruan manual dari Google Sheet ke aplikasi, atau kirim data aplikasi (ruangan, inventaris, cek kamar, pengajuan, opname) ke Google Spreadsheet.
-              {state.lastSyncedAt && (
-                <span className="ml-1 font-semibold text-emerald-700">
-                  Terakhir sinkron:{' '}
-                  {new Date(state.lastSyncedAt).toLocaleString('id-ID')}
-                </span>
-              )}
-            </p>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={syncingMain}
-                onClick={handleSyncMain}
-                className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-3 text-base font-extrabold text-white hover:bg-blue-900 disabled:opacity-60"
+        <div className="space-y-4">
+          {/* Indikator 3 Langkah */}
+          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
+            <div className="grid grid-cols-3 gap-2 border-b border-slate-100 pb-3 text-center text-[11px] font-extrabold sm:text-xs">
+              <div
+                className={`rounded-lg px-2 py-1.5 ${
+                  uploadStep === 1
+                    ? 'bg-[#1A5276] text-white'
+                    : 'bg-emerald-100 text-emerald-900'
+                }`}
               >
-                <ArrowDownToLine className="h-5 w-5" />
-                <span>
-                  {syncingMain
-                    ? 'MENARIK DARI SHEET...'
-                    : 'Ambil Data Terbaru dari Sheet'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                disabled={pushingMain}
-                onClick={handlePushLocalToMainSheet}
-                className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3 text-base font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                1. Pilih File / Link
+              </div>
+              <div
+                className={`rounded-lg px-2 py-1.5 ${
+                  uploadStep === 2
+                    ? 'bg-[#1A5276] text-white'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
               >
-                <CloudUpload className="h-5 w-5" />
-                <span>
-                  {pushingMain
-                    ? 'MENGIRIM KE SHEET...'
-                    : 'Kirim Data Aplikasi ke Google Sheet'}
-                </span>
-              </button>
+                2. Cocokkan Kolom
+              </div>
+              <div
+                className={`rounded-lg px-2 py-1.5 ${
+                  computedPayload
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                3. Pratinjau &amp; Simpan
+              </div>
             </div>
-          </section>
 
-          {/* 2. UNGGAH FILE EXCEL / CSV / JSON ATAU LINK UNTUK DICOCOKKAN */}
-          <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <FileUp className="h-6 w-6 text-emerald-700" />
-                <h2 className="text-lg font-extrabold text-slate-900">
-                  2. Masukkan File / Link & Cocokkan Antar Sheet / Kolom
-                </h2>
+            {/* Template Unduhan & Jenis Data */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'inventaris', label: 'Inventaris Total' },
+                    { id: 'room_gi', label: 'Barang per Kamar' },
+                    { id: 'pengajuan', label: 'Pengajuan' },
+                    { id: 'opname', label: 'Opname' },
+                    { id: 'backup_json', label: 'Backup JSON' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTargetHint(opt.id)}
+                    className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                      targetHint === opt.id
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   onClick={() =>
@@ -721,10 +759,10 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                       state.customColumns
                     )
                   }
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-100 px-4 py-2 text-xs font-extrabold text-emerald-950 hover:bg-emerald-200"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-emerald-200"
                 >
-                  <Download className="h-4 w-4" />
-                  <span>Unduh Template Excel (.xlsx) Sama Spreadsheet</span>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Template Excel (.xlsx)</span>
                 </button>
                 <button
                   type="button"
@@ -734,43 +772,19 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                       state.rooms
                     )
                   }
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-100"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
                 >
-                  <Download className="h-4 w-4" />
-                  <span>Unduh Template CSV</span>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>CSV</span>
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-              {(
-                [
-                  { id: 'inventaris', label: 'Inventaris Total' },
-                  { id: 'room_gi', label: 'Barang per Kamar' },
-                  { id: 'pengajuan', label: 'List Pengajuan' },
-                  { id: 'opname', label: 'Stok Opname' },
-                  { id: 'backup_json', label: 'Backup JSON' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setTargetHint(opt.id)}
-                  className={`min-h-[46px] rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
-                    targetHint === opt.id
-                      ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <label className="flex min-h-[64px] cursor-pointer items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-emerald-500 bg-emerald-50/70 px-5 py-4 text-center text-base font-extrabold text-emerald-950 hover:bg-emerald-100">
-              <FileSpreadsheet className="h-6 w-6 shrink-0 text-emerald-700" />
+            {/* Area Unggah File */}
+            <label className="flex min-h-[56px] cursor-pointer items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-emerald-500 bg-emerald-50/70 px-4 py-3 text-center text-xs font-extrabold text-emerald-950 hover:bg-emerald-100 sm:text-sm">
+              <FileUp className="h-5 w-5 shrink-0 text-emerald-700" />
               <span>
-                PILIH FILE EXCEL (.XLSX / .XLS), CSV, ATAU JSON UNTUK DICOCOKKAN
+                UNGGAH FILE EXCEL (.XLSX / .XLS), CSV, ATAU JSON
               </span>
               <input
                 type="file"
@@ -780,55 +794,46 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
               />
             </label>
 
-            <div className="border-t border-slate-200 pt-4">
-              <div className="flex items-center gap-2 text-sm font-bold text-slate-700">
-                <Link2 className="h-4 w-4 text-[#1A5276]" />
-                <span>Atau Tarik dari Link Google Sheet / CSV / Apps Script:</span>
-              </div>
-              <div className="mt-2 flex flex-col gap-3 sm:flex-row">
+            {/* Tarik dari Link */}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1">
+                <Link2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="url"
                   value={externalUrl}
                   onChange={(e) => setExternalUrl(e.target.value)}
-                  placeholder="https://docs.google.com/spreadsheets/d/... atau https://.../data.csv"
-                  className="min-h-[50px] flex-1 rounded-2xl border-2 border-slate-300 bg-slate-50 px-4 font-num text-sm font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                  placeholder="Atau tempel link Google Sheet / CSV / Apps Script..."
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 font-num text-xs font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none sm:text-sm"
                 />
-                <button
-                  type="button"
-                  disabled={pulling}
-                  onClick={() => handlePullUrl(externalUrl)}
-                  className="inline-flex min-h-[50px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-blue-900 disabled:opacity-60"
-                >
-                  <RefreshCw
-                    className={`h-4 w-4 ${pulling ? 'animate-spin' : ''}`}
-                  />
-                  <span>
-                    {pulling ? 'MENARIK...' : 'TARIK & COCOKKAN LINK'}
-                  </span>
-                </button>
               </div>
+              <button
+                type="button"
+                disabled={pulling}
+                onClick={() => handlePullUrl(externalUrl)}
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1A5276] px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 sm:text-sm"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${pulling ? 'animate-spin' : ''}`}
+                />
+                <span>{pulling ? 'MENARIK...' : 'Tarik Link'}</span>
+              </button>
             </div>
           </section>
 
-          {/* PANEL PENCOCOKAN SHEET & KOLOM (MUNCUL SAAT FILE / LINK SUDAH DIMUAT) */}
+          {/* LANGKAH 2 & 3: PENCOCOKAN SHEET & KOLOM + PRATINJAU */}
           {(mappedSheets.length > 0 || directBackupPayload) && (
-            <section className="animate-pop-in space-y-5 rounded-3xl border-2 border-blue-500 bg-white p-6 shadow-sm">
-              <div className="flex flex-col justify-between gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
-                <div>
-                  <div className="inline-flex items-center gap-2 text-sm font-extrabold text-blue-700">
-                    <Layers className="h-5 w-5" />
-                    <span>PENCOCOKAN SHEET & KOLOM ({sourceLabel})</span>
-                  </div>
-                  <h3 className="mt-1 text-xl font-extrabold text-slate-900">
-                    Cocokkan Sheet & Kolom File Sebelum Disimpan
-                  </h3>
+            <section className="animate-pop-in space-y-4 rounded-2xl border-2 border-blue-500 bg-white p-4 sm:rounded-3xl sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-[#1A5276] sm:text-base">
+                  <Layers className="h-5 w-5" />
+                  <span>Cocokkan Sheet &amp; Kolom ({sourceLabel})</span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="flex gap-1.5">
                   <button
                     type="button"
                     onClick={() => setReplaceMode('merge')}
-                    className={`min-h-[44px] rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold ${
+                    className={`min-h-[36px] rounded-lg border px-3 py-1 text-xs font-extrabold ${
                       replaceMode === 'merge'
                         ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
                         : 'border-slate-200 bg-white text-slate-700'
@@ -839,7 +844,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setReplaceMode('replace')}
-                    className={`min-h-[44px] rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold ${
+                    className={`min-h-[36px] rounded-lg border px-3 py-1 text-xs font-extrabold ${
                       replaceMode === 'replace'
                         ? 'border-amber-500 bg-amber-50 text-amber-950'
                         : 'border-slate-200 bg-white text-slate-700'
@@ -852,58 +857,53 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
 
               {mappedSheets.length > 0 && activeSheet && (
                 <>
-                  {/* 1. Daftar Sheet yang ditemukan */}
-                  <div className="space-y-2">
-                    <div className="text-sm font-extrabold text-slate-800">
-                      A. Pilih Sheet di File ({mappedSheets.length} sheet ditemukan):
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {mappedSheets.map((sh, idx) => {
-                        const active = idx === activeSheetIdx;
-                        return (
-                          <div
-                            key={`${sh.sheetName}-${idx}`}
-                            className={`flex items-center gap-2 rounded-2xl border-2 px-3 py-2 ${
-                              active
-                                ? 'border-[#1A5276] bg-blue-50'
-                                : 'border-slate-200 bg-slate-50'
-                            }`}
+                  {/* Sheet selector */}
+                  <div className="flex flex-wrap gap-2">
+                    {mappedSheets.map((sh, idx) => {
+                      const active = idx === activeSheetIdx;
+                      return (
+                        <div
+                          key={`${sh.sheetName}-${idx}`}
+                          className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
+                            active
+                              ? 'border-[#1A5276] bg-blue-50'
+                              : 'border-slate-200 bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={sh.include}
+                            onChange={(e) =>
+                              updateSheetState(idx, (prev) => ({
+                                ...prev,
+                                include: e.target.checked,
+                              }))
+                            }
+                            aria-label={`Ikutkan sheet ${sh.sheetName}`}
+                            className="h-4 w-4 accent-emerald-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setActiveSheetIdx(idx)}
+                            className="text-left"
                           >
-                            <input
-                              type="checkbox"
-                              checked={sh.include}
-                              onChange={(e) =>
-                                updateSheetState(idx, (prev) => ({
-                                  ...prev,
-                                  include: e.target.checked,
-                                }))
-                              }
-                              aria-label={`Ikutkan sheet ${sh.sheetName}`}
-                              className="h-4 w-4 accent-emerald-600"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setActiveSheetIdx(idx)}
-                              className="text-left"
-                            >
-                              <div className="text-sm font-extrabold text-slate-900">
-                                {sh.sheetName}
-                              </div>
-                              <div className="text-[11px] font-semibold text-slate-600">
-                                {sh.rows.length} baris → {TARGET_LABELS[sh.target]}
-                              </div>
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
+                            <div className="font-extrabold text-slate-900">
+                              {sh.sheetName}
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              {sh.rows.length} baris → {TARGET_LABELS[sh.target]}
+                            </div>
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
 
-                  {/* 2. Pengaturan Tujuan Sheet & Default Ruangan */}
-                  <div className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
+                  {/* Tujuan & Default Kamar */}
+                  <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
                     <div>
-                      <label className="block text-sm font-extrabold text-slate-800">
-                        Tujuan Sheet &ldquo;{activeSheet.sheetName}&rdquo; di Aplikasi:
+                      <label className="block text-xs font-bold text-slate-800">
+                        Tujuan Sheet &ldquo;{activeSheet.sheetName}&rdquo;:
                       </label>
                       <select
                         value={activeSheet.target}
@@ -913,7 +913,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                             e.target.value as SheetImportTarget
                           )
                         }
-                        className="mt-1.5 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 sm:text-sm"
                       >
                         {(Object.keys(TARGET_LABELS) as SheetImportTarget[]).map(
                           (k) => (
@@ -926,8 +926,8 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-sm font-extrabold text-slate-800">
-                        Nama Ruangan / Kelompok Default (jika di file kosong):
+                      <label className="block text-xs font-bold text-slate-800">
+                        Nama Ruangan / Kelompok Default:
                       </label>
                       <input
                         type="text"
@@ -938,14 +938,14 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                             defaultGroupOrRoom: e.target.value,
                           }))
                         }
-                        placeholder="Contoh: Kamar 1, Gudang, atau kosongkan"
-                        className="mt-1.5 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+                        placeholder="Contoh: Kamar 1 (opsional)"
+                        className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 sm:text-sm"
                       />
                     </div>
                   </div>
 
                   {activeSheet.target === 'room_gi' && (
-                    <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm font-bold text-emerald-950">
+                    <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-950">
                       <input
                         type="checkbox"
                         checked={alsoRegisterRoomItemsToInventaris}
@@ -955,140 +955,130 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                         className="h-4 w-4 accent-emerald-600"
                       />
                       <span>
-                        Daftarkan juga barang baru tiap kamar ke Inventaris Total (Menu 1) & Hasil Pengecekan agar langsung terhubung.
+                        Sekaligus masukkan barang per kamar ke Inventaris Total (Menu 1)
                       </span>
                     </label>
                   )}
 
-                  {/* 3. Tabel Pencocokan Kolom */}
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-sm font-extrabold text-slate-800">
-                      <Columns3 className="h-4 w-4 text-[#1A5276]" />
-                      <span>
-                        B. Cocokkan Kolom Sheet &ldquo;{activeSheet.sheetName}&rdquo; dengan Kolom Spreadsheet Aplikasi:
-                      </span>
-                    </div>
-
-                    <div className="overflow-hidden rounded-2xl border border-slate-200">
-                      <table className="w-full border-collapse text-sm">
-                        <thead>
-                          <tr className="bg-[#1A5276] text-left text-white">
-                            <th className="px-4 py-3 font-bold">
-                              Kolom Aplikasi / Spreadsheet
-                            </th>
-                            <th className="px-4 py-3 font-bold">
-                              Kolom dari File Masuk
-                            </th>
-                            <th className="hidden px-4 py-3 font-bold sm:table-cell">
-                              Contoh Isi Baris 1
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {activeFieldDefs.map((field, fIdx) => {
-                            const selectedHeader =
-                              activeSheet.mapping[field.key] || '';
-                            const sampleVal = selectedHeader
-                              ? activeSheet.rows[0]?.[selectedHeader] || '-'
-                              : '-';
-                            return (
-                              <tr
-                                key={field.key}
-                                className={
-                                  fIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50'
-                                }
-                              >
-                                <td className="border-t border-slate-200 px-4 py-2.5 font-bold text-slate-900">
-                                  <span>{field.label}</span>
-                                  {field.required && (
-                                    <span className="ml-1 text-rose-600">*</span>
-                                  )}
-                                </td>
-                                <td className="border-t border-slate-200 px-4 py-2">
-                                  <select
-                                    value={selectedHeader}
-                                    onChange={(e) =>
-                                      updateSheetState(activeSheetIdx, (prev) => ({
-                                        ...prev,
-                                        mapping: {
-                                          ...prev.mapping,
-                                          [field.key]: e.target.value,
-                                        },
-                                      }))
-                                    }
-                                    className={`min-h-[42px] w-full rounded-xl border-2 px-3 text-sm font-bold focus:outline-none ${
-                                      selectedHeader
-                                        ? 'border-emerald-400 bg-emerald-50/50 text-emerald-950'
-                                        : 'border-slate-300 bg-white text-slate-700'
-                                    }`}
-                                  >
-                                    <option value="">
-                                      -- Tidak Dipakai / Default --
+                  {/* Tabel Pencocokan Kolom */}
+                  <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-200">
+                    <table className="w-full border-collapse text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-[#1A5276] text-left text-white">
+                          <th className="sticky top-0 z-20 bg-[#1A5276] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#0F3D5E]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Columns3 className="h-3.5 w-3.5" />
+                              <span>Kolom Aplikasi</span>
+                            </span>
+                          </th>
+                          <th className="sticky top-0 z-20 bg-[#1A5276] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#0F3D5E]">
+                            Kolom File Masuk
+                          </th>
+                          <th className="sticky top-0 z-20 hidden bg-[#1A5276] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#0F3D5E] sm:table-cell">
+                            Contoh Isi
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeFieldDefs.map((field, fIdx) => {
+                          const selectedHeader =
+                            activeSheet.mapping[field.key] || '';
+                          const sampleVal = selectedHeader
+                            ? activeSheet.rows[0]?.[selectedHeader] || '-'
+                            : '-';
+                          return (
+                            <tr
+                              key={field.key}
+                              className={
+                                fIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50'
+                              }
+                            >
+                              <td className="border-t border-slate-200 px-3 py-2 font-bold text-slate-900">
+                                {field.label}
+                                {field.required && (
+                                  <span className="ml-0.5 text-rose-600">*</span>
+                                )}
+                              </td>
+                              <td className="border-t border-slate-200 px-3 py-1.5">
+                                <select
+                                  value={selectedHeader}
+                                  onChange={(e) =>
+                                    updateSheetState(activeSheetIdx, (prev) => ({
+                                      ...prev,
+                                      mapping: {
+                                        ...prev.mapping,
+                                        [field.key]: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className={`min-h-[36px] w-full rounded-lg border px-2 text-xs font-bold ${
+                                    selectedHeader
+                                      ? 'border-emerald-400 bg-emerald-50/50 text-emerald-950'
+                                      : 'border-slate-300 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  <option value="">-- Tidak Dipakai --</option>
+                                  {activeSheet.headers.map((h) => (
+                                    <option key={h} value={h}>
+                                      {h}
                                     </option>
-                                    {activeSheet.headers.map((h) => (
-                                      <option key={h} value={h}>
-                                        {h}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </td>
-                                <td className="hidden border-t border-slate-200 px-4 py-2.5 font-num text-xs font-semibold text-slate-600 sm:table-cell">
-                                  {sampleVal}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="hidden border-t border-slate-200 px-3 py-2 font-num text-xs text-slate-600 sm:table-cell">
+                                {sampleVal}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 </>
               )}
 
-              {/* Ringkasan Hasil Pencocokan & Tombol Simpan */}
+              {/* Pratinjau & Simpan */}
               {computedPayload && (
-                <div className="space-y-4 rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-5">
-                  <div className="flex items-start gap-3">
-                    <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-700" />
-                    <div>
-                      <h4 className="text-lg font-extrabold text-emerald-950">
-                        Hasil Pencocokan Siap Disimpan
-                      </h4>
-                      <p className="mt-0.5 text-base font-bold text-emerald-900">
-                        Terbaca: {renderPreviewCount(computedPayload)}
-                      </p>
+                <div className="space-y-3 rounded-xl border border-emerald-400 bg-emerald-50 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold text-emerald-950 sm:text-sm">
+                      Siap Disimpan: {renderPreviewCount(computedPayload)}
                     </div>
                   </div>
 
                   {computedPayload.inventaris.length > 0 && (
-                    <div className="overflow-x-auto rounded-xl bg-white p-3">
-                      <div className="mb-2 text-xs font-extrabold uppercase text-slate-500">
-                        Pratinjau Barang Inventaris (maks. 5 baris):
-                      </div>
+                    <div className="overflow-x-auto rounded-lg bg-white p-2">
                       <table className="w-full text-left text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-600">
-                            <th className="py-1.5 pr-3">Kelompok/Kamar</th>
-                            <th className="py-1.5 pr-3">Nama Barang</th>
-                            <th className="py-1.5 pr-3 text-right">Stock</th>
-                            <th className="py-1.5 pr-3 text-right">Baik</th>
-                            <th className="py-1.5 pr-3 text-right">Kurang</th>
-                            <th className="py-1.5 text-right">Buruk</th>
+                            <th className="py-1 pr-2">Ruangan</th>
+                            <th className="py-1 pr-2">Nama Barang</th>
+                            <th className="py-1 pr-2 text-right">Stock</th>
+                            <th className="py-1 pr-2 text-right">Baik</th>
+                            <th className="py-1 text-right">Krg/Brk</th>
                           </tr>
                         </thead>
                         <tbody>
                           {computedPayload.inventaris.slice(0, 5).map((it, idx) => (
-                            <tr key={idx} className="border-b border-slate-100 last:border-0">
-                              <td className="py-1.5 pr-3 font-semibold text-slate-700">
-                                {it.kelompok || 'Pelayanan Residen/Klien'}
+                            <tr
+                              key={idx}
+                              className="border-b border-slate-100 last:border-0"
+                            >
+                              <td className="py-1 pr-2 font-semibold text-slate-700">
+                                {it.kelompok || 'Umum'}
                               </td>
-                              <td className="py-1.5 pr-3 font-bold text-slate-900">
+                              <td className="py-1 pr-2 font-bold text-slate-900">
                                 {it.namaBarang}
                               </td>
-                              <td className="font-num py-1.5 pr-3 text-right">{it.stock}</td>
-                              <td className="font-num py-1.5 pr-3 text-right">{it.baik}</td>
-                              <td className="font-num py-1.5 pr-3 text-right">{it.kurang}</td>
-                              <td className="font-num py-1.5 text-right">{it.buruk}</td>
+                              <td className="font-num py-1 pr-2 text-right">
+                                {it.stock}
+                              </td>
+                              <td className="font-num py-1 pr-2 text-right">
+                                {it.baik}
+                              </td>
+                              <td className="font-num py-1 text-right">
+                                {it.kurang}/{it.buruk}
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -1096,37 +1086,17 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                     </div>
                   )}
 
-                  {computedPayload.roomChecks.length > 0 && (
-                    <div className="rounded-xl bg-white p-3 text-xs">
-                      <div className="mb-1.5 font-extrabold uppercase text-slate-500">
-                        Pratinjau Kamar & Barang Terbaca:
-                      </div>
-                      <div className="space-y-1">
-                        {computedPayload.roomChecks.slice(0, 5).map((chk, idx) => (
-                          <div key={idx} className="font-bold text-slate-800">
-                            {chk.kamar}: {chk.items.length} jenis barang (
-                            {chk.items
-                              .slice(0, 3)
-                              .map((x) => `${x.barang}: ${x.jumlahPasti}`)
-                              .join(', ')}
-                            {chk.items.length > 3 ? ', ...' : ''})
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-col gap-3 sm:flex-row">
+                  <div className="flex gap-2">
                     <button
                       type="button"
                       disabled={savingImport}
                       onClick={handleConfirmImport}
-                      className="flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-lg font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                      className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
                     >
-                      <CheckCircle2 className="h-5 w-5" />
+                      <CheckCircle2 className="h-4 w-4" />
                       <span>
                         {savingImport
-                          ? 'SEDANG MENYIMPAN...'
+                          ? 'MENYIMPAN...'
                           : 'SIMPAN & SINKRONKAN DATA'}
                       </span>
                     </button>
@@ -1137,7 +1107,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                         setMappedSheets([]);
                         setDirectBackupPayload(null);
                       }}
-                      className="min-h-[56px] rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-700 hover:bg-slate-100"
+                      className="min-h-[46px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
                     >
                       Batal
                     </button>
@@ -1147,86 +1117,83 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
             </section>
           )}
 
-          {/* 3. INPUT BARANG PER KAMAR DENGAN TEMPLATE SPREADSHEET */}
-          <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6">
-            <div className="flex items-center gap-2.5">
-              <BedDouble className="h-6 w-6 text-indigo-700" />
-              <h2 className="text-lg font-extrabold text-slate-900">
-                3. Input Ruangan & Barang Kamar (Template Sama dengan Spreadsheet)
+          {/* INPUT CEPAT BARANG KE RUANGAN & INVENTARIS TOTAL */}
+          <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
+            <div className="flex items-center gap-2">
+              <BedDouble className="h-5 w-5 text-[#1A5276]" />
+              <h2 className="text-sm font-extrabold text-slate-900 sm:text-lg">
+                Input Barang per Ruangan (Template Spreadsheet)
               </h2>
             </div>
-            <p className="text-sm text-slate-600">
-              Pilih ruangan yang sudah ada atau buat ruangan baru, lalu isi daftar barangnya sesuai kolom Spreadsheet. Data langsung masuk ke Inventaris Total, Cek Kamar, dan Google Spreadsheet.
-            </p>
 
-            <form onSubmit={handleSaveQuickRoomItems} className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <form onSubmit={handleSaveQuickRoomItems} className="space-y-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
-                  <label className="block text-sm font-bold text-slate-800">
+                  <label className="block text-xs font-bold text-slate-700">
                     Pilih Kamar / Ruangan
                   </label>
                   <select
                     value={quickRoomName}
                     onChange={(e) => setQuickRoomName(e.target.value)}
-                    className="mt-1.5 min-h-[50px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-base font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 sm:text-sm"
                   >
                     {state.rooms.map((rm) => (
                       <option key={rm} value={rm}>
                         {rm}
                       </option>
                     ))}
-                    <option value="__new__">+ Tambah Ruangan / Kamar Baru...</option>
+                    <option value="__new__">+ Tambah Ruangan Baru...</option>
                   </select>
                 </div>
 
                 {quickRoomName === '__new__' && (
                   <div>
-                    <label className="block text-sm font-bold text-slate-800">
+                    <label className="block text-xs font-bold text-slate-700">
                       Nama Ruangan Baru *
                     </label>
                     <input
                       type="text"
                       value={quickCustomRoom}
                       onChange={(e) => setQuickCustomRoom(e.target.value)}
-                      placeholder="Contoh: Kamar 4, Ruang Tamu"
-                      className="mt-1.5 min-h-[50px] w-full rounded-2xl border-2 border-amber-400 bg-amber-50/40 px-4 text-base font-bold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      placeholder="Contoh: Kamar 4, Dapur"
+                      className="mt-1 min-h-[42px] w-full rounded-xl border-2 border-amber-400 bg-amber-50/40 px-3 text-xs font-bold text-slate-900 sm:text-sm"
                     />
                   </div>
                 )}
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-slate-300">
-                <table className="w-full min-w-[760px] border-collapse text-sm">
+              <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-300">
+                <table className="w-full min-w-[680px] border-collapse text-xs">
                   <thead>
-                    <tr className="bg-[#1A5276] text-center text-xs font-bold text-white">
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
-                        Inspection Date
+                    <tr className="bg-[#1A5276] text-center font-bold text-white">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                        Tgl Cek
                       </th>
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
                         Nama Barang *
                       </th>
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
                         Stock
                       </th>
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
                         In
                       </th>
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
                         Out
                       </th>
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
                         Baik
                       </th>
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
                         Kurang
                       </th>
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
                         Buruk
                       </th>
-                      <th className="border border-[#0F3D5E] px-2.5 py-2.5">
-                        Total Stock
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                        Total
                       </th>
-                      <th className="border border-[#0F3D5E] px-2 py-2.5">
+                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
                         Hapus
                       </th>
                     </tr>
@@ -1239,7 +1206,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                         Number(row.buruk || 0);
                       return (
                         <tr key={row.id} className="bg-white">
-                          <td className="border border-slate-200 p-1.5">
+                          <td className="border border-slate-200 p-1">
                             <input
                               type="date"
                               value={row.inspectionDate}
@@ -1252,10 +1219,10 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                   )
                                 )
                               }
-                              className="min-h-[40px] w-full rounded-lg border border-slate-300 px-2 text-xs font-semibold"
+                              className="min-h-[36px] w-full rounded border border-slate-300 px-1.5 text-[11px]"
                             />
                           </td>
-                          <td className="border border-slate-200 bg-[#AED6F1]/40 p-1.5">
+                          <td className="border border-slate-200 bg-[#AED6F1]/40 p-1">
                             <input
                               type="text"
                               value={row.namaBarang}
@@ -1269,10 +1236,10 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                 )
                               }
                               placeholder="Nama barang..."
-                              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold"
+                              className="min-h-[36px] w-full rounded border border-slate-300 bg-white px-2 text-xs font-bold"
                             />
                           </td>
-                          <td className="border border-slate-200 bg-[#FAD7A0]/50 p-1.5">
+                          <td className="border border-slate-200 bg-[#FAD7A0]/50 p-1">
                             <input
                               type="number"
                               min={0}
@@ -1283,19 +1250,16 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                     x.id === row.id
                                       ? {
                                           ...x,
-                                          stock: Math.max(
-                                            0,
-                                            Number(e.target.value)
-                                          ),
+                                          stock: Math.max(0, Number(e.target.value)),
                                         }
                                       : x
                                   )
                                 )
                               }
-                              className="font-num min-h-[40px] w-16 rounded-lg border border-slate-300 bg-white px-2 text-center font-bold"
+                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 bg-white px-1 text-center font-bold"
                             />
                           </td>
-                          <td className="border border-slate-200 p-1.5">
+                          <td className="border border-slate-200 p-1">
                             <input
                               type="number"
                               min={0}
@@ -1306,19 +1270,16 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                     x.id === row.id
                                       ? {
                                           ...x,
-                                          qtyIn: Math.max(
-                                            0,
-                                            Number(e.target.value)
-                                          ),
+                                          qtyIn: Math.max(0, Number(e.target.value)),
                                         }
                                       : x
                                   )
                                 )
                               }
-                              className="font-num min-h-[40px] w-14 rounded-lg border border-slate-300 px-2 text-center font-bold"
+                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 px-1 text-center font-bold"
                             />
                           </td>
-                          <td className="border border-slate-200 p-1.5">
+                          <td className="border border-slate-200 p-1">
                             <input
                               type="number"
                               min={0}
@@ -1329,19 +1290,16 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                     x.id === row.id
                                       ? {
                                           ...x,
-                                          qtyOut: Math.max(
-                                            0,
-                                            Number(e.target.value)
-                                          ),
+                                          qtyOut: Math.max(0, Number(e.target.value)),
                                         }
                                       : x
                                   )
                                 )
                               }
-                              className="font-num min-h-[40px] w-14 rounded-lg border border-slate-300 px-2 text-center font-bold"
+                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 px-1 text-center font-bold"
                             />
                           </td>
-                          <td className="border border-slate-200 bg-[#58D68D]/40 p-1.5">
+                          <td className="border border-slate-200 bg-[#58D68D]/40 p-1">
                             <input
                               type="number"
                               min={0}
@@ -1352,19 +1310,16 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                     x.id === row.id
                                       ? {
                                           ...x,
-                                          baik: Math.max(
-                                            0,
-                                            Number(e.target.value)
-                                          ),
+                                          baik: Math.max(0, Number(e.target.value)),
                                         }
                                       : x
                                   )
                                 )
                               }
-                              className="font-num min-h-[40px] w-16 rounded-lg border border-slate-300 bg-white px-2 text-center font-bold"
+                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 bg-white px-1 text-center font-bold"
                             />
                           </td>
-                          <td className="border border-slate-200 bg-[#F4D03F]/40 p-1.5">
+                          <td className="border border-slate-200 bg-[#F4D03F]/40 p-1">
                             <input
                               type="number"
                               min={0}
@@ -1375,19 +1330,16 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                     x.id === row.id
                                       ? {
                                           ...x,
-                                          kurang: Math.max(
-                                            0,
-                                            Number(e.target.value)
-                                          ),
+                                          kurang: Math.max(0, Number(e.target.value)),
                                         }
                                       : x
                                   )
                                 )
                               }
-                              className="font-num min-h-[40px] w-16 rounded-lg border border-slate-300 bg-white px-2 text-center font-bold"
+                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 bg-white px-1 text-center font-bold"
                             />
                           </td>
-                          <td className="border border-slate-200 bg-[#EC7063]/35 p-1.5">
+                          <td className="border border-slate-200 bg-[#EC7063]/35 p-1">
                             <input
                               type="number"
                               min={0}
@@ -1398,22 +1350,19 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                     x.id === row.id
                                       ? {
                                           ...x,
-                                          buruk: Math.max(
-                                            0,
-                                            Number(e.target.value)
-                                          ),
+                                          buruk: Math.max(0, Number(e.target.value)),
                                         }
                                       : x
                                   )
                                 )
                               }
-                              className="font-num min-h-[40px] w-16 rounded-lg border border-slate-300 bg-white px-2 text-center font-bold"
+                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 bg-white px-1 text-center font-bold"
                             />
                           </td>
-                          <td className="font-num border border-slate-200 bg-[#1E8449] px-3 py-2 text-center text-base font-extrabold text-white">
+                          <td className="font-num border border-slate-200 bg-[#1E8449] px-2 py-1 text-center font-extrabold text-white">
                             {total}
                           </td>
-                          <td className="border border-slate-200 p-1.5 text-center">
+                          <td className="border border-slate-200 p-1 text-center">
                             <button
                               type="button"
                               disabled={quickRows.length <= 1}
@@ -1422,9 +1371,9 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                                   prev.filter((x) => x.id !== row.id)
                                 )
                               }
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-100 text-rose-700 hover:bg-rose-200 disabled:opacity-40"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded bg-rose-100 text-rose-700 hover:bg-rose-200 disabled:opacity-40"
                             >
-                              <Trash2 className="h-4 w-4" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </td>
                         </tr>
@@ -1434,26 +1383,38 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                 </table>
               </div>
 
-              <div className="flex flex-col gap-3 sm:flex-row">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={quickAlsoInventaris}
+                  onChange={(e) => setQuickAlsoInventaris(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-600"
+                />
+                <span>
+                  Sekaligus masukkan ke Inventaris Total (Menu 1) &amp; Google Spreadsheet
+                </span>
+              </label>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <button
                   type="button"
                   onClick={handleAddQuickRow}
-                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl border-2 border-blue-200 bg-blue-50 px-5 py-2.5 text-sm font-extrabold text-blue-900 hover:bg-blue-100"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-4 py-2 text-xs font-extrabold text-blue-900 hover:bg-blue-100"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>+ Tambah Baris Barang</span>
+                  <span>+ Baris Barang</span>
                 </button>
 
                 <button
                   type="submit"
                   disabled={savingQuickRoom}
-                  className="inline-flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-base font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
                 >
-                  <CheckCircle2 className="h-5 w-5" />
+                  <FileSpreadsheet className="h-4 w-4" />
                   <span>
                     {savingQuickRoom
                       ? 'MENYIMPAN...'
-                      : `SIMPAN KE "${effectiveQuickRoom || 'RUANGAN'}" & SPREADSHEET`}
+                      : `SIMPAN KE "${effectiveQuickRoom || 'RUANGAN'}"`}
                   </span>
                 </button>
               </div>
@@ -1464,106 +1425,95 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
 
       {/* TAB 2: DATA KELUAR (EKSPOR + CATAT BARANG KELUAR) */}
       {effectiveTab === 'keluar' && (
-        <div className="space-y-6">
-          {/* A. Ekspor File Data Keluar */}
-          <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6">
-            <div className="flex items-center gap-2.5">
-              <Download className="h-6 w-6 text-emerald-700" />
-              <h2 className="text-lg font-extrabold text-slate-900">
-                Keluarkan / Unduh Data (Excel CSV & JSON)
+        <div className="space-y-4">
+          <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
+            <div className="flex items-center gap-2">
+              <Download className="h-5 w-5 text-emerald-700" />
+              <h2 className="text-base font-extrabold text-slate-900 sm:text-lg">
+                Unduh Data Keluar (CSV &amp; JSON)
               </h2>
             </div>
-            <p className="text-sm text-slate-600">
-              Unduh data keluar untuk laporan Excel, arsip Yayasan, atau dikirim lewat WhatsApp.
-            </p>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => {
-                  exportInventarisCsv(state.inventaris);
-                  onShowFeedback(
-                    'success',
-                    'DATA INVENTARIS DIUNDUH',
-                    `${state.inventaris.length} barang diekspor ke file CSV Excel.`
-                  );
-                }}
-                className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border-2 border-blue-200 bg-blue-50/70 px-4 py-3 text-left font-extrabold text-slate-900 hover:bg-blue-100"
-              >
-                <div>
-                  <div className="text-base">Inventaris Total (.csv)</div>
-                  <div className="text-xs font-semibold text-slate-600">
-                    {state.inventaris.length} barang tercatat
-                  </div>
-                </div>
-                <Download className="h-5 w-5 shrink-0 text-[#1A5276]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  exportRoomChecksCsv(state.roomChecks);
-                  onShowFeedback(
-                    'success',
-                    'DATA CEK KAMAR DIUNDUH',
-                    `${state.roomChecks.length} laporan kamar diekspor ke CSV.`
-                  );
-                }}
-                className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border-2 border-indigo-200 bg-indigo-50/70 px-4 py-3 text-left font-extrabold text-slate-900 hover:bg-indigo-100"
-              >
-                <div>
-                  <div className="text-base">Cek Kamar / Room GI (.csv)</div>
-                  <div className="text-xs font-semibold text-slate-600">
-                    {state.roomChecks.length} riwayat pengecekan
-                  </div>
-                </div>
-                <Download className="h-5 w-5 shrink-0 text-indigo-700" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  exportPengajuanCsv(state.pengajuan);
-                  onShowFeedback(
-                    'success',
-                    'DATA PENGAJUAN DIUNDUH',
-                    `${state.pengajuan.length} pengajuan diekspor ke CSV.`
-                  );
-                }}
-                className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border-2 border-amber-200 bg-amber-50/70 px-4 py-3 text-left font-extrabold text-slate-900 hover:bg-amber-100"
-              >
-                <div>
-                  <div className="text-base">List Pengajuan (.csv)</div>
-                  <div className="text-xs font-semibold text-slate-600">
-                    {state.pengajuan.length} pengajuan beli
-                  </div>
-                </div>
-                <Download className="h-5 w-5 shrink-0 text-amber-800" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  exportOpnameCsv(state.opnameEntries);
-                  onShowFeedback(
-                    'success',
-                    'DATA STOK OPNAME DIUNDUH',
-                    `${state.opnameEntries.length} catatan opname diekspor ke CSV.`
-                  );
-                }}
-                className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border-2 border-teal-200 bg-teal-50/70 px-4 py-3 text-left font-extrabold text-slate-900 hover:bg-teal-100"
-              >
-                <div>
-                  <div className="text-base">Stok Opname (.csv)</div>
-                  <div className="text-xs font-semibold text-slate-600">
-                    {state.opnameEntries.length} log keluar/masuk
-                  </div>
-                </div>
-                <Download className="h-5 w-5 shrink-0 text-teal-800" />
-              </button>
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                <tbody>
+                  {[
+                    {
+                      title: 'Inventaris Total (.csv)',
+                      count: `${state.inventaris.length} barang`,
+                      action: () => {
+                        exportInventarisCsv(state.inventaris);
+                        onShowFeedback(
+                          'success',
+                          'DATA INVENTARIS DIUNDUH',
+                          `${state.inventaris.length} barang diekspor ke CSV.`
+                        );
+                      },
+                    },
+                    {
+                      title: 'Cek Kamar / Room GI (.csv)',
+                      count: `${state.roomChecks.length} laporan`,
+                      action: () => {
+                        exportRoomChecksCsv(state.roomChecks);
+                        onShowFeedback(
+                          'success',
+                          'DATA CEK KAMAR DIUNDUH',
+                          `${state.roomChecks.length} laporan kamar diekspor ke CSV.`
+                        );
+                      },
+                    },
+                    {
+                      title: 'List Pengajuan (.csv)',
+                      count: `${state.pengajuan.length} pengajuan`,
+                      action: () => {
+                        exportPengajuanCsv(state.pengajuan);
+                        onShowFeedback(
+                          'success',
+                          'DATA PENGAJUAN DIUNDUH',
+                          `${state.pengajuan.length} pengajuan diekspor ke CSV.`
+                        );
+                      },
+                    },
+                    {
+                      title: 'Stok Opname (.csv)',
+                      count: `${state.opnameEntries.length} catatan`,
+                      action: () => {
+                        exportOpnameCsv(state.opnameEntries);
+                        onShowFeedback(
+                          'success',
+                          'DATA STOK OPNAME DIUNDUH',
+                          `${state.opnameEntries.length} catatan opname diekspor ke CSV.`
+                        );
+                      },
+                    },
+                  ].map((row, idx) => (
+                    <tr
+                      key={row.title}
+                      className={idx > 0 ? 'border-t border-slate-200' : ''}
+                    >
+                      <td className="px-3 py-2.5 font-extrabold text-slate-900">
+                        {row.title}
+                      </td>
+                      <td className="font-num px-3 py-2.5 text-slate-600">
+                        {row.count}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={row.action}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1A5276] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-blue-900"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>Unduh</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1574,58 +1524,57 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                     'Seluruh data aplikasi tersimpan dalam 1 file JSON.'
                   );
                 }}
-                className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-slate-900 px-5 py-3 text-base font-extrabold text-white hover:bg-slate-800"
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-slate-800 sm:text-sm"
               >
-                <Download className="h-5 w-5" />
-                <span>Unduh Semua Data (.json)</span>
+                <Download className="h-4 w-4" />
+                <span>Backup (.json)</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleCopySummary}
-                className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3 text-base font-extrabold text-white hover:bg-emerald-700"
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 sm:text-sm"
               >
-                <Copy className="h-5 w-5" />
-                <span>Salin Ringkasan WhatsApp</span>
+                <Copy className="h-4 w-4" />
+                <span>Salin Ringkasan WA</span>
               </button>
             </div>
           </section>
 
-          {/* B. Catat Data Barang Keluar (Out) */}
-          <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6">
-            <div className="flex items-center gap-2.5">
-              <PackageMinus className="h-6 w-6 text-rose-600" />
-              <h2 className="text-lg font-extrabold text-slate-900">
-                Catat Data Barang Keluar (Inventaris Out)
+          <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
+            <div className="flex items-center gap-2">
+              <PackageMinus className="h-5 w-5 text-rose-600" />
+              <h2 className="text-base font-extrabold text-slate-900 sm:text-lg">
+                Catat Barang Keluar (Out)
               </h2>
             </div>
 
             {state.inventaris.length === 0 ? (
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-base font-bold text-slate-700">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-center text-sm font-bold text-slate-700">
                 Belum ada data, silakan tambah dulu ya
               </div>
             ) : (
-              <form onSubmit={handleSubmitBarangKeluar} className="space-y-4">
-                <div>
-                  <label className="block text-base font-bold text-slate-800">
-                    Pilih Barang yang Keluar
-                  </label>
-                  <select
-                    value={selectedBarang?.id || ''}
-                    onChange={(e) => setSelectedItemId(e.target.value)}
-                    className="mt-2 min-h-[52px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-base font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
-                  >
-                    {state.inventaris.map((it) => (
-                      <option key={it.id} value={it.id}>
-                        {it.namaBarang} (Stock Gudang: {it.stock})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <form onSubmit={handleSubmitBarangKeluar} className="space-y-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div>
-                    <label className="block text-base font-bold text-slate-800">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Pilih Barang
+                    </label>
+                    <select
+                      value={selectedBarang?.id || ''}
+                      onChange={(e) => setSelectedItemId(e.target.value)}
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 sm:text-sm"
+                    >
+                      {state.inventaris.map((it) => (
+                        <option key={it.id} value={it.id}>
+                          {it.namaBarang} (Stock: {it.stock})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800">
                       Jumlah Keluar (Out)
                     </label>
                     <input
@@ -1635,31 +1584,34 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                       onChange={(e) =>
                         setKeluarQty(Math.max(1, Number(e.target.value)))
                       }
-                      className="font-num mt-2 min-h-[52px] w-full rounded-2xl border-2 border-rose-300 bg-rose-50/40 px-4 text-xl font-extrabold text-slate-900 focus:border-rose-500 focus:bg-white focus:outline-none"
+                      className="font-num mt-1 min-h-[42px] w-full rounded-xl border border-rose-300 bg-rose-50/40 px-3 text-sm font-extrabold text-slate-900"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-base font-bold text-slate-800">
+                    <label className="block text-xs font-bold text-slate-800">
                       Tanggal Keluar
                     </label>
                     <input
                       type="date"
                       value={keluarTanggal}
                       onChange={(e) => setKeluarTanggal(e.target.value)}
-                      className="mt-2 min-h-[52px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-base font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 sm:text-sm"
                     />
                   </div>
                 </div>
 
                 {selectedBarang && (
-                  <div className="rounded-2xl bg-slate-50 p-4 text-sm font-bold text-slate-700">
-                    Sisa Stock Gudang setelah keluar:{' '}
-                    <span className="font-num text-base font-extrabold text-slate-950">
-                      {Math.max(0, Number(selectedBarang.stock || 0) - Number(keluarQty || 0))}
+                  <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700">
+                    Sisa Stock setelah keluar:{' '}
+                    <span className="font-num text-sm font-extrabold text-slate-950">
+                      {Math.max(
+                        0,
+                        Number(selectedBarang.stock || 0) - Number(keluarQty || 0)
+                      )}
                     </span>{' '}
-                    · Total Out tercatat:{' '}
-                    <span className="font-num text-base font-extrabold text-rose-700">
+                    · Total Out:{' '}
+                    <span className="font-num text-sm font-extrabold text-rose-700">
                       {Number(selectedBarang.qtyOut || 0) + Number(keluarQty || 0)}
                     </span>
                   </div>
@@ -1668,12 +1620,12 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                 <button
                   type="submit"
                   disabled={savingKeluar}
-                  className="flex min-h-[58px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 px-6 py-3.5 text-lg font-extrabold text-white hover:bg-rose-700 disabled:opacity-60"
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-rose-700 disabled:opacity-60"
                 >
-                  <PackageMinus className="h-5 w-5" />
+                  <PackageMinus className="h-4 w-4" />
                   <span>
                     {savingKeluar
-                      ? 'SEDANG MENYIMPAN...'
+                      ? 'MENYIMPAN...'
                       : isAdmin
                       ? 'SIMPAN DATA BARANG KELUAR'
                       : 'MASUK ADMIN & SIMPAN BARANG KELUAR'}

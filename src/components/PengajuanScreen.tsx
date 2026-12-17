@@ -67,59 +67,59 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100"
+          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 sm:min-h-[50px] sm:px-5 sm:text-base"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
           <span>{backLabel}</span>
         </button>
 
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-2">
           {isAdmin && (
             <button
               type="button"
               onClick={onAddColumn}
-              className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-blue-100 px-5 py-3 text-base font-bold text-blue-900 hover:bg-blue-200"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-blue-100 px-3 py-2 text-xs font-bold text-blue-900 hover:bg-blue-200 sm:min-h-[50px] sm:px-4 sm:text-sm"
             >
-              <Columns3 className="h-5 w-5" />
-              <span>+ TAMBAH KOLOM BARU</span>
+              <Columns3 className="h-4 w-4" />
+              <span>+ Kolom</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onAddNew}
-            className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-base font-bold text-white hover:bg-emerald-700"
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 sm:min-h-[50px] sm:px-5 sm:text-sm"
           >
-            <Plus className="h-5 w-5" strokeWidth={2.5} />
-            <span>+ BUAT PENGAJUAN BARU</span>
+            <Plus className="h-4 w-4" strokeWidth={2.5} />
+            <span>+ Pengajuan Baru</span>
           </button>
         </div>
       </div>
 
       {/* Header, Info 3 Foto, Pencarian & Filter Status */}
-      <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 sm:rounded-3xl sm:p-5">
+        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
           <div>
-            <h1 className="text-2xl font-extrabold text-slate-900">
+            <h1 className="text-lg font-extrabold text-slate-900 sm:text-2xl">
               Menu 4: List Pengajuan Beli
             </h1>
-            <p className="mt-1 text-base text-slate-600">
+            <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
               Ajukan barang baru, setujui (ACC), lalu unggah Foto Nota setelah selesai dibeli.
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2 rounded-2xl bg-slate-100 p-1.5">
+          <div className="flex gap-1.5 overflow-x-auto rounded-xl bg-slate-100 p-1">
             {(['ALL', 'PENGAJUAN', 'ACC', 'SELESAI'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setFilter(tab)}
-                className={`min-h-[44px] rounded-xl px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap ${
+                className={`min-h-[36px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap sm:min-h-[40px] sm:text-sm ${
                   filter === tab
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -131,247 +131,386 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
           </div>
         </div>
 
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-          <Info className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950 sm:p-3.5 sm:text-sm">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <span>
-            <strong>3 Foto Wajib:</strong> 1. Foto Barang · 2. Foto / SS Shopee (harga) · 3. Foto Nota / Kuitansi (setelah beli, setelah ACC). Di Google Drive otomatis urut: <strong>01_Barang</strong>, <strong>02_Shopee</strong>, <strong>03_Nota</strong>.
+            <strong>3 Foto Urut:</strong> 01_Barang · 02_Shopee · 03_Nota (muncul setelah status ACC).
           </span>
         </div>
 
         <div className="relative">
-          <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari pengajuan barang..."
-            className="min-h-[48px] w-full rounded-2xl border-2 border-slate-200 bg-slate-50 pl-12 pr-4 text-base font-medium focus:border-blue-600 focus:bg-white focus:outline-none"
+            className="min-h-[42px] w-full rounded-xl border-2 border-slate-200 bg-slate-50 pl-9 pr-3 text-xs font-medium focus:border-blue-600 focus:bg-white focus:outline-none sm:min-h-[46px] sm:text-sm"
           />
         </div>
       </section>
 
-      {/* Daftar Kartu Pengajuan */}
       {filtered.length === 0 ? (
-        <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-xl font-bold text-slate-800">
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+          <p className="text-base font-bold text-slate-800 sm:text-xl">
             {items.length === 0
               ? 'Belum ada data, silakan tambah dulu ya'
               : 'Belum ada data pengajuan yang cocok.'}
           </p>
-          <p className="mt-2 text-base text-slate-600">
-            Tekan tombol hijau &ldquo;+ BUAT PENGAJUAN BARU&rdquo; di atas untuk mengajukan pembelian barang.
-          </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          {filtered.map((item) => {
-            const statusBoxClass =
-              item.status === 'SELESAI'
-                ? 'bg-emerald-100 text-emerald-900'
-                : item.status === 'ACC'
-                ? 'bg-blue-100 text-blue-900'
-                : 'bg-amber-100 text-amber-950';
+        <>
+          {/* VERSI HP: TABEL RINGKAS (TANPA KARTU BESAR) */}
+          <div className="max-h-[65vh] overflow-auto rounded-xl border border-slate-300 bg-white md:hidden">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="bg-[#1A5276] font-bold text-white">
+                  <th className="sticky top-0 z-20 bg-[#1A5276] px-2.5 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Barang &amp; Tgl
+                  </th>
+                  <th className="sticky top-0 z-20 bg-[#1A5276] px-2 py-2 text-right shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Qty / Total
+                  </th>
+                  <th className="sticky top-0 z-20 bg-[#1A5276] px-2.5 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Status &amp; Aksi
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((item, idx) => {
+                  const statusBadge =
+                    item.status === 'SELESAI'
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : item.status === 'ACC'
+                      ? 'bg-blue-100 text-blue-900'
+                      : 'bg-amber-100 text-amber-950';
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`border-t border-slate-200 ${
+                        idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
+                      }`}
+                    >
+                      <td className="px-2.5 py-2 align-top">
+                        <div className="font-extrabold text-slate-900">
+                          {item.namaBarang}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {item.tanggal || '-'}
+                        </div>
+                        {item.description && (
+                          <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-600">
+                            {item.description}
+                          </div>
+                        )}
+                        {(item.fotoBarang || item.fotoShopee || item.fotoNota) && (
+                          <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-bold text-blue-700">
+                            {item.fotoBarang && (
+                              <a
+                                href={item.fotoBarang}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline"
+                              >
+                                01_Barang
+                              </a>
+                            )}
+                            {item.fotoShopee && (
+                              <a
+                                href={item.fotoShopee}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline"
+                              >
+                                02_Shopee
+                              </a>
+                            )}
+                            {item.fotoNota && (
+                              <a
+                                href={item.fotoNota}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-emerald-700 underline"
+                              >
+                                03_Nota
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="font-num px-2 py-2 text-right align-top whitespace-nowrap">
+                        <div className="font-extrabold text-slate-900">
+                          {item.jumlah} pcs
+                        </div>
+                        <div className="text-[11px] font-bold text-emerald-700">
+                          {formatRupiah(item.jumlahHarga)}
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2 align-top">
+                        <div className="flex flex-col items-start gap-1.5">
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-extrabold ${statusBadge}`}
+                          >
+                            {item.status}
+                          </span>
 
-            return (
-              <article
-                key={item.id}
-                className="flex flex-col justify-between rounded-3xl border-2 border-slate-200 bg-white p-6"
-              >
-                <div>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-xl font-extrabold text-slate-900">
-                        {item.namaBarang}
-                      </h2>
-                      <p className="mt-0.5 text-sm text-slate-500">
-                        {item.tanggal ? `Diajukan ${item.tanggal}` : 'Pengajuan Pembelian'}
+                          {item.status === 'PENGAJUAN' && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateStatus(item, 'ACC')}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-extrabold text-white"
+                            >
+                              <Check className="h-3 w-3" />
+                              <span>ACC</span>
+                            </button>
+                          )}
+
+                          {item.status === 'ACC' && (
+                            <div className="flex flex-wrap gap-1">
+                              <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-amber-300 px-2 py-1 text-[11px] font-extrabold text-slate-950">
+                                <Receipt className="h-3 w-3" />
+                                <span>
+                                  {uploadingNotaId === item.id
+                                    ? 'Upload...'
+                                    : item.fotoNota
+                                    ? 'Ganti Nota'
+                                    : 'Nota'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={uploadingNotaId === item.id}
+                                  onChange={(e) => handleNotaFile(e, item)}
+                                  className="hidden"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateStatus(item, 'SELESAI')}
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-extrabold text-white"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>Selesai</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* VERSI LAPTOP: GRID RINGKAS */}
+          <div className="hidden grid-cols-1 gap-5 md:grid lg:grid-cols-2">
+            {filtered.map((item) => {
+              const statusBoxClass =
+                item.status === 'SELESAI'
+                  ? 'bg-emerald-100 text-emerald-900'
+                  : item.status === 'ACC'
+                  ? 'bg-blue-100 text-blue-900'
+                  : 'bg-amber-100 text-amber-950';
+
+              return (
+                <article
+                  key={item.id}
+                  className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-5"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-lg font-extrabold text-slate-900">
+                          {item.namaBarang}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {item.tanggal ? `Diajukan ${item.tanggal}` : 'Pengajuan Pembelian'}
+                        </p>
+                      </div>
+                      <div
+                        className={`rounded-xl px-3 py-1.5 text-xs font-extrabold ${statusBoxClass}`}
+                      >
+                        Status: {item.status}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-3 gap-2">
+                      <div className="rounded-xl bg-amber-50 p-2.5">
+                        <div className="text-[11px] font-bold text-amber-900">Jumlah</div>
+                        <div className="font-num mt-0.5 text-lg font-extrabold text-slate-900">
+                          {item.jumlah}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 p-2.5">
+                        <div className="text-[11px] font-bold text-slate-600">Harga Satuan</div>
+                        <div className="font-num mt-0.5 text-sm font-bold text-slate-900">
+                          {formatRupiah(item.estimasiHarga)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-emerald-700 p-2.5 text-white">
+                        <div className="text-[11px] font-bold text-emerald-100">Total Harga</div>
+                        <div className="font-num mt-0.5 text-sm font-extrabold">
+                          {formatRupiah(item.jumlahHarga)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {item.description && (
+                      <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+                        {item.description}
                       </p>
-                    </div>
-                    <div
-                      className={`rounded-xl px-4 py-2 text-sm font-extrabold ${statusBoxClass}`}
-                    >
-                      Status: {item.status}
-                    </div>
+                    )}
+
+                    {(item.fotoBarang || item.fotoShopee || item.fotoNota) && (
+                      <div className="mt-3 grid grid-cols-3 gap-2">
+                        {item.fotoBarang && (
+                          <div>
+                            <div className="mb-1 text-xs font-bold text-slate-600">
+                              01_Barang
+                            </div>
+                            {item.fotoBarang.startsWith('data:image') ? (
+                              <img
+                                src={item.fotoBarang}
+                                alt={`01 Barang ${item.namaBarang}`}
+                                referrerPolicy="no-referrer"
+                                className="h-20 w-full rounded-xl border border-slate-200 object-cover"
+                              />
+                            ) : (
+                              <a
+                                href={item.fotoBarang}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex h-16 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-2 text-center text-xs font-bold text-blue-800 hover:bg-blue-100"
+                              >
+                                Buka 01_Barang
+                              </a>
+                            )}
+                          </div>
+                        )}
+
+                        {item.fotoShopee && (
+                          <div>
+                            <div className="mb-1 text-xs font-bold text-slate-600">
+                              02_Shopee
+                            </div>
+                            {item.fotoShopee.startsWith('data:image') ? (
+                              <img
+                                src={item.fotoShopee}
+                                alt={`02 Shopee ${item.namaBarang}`}
+                                referrerPolicy="no-referrer"
+                                className="h-20 w-full rounded-xl border border-slate-200 object-cover"
+                              />
+                            ) : (
+                              <a
+                                href={item.fotoShopee}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex h-16 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-2 text-center text-xs font-bold text-blue-800 hover:bg-blue-100"
+                              >
+                                Buka 02_Shopee
+                              </a>
+                            )}
+                          </div>
+                        )}
+
+                        {item.fotoNota && (
+                          <div>
+                            <div className="mb-1 text-xs font-bold text-emerald-700">
+                              03_Nota
+                            </div>
+                            {item.fotoNota.startsWith('data:image') ? (
+                              <img
+                                src={item.fotoNota}
+                                alt={`03 Nota ${item.namaBarang}`}
+                                referrerPolicy="no-referrer"
+                                className="h-20 w-full rounded-xl border border-emerald-300 object-cover"
+                              />
+                            ) : (
+                              <a
+                                href={item.fotoNota}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex h-16 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-center text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                Buka 03_Nota
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Rincian Jumlah & Harga */}
-                  <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    <div className="rounded-2xl bg-amber-50 p-3">
-                      <div className="text-xs font-bold text-amber-900">Jumlah</div>
-                      <div className="font-num mt-0.5 text-xl font-extrabold text-slate-900">
-                        {item.jumlah}
-                      </div>
-                    </div>
-                    <div className="rounded-2xl bg-slate-50 p-3">
-                      <div className="text-xs font-bold text-slate-600">Harga Satuan</div>
-                      <div className="font-num mt-0.5 text-base font-bold text-slate-900">
-                        {formatRupiah(item.estimasiHarga)}
-                      </div>
-                    </div>
-                    <div className="rounded-2xl bg-emerald-700 p-3 text-white">
-                      <div className="text-xs font-bold text-emerald-100">Total Harga</div>
-                      <div className="font-num mt-0.5 text-base font-extrabold">
-                        {formatRupiah(item.jumlahHarga)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {item.description && (
-                    <p className="mt-4 rounded-2xl bg-slate-50 p-3.5 text-base text-slate-700">
-                      {item.description}
-                    </p>
-                  )}
-
-                  {/* Preview 3 Foto Urut: 01_Barang, 02_Shopee, 03_Nota */}
-                  {(item.fotoBarang || item.fotoShopee || item.fotoNota) && (
-                    <div className="mt-4 grid grid-cols-3 gap-2.5">
-                      {item.fotoBarang && (
-                        <div>
-                          <div className="mb-1 text-xs font-bold text-slate-600">
-                            01_Barang
-                          </div>
-                          {item.fotoBarang.startsWith('data:image') ? (
-                            <img
-                              src={item.fotoBarang}
-                              alt={`01 Barang ${item.namaBarang}`}
-                              referrerPolicy="no-referrer"
-                              className="h-24 w-full rounded-xl border border-slate-200 object-cover"
-                            />
-                          ) : (
-                            <a
-                              href={item.fotoBarang}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="flex h-20 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-2 text-center text-xs font-bold text-blue-800 hover:bg-blue-100"
-                            >
-                              Buka 01_Barang
-                            </a>
-                          )}
-                        </div>
-                      )}
-
-                      {item.fotoShopee && (
-                        <div>
-                          <div className="mb-1 text-xs font-bold text-slate-600">
-                            02_Shopee
-                          </div>
-                          {item.fotoShopee.startsWith('data:image') ? (
-                            <img
-                              src={item.fotoShopee}
-                              alt={`02 Shopee ${item.namaBarang}`}
-                              referrerPolicy="no-referrer"
-                              className="h-24 w-full rounded-xl border border-slate-200 object-cover"
-                            />
-                          ) : (
-                            <a
-                              href={item.fotoShopee}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="flex h-20 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-2 text-center text-xs font-bold text-blue-800 hover:bg-blue-100"
-                            >
-                              Buka 02_Shopee
-                            </a>
-                          )}
-                        </div>
-                      )}
-
-                      {item.fotoNota && (
-                        <div>
-                          <div className="mb-1 text-xs font-bold text-emerald-700">
-                            03_Nota
-                          </div>
-                          {item.fotoNota.startsWith('data:image') ? (
-                            <img
-                              src={item.fotoNota}
-                              alt={`03 Nota ${item.namaBarang}`}
-                              referrerPolicy="no-referrer"
-                              className="h-24 w-full rounded-xl border border-emerald-300 object-cover"
-                            />
-                          ) : (
-                            <a
-                              href={item.fotoNota}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="flex h-20 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-center text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                            >
-                              Buka 03_Nota
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Tombol Aksi Status & Upload Foto Nota (03_Nota) */}
-                <div className="mt-5 space-y-3 pt-2">
-                  {item.status === 'PENGAJUAN' && (
-                    <button
-                      type="button"
-                      onClick={() => onUpdateStatus(item, 'ACC')}
-                      className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3 text-base font-extrabold text-white hover:bg-blue-700"
-                    >
-                      <Check className="h-5 w-5" strokeWidth={2.5} />
-                      <span>SETUJUI PENGAJUAN (ACC)</span>
-                    </button>
-                  )}
-
-                  {item.status === 'ACC' && (
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <label className="flex min-h-[52px] cursor-pointer items-center justify-center gap-2 rounded-2xl bg-amber-300 px-4 py-3 text-center text-sm font-extrabold text-slate-950 hover:bg-amber-400">
-                        <Receipt className="h-5 w-5 shrink-0" />
-                        <span>
-                          {uploadingNotaId === item.id
-                            ? 'SEDANG UPLOAD NOTA...'
-                            : item.fotoNota
-                            ? 'Ganti 03_Foto Nota'
-                            : 'Upload 03_Foto Nota'}
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          disabled={uploadingNotaId === item.id}
-                          onChange={(e) => handleNotaFile(e, item)}
-                          className="hidden"
-                        />
-                      </label>
-
+                  <div className="mt-4 space-y-2 pt-2">
+                    {item.status === 'PENGAJUAN' && (
                       <button
                         type="button"
-                        onClick={() => onUpdateStatus(item, 'SELESAI')}
-                        className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-base font-extrabold text-white hover:bg-emerald-700"
+                        onClick={() => onUpdateStatus(item, 'ACC')}
+                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-blue-700"
                       >
-                        <CheckCircle2 className="h-5 w-5" />
-                        <span>TANDAI SELESAI</span>
+                        <Check className="h-4 w-4" strokeWidth={2.5} />
+                        <span>SETUJUI PENGAJUAN (ACC)</span>
                       </button>
-                    </div>
-                  )}
+                    )}
 
-                  {item.status === 'SELESAI' && (
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-2xl bg-emerald-50 p-3">
-                      <div className="inline-flex items-center gap-2 text-base font-bold text-emerald-800">
-                        <CheckCircle2 className="h-5 w-5" />
-                        <span>Pembelian Sudah Selesai</span>
-                      </div>
-                      {!item.fotoNota && (
-                        <label className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-amber-200 px-3 py-1.5 text-xs font-extrabold text-slate-900 hover:bg-amber-300">
-                          <Receipt className="h-4 w-4" />
-                          <span>Susulkan 03_Foto Nota</span>
+                    {item.status === 'ACC' && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="flex min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-300 px-3 py-2 text-center text-xs font-extrabold text-slate-950 hover:bg-amber-400">
+                          <Receipt className="h-4 w-4 shrink-0" />
+                          <span>
+                            {uploadingNotaId === item.id
+                              ? 'UPLOAD NOTA...'
+                              : item.fotoNota
+                              ? 'Ganti 03_Nota'
+                              : 'Upload 03_Nota'}
+                          </span>
                           <input
                             type="file"
                             accept="image/*"
+                            disabled={uploadingNotaId === item.id}
                             onChange={(e) => handleNotaFile(e, item)}
                             className="hidden"
                           />
                         </label>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onUpdateStatus(item, 'SELESAI')}
+                          className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>TANDAI SELESAI</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {item.status === 'SELESAI' && (
+                      <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 p-2.5">
+                        <div className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-800">
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>Pembelian Selesai</span>
+                        </div>
+                        {!item.fotoNota && (
+                          <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg bg-amber-200 px-2.5 py-1 text-xs font-extrabold text-slate-900 hover:bg-amber-300">
+                            <Receipt className="h-3.5 w-3.5" />
+                            <span>Susulkan Nota</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleNotaFile(e, item)}
+                              className="hidden"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );

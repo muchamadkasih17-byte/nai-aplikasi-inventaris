@@ -1,21 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownToLine,
   ArrowLeftRight,
   BarChart3,
   BedDouble,
   ClipboardList,
   Columns3,
-  Lock,
   Package,
   PackageCheck,
   Plus,
   RefreshCw,
   Search,
-  Settings,
   ShoppingCart,
 } from 'lucide-react';
 import { AppDataState, MenuScreen } from '../types';
-import { formatRupiah, isValidAppsScriptUrl } from '../services/storageService';
+import { formatRupiah } from '../services/storageService';
 
 interface HomeScreenProps {
   state: AppDataState;
@@ -23,7 +22,6 @@ interface HomeScreenProps {
   onNavigate: (screen: MenuScreen) => void;
   onOpenDataTransfer: () => void;
   onSyncSheet?: () => Promise<boolean>;
-  onRequestAdmin: () => void;
   onQuickAddBarang: () => void;
   onQuickAddKolom: () => void;
   onQuickAddRuangan: () => void;
@@ -37,7 +35,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigate,
   onOpenDataTransfer,
   onSyncSheet,
-  onRequestAdmin,
   onQuickAddBarang,
   onQuickAddKolom,
   onQuickAddRuangan,
@@ -53,12 +50,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setSyncing(false);
   };
 
-  const isConnected = isValidAppsScriptUrl(state.appsScriptUrl);
   const totalBarang = state.inventaris.length;
   const barangKurang = state.inventaris.filter(
     (it) => it.kurang > 0 || it.buruk > 0 || it.stock === 0
   ).length;
-  const pengajuanBaru = state.pengajuan.filter((p) => p.status === 'PENGAJUAN').length;
+  const pengajuanBaru = state.pengajuan.filter(
+    (p) => p.status === 'PENGAJUAN'
+  ).length;
+  const totalHasilRuangan = Math.max(
+    state.rooms.length,
+    state.hasilCekData?.rooms?.length || 0
+  );
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -124,7 +126,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           const hist = state.opnameEntries.filter(
             (e) => e.group === o.group && e.kategori === o.name
           );
-          const sisa = hist.length > 0 ? hist[hist.length - 1].totalKeseluruhan : 0;
+          const sisa =
+            hist.length > 0 ? hist[hist.length - 1].totalKeseluruhan : 0;
           results.push({
             id: `sr-op-${o.group}-${o.name}`,
             source: 'Stok Opname',
@@ -139,80 +142,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, [searchQuery, filter, state]);
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-6">
       {/* Header Utama & Ringkasan */}
-      <section className="rounded-3xl bg-[#1A5276] p-6 text-white sm:p-8">
-        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-          <div>
-            <p className="text-sm font-semibold text-blue-100">
-              Yayasan Nawasena Arsa Indonesia · {isAdmin ? 'Mode Admin (Akses Penuh)' : 'Mode Staff (Cek & Input Harian)'}
-            </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
-              Sistem Aset Nawasena Arsa Indonesia
-            </h1>
-            <p className="mt-2 max-w-2xl text-base text-blue-100">
-              {isAdmin
-                ? 'Anda berada di Mode Admin. Anda dapat mengubah inventaris, menambah kolom/ruangan, dan mengatur koneksi Google Sheet.'
-                : 'Anda berada di Mode Staff. Anda dapat melihat Inventaris Total dan mengisi menu Cek Kamar, Hasil Cek, Pengajuan, serta Stok Opname.'}
-            </p>
-          </div>
-
-          {/* Tombol Sinkronkan Sheet, Tarik / Data Keluar & Pengaturan */}
-          <div className="flex flex-wrap gap-2.5 shrink-0">
-            {onSyncSheet && (
-              <button
-                type="button"
-                disabled={syncing}
-                onClick={handleSync}
-                className="inline-flex min-h-[52px] shrink-0 items-center gap-2 rounded-2xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-white/25 whitespace-nowrap disabled:opacity-60 sm:text-base"
-              >
-                <RefreshCw
-                  className={`h-5 w-5 shrink-0 ${syncing ? 'animate-spin' : ''}`}
-                />
-                <span>{syncing ? 'Menyinkronkan...' : 'Sinkronkan Sheet'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onOpenDataTransfer}
-              className="inline-flex min-h-[52px] shrink-0 items-center gap-2 rounded-2xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-white/25 whitespace-nowrap sm:text-base"
-            >
-              <ArrowLeftRight className="h-5 w-5 shrink-0" />
-              <span>{isAdmin ? 'Tarik / Data Keluar' : 'Ekspor Data Keluar'}</span>
-            </button>
-
-            {isAdmin ? (
-              <button
-                type="button"
-                onClick={() => onNavigate('settings')}
-                className={`inline-flex min-h-[52px] shrink-0 items-center gap-2.5 rounded-2xl px-5 py-3 text-base font-bold transition-colors whitespace-nowrap ${
-                  isConnected
-                    ? 'bg-emerald-500 text-white hover:bg-emerald-600'
-                    : 'bg-amber-300 text-slate-950 hover:bg-amber-400'
-                }`}
-              >
-                <Settings className="h-5 w-5 shrink-0" />
-                <span>
-                  {isConnected ? 'Terhubung ke Google Sheet' : 'Pasang Link Google Sheet'}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onRequestAdmin}
-                className="inline-flex min-h-[52px] shrink-0 items-center gap-2.5 rounded-2xl bg-white/15 px-5 py-3 text-base font-bold text-white transition-colors hover:bg-white/25 whitespace-nowrap"
-              >
-                <Lock className="h-5 w-5 shrink-0" />
-                <span>Masuk Mode Admin</span>
-              </button>
-            )}
-          </div>
+      <section className="rounded-3xl bg-[#1A5276] p-5 text-white sm:p-8">
+        <div>
+          <p className="text-xs font-semibold text-blue-100 sm:text-sm">
+            Yayasan Nawasena Arsa Indonesia
+          </p>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
+            Sistem Aset Nawasena Arsa Indonesia
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-blue-100 sm:text-base">
+            {isAdmin
+              ? 'Anda berada di Mode Admin. Kelola inventaris, tarik & ambil data, lihat Code.gs, serta atur Google Spreadsheet.'
+              : 'Pilih kartu menu di bawah untuk melihat Inventaris, mengisi Cek Kamar, melihat Hasil Cek, Pengajuan Beli, atau Stok Opname.'}
+          </p>
         </div>
 
         {/* 3 Angka Ringkasan */}
-        <div className="mt-6 grid grid-cols-3 gap-3 sm:max-w-xl">
-          <div className="rounded-2xl bg-white p-4 text-center text-slate-900">
+        <div className="mt-5 grid grid-cols-3 gap-3 sm:max-w-xl">
+          <div className="rounded-2xl bg-white p-3.5 text-center text-slate-900 sm:p-4">
             <div className="font-num text-2xl font-extrabold sm:text-3xl">
               {totalBarang}
             </div>
@@ -220,7 +169,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               Total Barang
             </div>
           </div>
-          <div className="rounded-2xl bg-white p-4 text-center text-slate-900">
+          <div className="rounded-2xl bg-white p-3.5 text-center text-slate-900 sm:p-4">
             <div className="font-num text-2xl font-extrabold text-amber-700 sm:text-3xl">
               {barangKurang}
             </div>
@@ -228,7 +177,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               Barang Kurang
             </div>
           </div>
-          <div className="rounded-2xl bg-white p-4 text-center text-slate-900">
+          <div className="rounded-2xl bg-white p-3.5 text-center text-slate-900 sm:p-4">
             <div className="font-num text-2xl font-extrabold text-blue-700 sm:text-3xl">
               {pengajuanBaru}
             </div>
@@ -240,7 +189,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </section>
 
       {/* PENCARIAN UTAMA & FILTER */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6">
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-6">
         <div className="relative">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
           <input
@@ -248,7 +197,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari barang atau ruangan apa? Contoh: kasur, kamar 1, sabun..."
-            className="min-h-[54px] w-full rounded-2xl border-2 border-[#1A5276] bg-white pl-12 pr-4 text-base font-semibold text-slate-900 focus:outline-none"
+            className="min-h-[50px] w-full rounded-2xl border-2 border-[#1A5276] bg-white pl-12 pr-4 text-base font-semibold text-slate-900 focus:outline-none sm:min-h-[54px]"
           />
         </div>
 
@@ -294,7 +243,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </div>
                     <div className="text-sm text-slate-600">{res.detail}</div>
                   </div>
-                  <span className="shrink-0 text-sm font-bold text-blue-700">
+                  <span className="shrink-0 text-sm font-bold text-blue-700 whitespace-nowrap">
                     Buka Menu →
                   </span>
                 </button>
@@ -304,185 +253,245 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         )}
       </section>
 
-      {/* 5 MENU KARTU UTAMA */}
-      <section aria-label="Menu Utama">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* 1. INVENTARIS TOTAL (Bisa dilihat oleh Staff, hanya Admin bisa edit) */}
+      {/* MENU DASHBOARD: 5 KARTU WARNA BERBEDA (HP: 2 KARTU KE SAMPING, COMPACT) */}
+      <section aria-label="Menu Utama Dashboard" className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+          <h2 className="text-lg font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+            Menu Utama Dashboard
+          </h2>
+          <p className="text-xs font-medium text-slate-500 sm:text-sm">
+            Pilih salah satu dari 5 menu di bawah
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
+          {/* 1. INVENTARIS TOTAL — BLOK BIRU */}
           <button
             type="button"
             onClick={() => onNavigate('inventaris')}
-            className="group flex flex-col justify-between rounded-3xl border-2 border-blue-200 bg-white p-6 text-left transition-all hover:border-blue-500 hover:bg-blue-50/30"
+            className="group flex flex-col justify-between rounded-2xl border-2 border-[#2E86C1] bg-[#D6EAF8] p-3.5 text-left transition-all hover:bg-[#C3E1F5] sm:rounded-3xl sm:p-6"
           >
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-100 text-blue-800">
-                <Package className="h-8 w-8" />
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1A5276] text-white sm:h-14 sm:w-14 sm:rounded-2xl">
+                  <Package className="h-5 w-5 sm:h-8 sm:w-8" />
+                </div>
+                <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#154360] sm:text-sm">
+                  {totalBarang} barang
+                </span>
               </div>
-              <span className="font-num text-sm font-bold text-slate-500">
-                {isAdmin ? `${totalBarang} barang · Edit Aktif` : `${totalBarang} barang · Hanya Lihat`}
-              </span>
-            </div>
-            <div className="mt-4">
-              <h2 className="text-xl font-extrabold text-slate-900">
+              <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">
                 1. Inventaris Total
-              </h2>
-              <p className="mt-1 text-base text-slate-600">
+              </h3>
+              <p className="mt-1 line-clamp-2 text-xs leading-snug text-slate-800 sm:line-clamp-none sm:mt-1.5 sm:text-base sm:leading-relaxed">
                 {isAdmin
                   ? 'Semua barang yayasan, tambah, ubah stock, baik / kurang / buruk.'
-                  : 'Lihat daftar semua barang yayasan beserta jumlah baik / kurang / buruk.'}
+                  : 'Daftar seluruh barang yayasan beserta stok dan kondisinya.'}
               </p>
             </div>
-            <div className="mt-5 inline-flex min-h-[46px] items-center gap-2 self-start rounded-xl bg-blue-100 px-4 py-2 text-sm font-extrabold text-blue-900 group-hover:bg-blue-600 group-hover:text-white">
-              <ClipboardList className="h-4 w-4" />
-              <span>LIHAT BARANG →</span>
+            <div className="mt-3 inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-lg bg-[#1A5276] px-2.5 py-1.5 text-[11px] font-extrabold text-white transition-colors group-hover:bg-[#154360] whitespace-nowrap sm:mt-5 sm:min-h-[46px] sm:gap-2 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm">
+              <ClipboardList className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span>LIHAT →</span>
             </div>
           </button>
 
-          {/* 2. CEK KAMAR / GI */}
+          {/* 2. CEK KAMAR / GI — BLOK UNGU NAWASENA */}
           <button
             type="button"
             onClick={() => onNavigate('room_gi')}
-            className="group flex flex-col justify-between rounded-3xl border-2 border-indigo-200 bg-white p-6 text-left transition-all hover:border-indigo-500 hover:bg-indigo-50/30"
+            className="group flex flex-col justify-between rounded-2xl border-2 border-[#8E44AD] bg-[#EBDEF0] p-3.5 text-left transition-all hover:bg-[#DFCCE7] sm:rounded-3xl sm:p-6"
           >
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-800">
-                <BedDouble className="h-8 w-8" />
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#5E217A] text-white sm:h-14 sm:w-14 sm:rounded-2xl">
+                  <BedDouble className="h-5 w-5 sm:h-8 sm:w-8" />
+                </div>
+                <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#4A235A] sm:text-sm">
+                  {state.rooms.length} ruang
+                </span>
               </div>
-              <span className="font-num text-sm font-bold text-slate-500">
-                {state.rooms.length} ruangan
-              </span>
-            </div>
-            <div className="mt-4">
-              <h2 className="text-xl font-extrabold text-slate-900">
+              <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">
                 2. Cek Kamar / GI
-              </h2>
-              <p className="mt-1 text-base text-slate-600">
-                Cek kamar harian, hitung barang, klik kondisi Baik / Kurang / Buruk.
+              </h3>
+              <p className="mt-1 line-clamp-2 text-xs leading-snug text-slate-800 sm:line-clamp-none sm:mt-1.5 sm:text-base sm:leading-relaxed">
+                Cek kamar harian, input barang ruang, kondisi Baik / Kurang / Buruk.
               </p>
             </div>
-            <div className="mt-5 inline-flex min-h-[46px] items-center gap-2 self-start rounded-xl bg-indigo-100 px-4 py-2 text-sm font-extrabold text-indigo-900 group-hover:bg-indigo-600 group-hover:text-white">
-              <BedDouble className="h-4 w-4" />
+            <div className="mt-3 inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-lg bg-[#5E217A] px-2.5 py-1.5 text-[11px] font-extrabold text-white transition-colors group-hover:bg-[#4A1962] whitespace-nowrap sm:mt-5 sm:min-h-[46px] sm:gap-2 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm">
+              <BedDouble className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
               <span>CEK KAMAR →</span>
             </div>
           </button>
 
-          {/* 3. HASIL PENGECEKAN INVENTARIS */}
+          {/* 3. HASIL PENGECEKAN — BLOK HIJAU */}
           <button
             type="button"
             onClick={() => onNavigate('hasil_cek')}
-            className="group flex flex-col justify-between rounded-3xl border-2 border-emerald-300 bg-white p-6 text-left transition-all hover:border-emerald-600 hover:bg-emerald-50/40 md:col-span-2"
+            className="group flex flex-col justify-between rounded-2xl border-2 border-[#27AE60] bg-[#D5F5E3] p-3.5 text-left transition-all hover:bg-[#C1EED5] sm:rounded-3xl sm:p-6"
           >
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div className="flex items-start gap-4">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800">
-                  <BarChart3 className="h-8 w-8" />
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1E8449] text-white sm:h-14 sm:w-14 sm:rounded-2xl">
+                  <BarChart3 className="h-5 w-5 sm:h-8 sm:w-8" />
                 </div>
-                <div>
-                  <h2 className="text-xl font-extrabold text-slate-900">
-                    3. Hasil Pengecekan Inventaris
-                  </h2>
-                  <p className="mt-1 text-base text-slate-600">
-                    Hasil cek kamar jadi tabel otomatis, dicocokkan dengan inventaris awal. Lihat selisih & status pas / menambah / mengurang.
-                  </p>
-                </div>
+                <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#145A32] sm:text-sm">
+                  {totalHasilRuangan} ruang
+                </span>
               </div>
-              <div className="inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-extrabold text-white group-hover:bg-emerald-700">
-                <BarChart3 className="h-4 w-4" />
-                <span>LIHAT HASIL →</span>
-              </div>
+              <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">
+                3. Hasil Cek
+              </h3>
+              <p className="mt-1 line-clamp-2 text-xs leading-snug text-slate-800 sm:line-clamp-none sm:mt-1.5 sm:text-base sm:leading-relaxed">
+                Kurva & tabel hasil cek tiap kamar, selisih, serta status barang.
+              </p>
+            </div>
+            <div className="mt-3 inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-lg bg-[#1E8449] px-2.5 py-1.5 text-[11px] font-extrabold text-white transition-colors group-hover:bg-[#145A32] whitespace-nowrap sm:mt-5 sm:min-h-[46px] sm:gap-2 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm">
+              <BarChart3 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span>HASIL CEK →</span>
             </div>
           </button>
 
-          {/* 4. LIST PENGAJUAN BELI */}
+          {/* 4. LIST PENGAJUAN — BLOK KUNING / AMBER */}
           <button
             type="button"
             onClick={() => onNavigate('pengajuan')}
-            className="group flex flex-col justify-between rounded-3xl border-2 border-amber-200 bg-white p-6 text-left transition-all hover:border-amber-500 hover:bg-amber-50/30"
+            className="group flex flex-col justify-between rounded-2xl border-2 border-[#D4AC0D] bg-[#FCF3CF] p-3.5 text-left transition-all hover:bg-[#F9E79F] sm:rounded-3xl sm:p-6"
           >
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
-                <ShoppingCart className="h-8 w-8" />
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#9A7D0A] text-white sm:h-14 sm:w-14 sm:rounded-2xl">
+                  <ShoppingCart className="h-5 w-5 sm:h-8 sm:w-8" />
+                </div>
+                <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#7D6608] sm:text-sm">
+                  {pengajuanBaru} baru
+                </span>
               </div>
-              <span className="font-num text-sm font-bold text-slate-500">
-                {pengajuanBaru} menunggu ACC
-              </span>
-            </div>
-            <div className="mt-4">
-              <h2 className="text-xl font-extrabold text-slate-900">
-                4. List Pengajuan Beli
-              </h2>
-              <p className="mt-1 text-base text-slate-600">
-                Ajukan barang baru + 01 Foto Barang + 02 Foto Shopee + 03 Foto Nota.
+              <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">
+                4. Pengajuan
+              </h3>
+              <p className="mt-1 line-clamp-2 text-xs leading-snug text-slate-800 sm:line-clamp-none sm:mt-1.5 sm:text-base sm:leading-relaxed">
+                Ajukan barang baru dengan Foto Barang, Shopee, ACC, & Nota.
               </p>
             </div>
-            <div className="mt-5 inline-flex min-h-[46px] items-center gap-2 self-start rounded-xl bg-amber-200 px-4 py-2 text-sm font-extrabold text-slate-950 group-hover:bg-amber-400">
-              <ShoppingCart className="h-4 w-4" />
-              <span>AJUKAN →</span>
+            <div className="mt-3 inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-lg bg-[#9A7D0A] px-2.5 py-1.5 text-[11px] font-extrabold text-white transition-colors group-hover:bg-[#7D6608] whitespace-nowrap sm:mt-5 sm:min-h-[46px] sm:gap-2 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm">
+              <ShoppingCart className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span>PENGAJUAN →</span>
             </div>
           </button>
 
-          {/* 5. STOK OPNAME HARIAN */}
+          {/* 5. STOK OPNAME — BLOK TOSCA / TEAL, DIPOSISIKAN DI BAWAH TENGAH */}
           <button
             type="button"
             onClick={() => onNavigate('opname')}
-            className="group flex flex-col justify-between rounded-3xl border-2 border-teal-200 bg-white p-6 text-left transition-all hover:border-teal-500 hover:bg-teal-50/30"
+            className="group col-span-2 mx-auto flex w-[calc(50%-0.3125rem)] flex-col justify-between rounded-2xl border-2 border-[#17A589] bg-[#D1F2EB] p-3.5 text-left transition-all hover:bg-[#BCEAE0] sm:w-[calc(50%-0.5rem)] sm:rounded-3xl sm:p-6"
           >
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-100 text-teal-800">
-                <PackageCheck className="h-8 w-8" />
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#117864] text-white sm:h-14 sm:w-14 sm:rounded-2xl">
+                  <PackageCheck className="h-5 w-5 sm:h-8 sm:w-8" />
+                </div>
+                <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#0E6251] sm:text-sm">
+                  {state.opnameItems.length} item
+                </span>
               </div>
-              <span className="font-num text-sm font-bold text-slate-500">
-                {state.opnameItems.length} barang opname
-              </span>
-            </div>
-            <div className="mt-4">
-              <h2 className="text-xl font-extrabold text-slate-900">
-                5. Stok Opname Harian
-              </h2>
-              <p className="mt-1 text-base text-slate-600">
-                Kebutuhan Resident & Rumah Tangga: Sabun, Shampoo, Sikat, Wipol, dll.
+              <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">
+                5. Stok Opname
+              </h3>
+              <p className="mt-1 line-clamp-2 text-xs leading-snug text-slate-800 sm:line-clamp-none sm:mt-1.5 sm:text-base sm:leading-relaxed">
+                Keluar-masuk kebutuhan Resident &amp; Rumah Tangga harian.
               </p>
             </div>
-            <div className="mt-5 inline-flex min-h-[46px] items-center gap-2 self-start rounded-xl bg-teal-100 px-4 py-2 text-sm font-extrabold text-teal-900 group-hover:bg-teal-600 group-hover:text-white">
-              <PackageCheck className="h-4 w-4" />
+            <div className="mt-3 inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-lg bg-[#117864] px-2.5 py-1.5 text-[11px] font-extrabold text-white transition-colors group-hover:bg-[#0E6251] whitespace-nowrap sm:mt-5 sm:min-h-[46px] sm:gap-2 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm">
+              <PackageCheck className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
               <span>OPNAME →</span>
             </div>
           </button>
         </div>
       </section>
 
-      {/* TOMBOL CEPAT TAMBAH — HANYA TAMPIL DI MODE ADMIN */}
+      {/* MENU / KARTU KHUSUS ADMIN: TARIK & AMBIL DATA + TOMBOL CEPAT */}
       {isAdmin && (
-        <section className="rounded-3xl border border-slate-200 bg-white p-6">
-          <h3 className="text-lg font-bold text-slate-900">
-            Tombol Cepat Tambah Data Baru (Khusus Mode Admin)
-          </h3>
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <button
-              type="button"
-              onClick={onQuickAddBarang}
-              className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-emerald-100 px-5 py-3 text-base font-bold text-emerald-900 hover:bg-emerald-200"
-            >
-              <Plus className="h-5 w-5" />
-              <span>+ TAMBAH BARANG BARU</span>
-            </button>
-            <button
-              type="button"
-              onClick={onQuickAddKolom}
-              className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-blue-100 px-5 py-3 text-base font-bold text-blue-900 hover:bg-blue-200"
-            >
-              <Columns3 className="h-5 w-5" />
-              <span>+ TAMBAH KOLOM BARU</span>
-            </button>
-            <button
-              type="button"
-              onClick={onQuickAddRuangan}
-              className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-amber-100 px-5 py-3 text-base font-bold text-amber-950 hover:bg-amber-200"
-            >
-              <BedDouble className="h-5 w-5" />
-              <span>+ TAMBAH RUANGAN BARU</span>
-            </button>
-          </div>
-        </section>
+        <div className="space-y-4">
+          <section
+            aria-label="Menu Khusus Mode Admin Tarik dan Ambil Data"
+            className="rounded-3xl border-2 border-[#5E217A] bg-[#F4ECF7] p-5 sm:p-6"
+          >
+            <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#5E217A] text-white sm:h-14 sm:w-14">
+                  <ArrowDownToLine className="h-6 w-6 sm:h-7 sm:w-7" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-extrabold text-slate-950 sm:text-xl">
+                    Menu Khusus Admin: Tarik &amp; Ambil Data
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-700">
+                    Tarik data dari Google Spreadsheet utama atau link/file Excel luar, cocokkan kolom, input per ruangan, serta ekspor data keluar.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenDataTransfer}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#5E217A] px-5 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-purple-900 whitespace-nowrap"
+                >
+                  <ArrowLeftRight className="h-4 w-4 shrink-0" />
+                  <span>Buka Tarik &amp; Ambil Data</span>
+                </button>
+
+                {onSyncSheet && (
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={handleSync}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-blue-900 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 shrink-0 ${syncing ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {syncing ? 'Menarik Data...' : 'Tarik dari Sheet Utama'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6">
+            <h3 className="text-lg font-bold text-slate-900">
+              Tombol Cepat Tambah Data Baru (Khusus Mode Admin)
+            </h3>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={onQuickAddBarang}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-emerald-100 px-5 py-3 text-base font-bold text-emerald-900 hover:bg-emerald-200"
+              >
+                <Plus className="h-5 w-5" />
+                <span>+ TAMBAH BARANG BARU</span>
+              </button>
+              <button
+                type="button"
+                onClick={onQuickAddKolom}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-blue-100 px-5 py-3 text-base font-bold text-blue-900 hover:bg-blue-200"
+              >
+                <Columns3 className="h-5 w-5" />
+                <span>+ TAMBAH KOLOM BARU</span>
+              </button>
+              <button
+                type="button"
+                onClick={onQuickAddRuangan}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-amber-100 px-5 py-3 text-base font-bold text-amber-950 hover:bg-amber-200"
+              >
+                <BedDouble className="h-5 w-5" />
+                <span>+ TAMBAH RUANGAN BARU</span>
+              </button>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );

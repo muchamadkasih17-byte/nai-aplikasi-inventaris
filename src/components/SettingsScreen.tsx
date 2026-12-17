@@ -1,50 +1,161 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownToLine,
   ArrowLeft,
+  ArrowLeftRight,
+  BedDouble,
   Check,
+  Code2,
+  Columns3,
   Copy,
   Download,
   ExternalLink,
+  FileSpreadsheet,
+  FileUp,
+  Link2,
+  Lock,
+  Plus,
   RefreshCw,
   Save,
+  Search,
+  Settings,
+  ShieldCheck,
   Wifi,
 } from 'lucide-react';
-import { AppDataState } from '../types';
+import { AppDataState, InventarisItem, MenuScreen } from '../types';
 import { buildAppsScriptCode } from '../utils/appsScriptCode';
 import {
   isValidAppsScriptUrl,
   postToAppsScript,
   pullFromAppsScript,
+  todayISO,
 } from '../services/storageService';
 import { generateSingleFileHtml } from '../utils/singleFileHtmlGenerator';
+import {
+  autoMatchSheetColumns,
+  buildPayloadFromMappedSheets,
+  downloadSpreadsheetTemplateXlsx,
+  getTargetFieldDefs,
+  ImportTargetType,
+  ParsedExternalPayload,
+  ParsedSheetData,
+  parseUploadedFileToWorkbook,
+  pullWorkbookFromExternalUrl,
+  SheetImportTarget,
+  SheetMappingConfig,
+} from '../utils/dataTransfer';
+
+export type AdminSettingsTab = 'spreadsheet' | 'tarik' | 'input' | 'kode';
 
 interface SettingsScreenProps {
   state: AppDataState;
+  isAdmin: boolean;
   backLabel?: string;
   onBack: () => void;
+  onRequestAdmin: () => void;
+  onExitAdmin: () => void;
   onSaveConfig: (url: string, spreadsheetId: string, driveFolderId: string) => void;
   onPullData: (remoteData: Partial<AppDataState>) => void;
+  onApplyImportedData: (
+    payload: ParsedExternalPayload,
+    replaceMode: 'merge' | 'replace'
+  ) => Promise<void>;
+  onQuickSaveRoomOrInventarisItem: (
+    roomOrGroup: string,
+    draft: Omit<InventarisItem, 'id' | 'nomor'>,
+    alsoToInventaris: boolean
+  ) => Promise<void>;
+  onOpenAddRoom: () => void;
+  onOpenAddColumn: () => void;
+  onOpenInventarisForm: () => void;
+  onOpenDataTransfer: () => void;
+  onNavigate: (screen: MenuScreen) => void;
   onShowFeedback: (type: 'success' | 'error', title: string, detail?: string) => void;
+}
+
+interface EditableSheetState extends ParsedSheetData {
+  target: SheetImportTarget;
+  mapping: Record<string, string>;
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   state,
-  backLabel = 'Kembali ke Menu Utama',
+  isAdmin,
+  backLabel = 'Kembali ke Dashboard',
   onBack,
+  onRequestAdmin,
+  onExitAdmin,
   onSaveConfig,
   onPullData,
+  onApplyImportedData,
+  onQuickSaveRoomOrInventarisItem,
+  onOpenAddRoom,
+  onOpenAddColumn,
+  onOpenInventarisForm,
+  onOpenDataTransfer,
+  onNavigate,
   onShowFeedback,
 }) => {
+  const [activeTab, setActiveTab] = useState<AdminSettingsTab>('spreadsheet');
+
+  // --- TAB 1: SPREADSHEET & KONEKSI ---
   const [url, setUrl] = useState(state.appsScriptUrl);
   const [spreadsheetId, setSpreadsheetId] = useState(state.spreadsheetId);
   const [driveFolderId, setDriveFolderId] = useState(state.driveFolderId);
-  const [copiedScript, setCopiedScript] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [pulling, setPulling] = useState(false);
 
-  const scriptText = buildAppsScriptCode(spreadsheetId, driveFolderId);
+  // --- TAB 2: TARIK DATA ---
+  const [pullingMain, setPullingMain] = useState(false);
+  const [externalUrl, setExternalUrl] = useState('');
+  const [targetHint, setTargetHint] = useState<ImportTargetType>('inventaris');
+  const [replaceMode, setReplaceMode] = useState<'merge' | 'replace'>('merge');
+  const [pullingExt, setPullingExt] = useState(false);
+  const [savingImport, setSavingImport] = useState(false);
+  const [sourceLabel, setSourceLabel] = useState('');
+  const [mappedSheets, setMappedSheets] = useState<EditableSheetState[]>([]);
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [directBackupPayload, setDirectBackupPayload] =
+    useState<ParsedExternalPayload | null>(null);
+
+  // --- TAB 3: INPUT DATA CEPAT ADMIN ---
+  const [inputRoom, setInputRoom] = useState(
+    state.rooms[0] || 'Pelayanan Residen/Klien'
+  );
+  const [customRoomInput, setCustomRoomInput] = useState('');
+  const [inputNama, setInputNama] = useState('');
+  const [inputDate, setInputDate] = useState(todayISO());
+  const [inputStock, setInputStock] = useState<number>(1);
+  const [inputQtyIn, setInputQtyIn] = useState<number>(0);
+  const [inputQtyOut, setInputQtyOut] = useState<number>(0);
+  const [inputBaik, setInputBaik] = useState<number>(1);
+  const [inputKurang, setInputKurang] = useState<number>(0);
+  const [inputBuruk, setInputBuruk] = useState<number>(0);
+  const [alsoToInventaris, setAlsoToInventaris] = useState(true);
+  const [savingQuickInput, setSavingQuickInput] = useState(false);
+
+  // --- TAB 4: KODE CODE.GS ---
+  const [copiedScript, setCopiedScript] = useState(false);
+  const [codeSearch, setCodeSearch] = useState('');
+
+  const scriptText = useMemo(
+    () => buildAppsScriptCode(spreadsheetId, driveFolderId),
+    [spreadsheetId, driveFolderId]
+  );
+
+  const filteredCodeLines = useMemo(() => {
+    const q = codeSearch.trim().toLowerCase();
+    if (!q) return scriptText;
+    const lines = scriptText.split('\n');
+    const matched = lines
+      .map((line, idx) => ({ line, num: idx + 1 }))
+      .filter((item) => item.line.toLowerCase().includes(q));
+    if (matched.length === 0) return '// Tidak ada baris yang cocok dengan pencarian tersebut.';
+    return matched.map((m) => `${String(m.num).padStart(4, ' ')} | ${m.line}`).join('\n');
+  }, [scriptText, codeSearch]);
+
   const connected = isValidAppsScriptUrl(url);
 
+  // --- HANDLERS TAB 1 ---
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveConfig(url.trim(), spreadsheetId.trim(), driveFolderId.trim());
@@ -78,51 +189,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       onShowFeedback(
         'error',
         'Belum bisa tersambung ke Google Spreadsheet.',
-        res.message || 'Pastikan akses deployment Apps Script dipilih: Siapa saja (Anyone).'
+        res.message ||
+          'Pastikan akses deployment Apps Script dipilih: Siapa saja (Anyone).'
       );
-    }
-  };
-
-  const handlePull = async () => {
-    if (!isValidAppsScriptUrl(url)) {
-      onShowFeedback(
-        'error',
-        'Tempel dulu URL Web App Apps Script sebelum mengambil data.'
-      );
-      return;
-    }
-    setPulling(true);
-    const res = await pullFromAppsScript(url.trim());
-    setPulling(false);
-    if (res.ok && res.data) {
-      onPullData(res.data);
-      onShowFeedback(
-        'success',
-        'DATA BERHASIL DIAMBIL',
-        'Semua daftar barang, kamar, pengajuan, dan opname dari Spreadsheet sudah masuk.'
-      );
-    } else {
-      onShowFeedback(
-        'error',
-        'Gagal mengambil data dari Spreadsheet.',
-        res.error || 'Periksa kembali URL Web App Anda.'
-      );
-    }
-  };
-
-  const handleCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(scriptText);
-      setCopiedScript(true);
-      setTimeout(() => setCopiedScript(false), 3000);
-    } catch {
-      onShowFeedback('error', 'Gagal menyalin otomatis. Silakan blok dan salin manual.');
     }
   };
 
   const handleDownloadSingleHtml = () => {
     const htmlContent = generateSingleFileHtml({
-      appsScriptUrl: url.trim() || '[TEMPEL URL WEB APP KAMU DI SINI SETELAH DEPLOY]',
+      appsScriptUrl:
+        url.trim() || '[TEMPEL URL WEB APP KAMU DI SINI SETELAH DEPLOY]',
       spreadsheetId: spreadsheetId.trim(),
       driveFolderId: driveFolderId.trim(),
     });
@@ -137,171 +213,1241 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     onShowFeedback(
       'success',
       'FILE HTML BERHASIL DIUNDUH',
-      'File Sistem_Aset_Nawasena_1File.html berisi HTML + CSS + JavaScript dalam 1 file siap pakai.'
+      'File Sistem_Aset_Nawasena_1File.html siap dipakai offline maupun online.'
     );
   };
 
+  // --- HANDLERS TAB 2: TARIK DATA ---
+  const handlePullMain = async () => {
+    if (!isValidAppsScriptUrl(url)) {
+      onShowFeedback(
+        'error',
+        'Tempel dulu URL Web App Apps Script di tab Atur Spreadsheet.'
+      );
+      return;
+    }
+    setPullingMain(true);
+    const res = await pullFromAppsScript(url.trim());
+    setPullingMain(false);
+    if (res.ok && res.data) {
+      onPullData(res.data);
+      onShowFeedback(
+        'success',
+        'DATA BERHASIL DITARIK',
+        'Semua daftar barang, ruangan, hasil cek, pengajuan, dan opname dari Google Spreadsheet sudah masuk.'
+      );
+    } else {
+      onShowFeedback(
+        'error',
+        'Gagal menarik data dari Spreadsheet.',
+        res.error || 'Periksa kembali URL Web App Anda.'
+      );
+    }
+  };
+
+  const loadWorkbookIntoMatcher = (
+    label: string,
+    sheets: ParsedSheetData[],
+    fullBackup?: ParsedExternalPayload
+  ) => {
+    setSourceLabel(label);
+    setActiveSheetIdx(0);
+    setMappedSheets(
+      sheets.map((s) => ({
+        ...s,
+        target: s.detectedTarget,
+        mapping: { ...s.suggestedMapping },
+      }))
+    );
+    setDirectBackupPayload(fullBackup || null);
+  };
+
+  const handlePullExternal = async () => {
+    const clean = externalUrl.trim();
+    if (!clean) {
+      onShowFeedback(
+        'error',
+        'Link sumber data belum diisi.',
+        'Tempel link Google Sheets, CSV, JSON, atau Apps Script dulu ya.'
+      );
+      return;
+    }
+    setPullingExt(true);
+    const res = await pullWorkbookFromExternalUrl(
+      clean,
+      targetHint,
+      state.customColumns
+    );
+    setPullingExt(false);
+
+    if (!res.ok) {
+      onShowFeedback(
+        'error',
+        'Gagal menarik data dari luar.',
+        res.error || 'Pastikan link dapat diakses publik (Siapa saja yang memiliki link).'
+      );
+      return;
+    }
+
+    if (res.directPayload) {
+      loadWorkbookIntoMatcher(
+        res.directPayload.sourceLabel,
+        [],
+        res.directPayload
+      );
+      onShowFeedback(
+        'success',
+        'DATA BERHASIL DITARIK',
+        'Periksa ringkasan di bawah lalu klik Simpan Data ke Spreadsheet.'
+      );
+      return;
+    }
+
+    if (res.session) {
+      loadWorkbookIntoMatcher(
+        res.session.sourceLabel,
+        res.session.sheets,
+        res.session.fullBackupPayload
+      );
+      onShowFeedback(
+        'success',
+        'DATA SIAP DICOCOKKAN',
+        'Cocokkan kolom sheet di bawah sebelum menyimpan.'
+      );
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const session = await parseUploadedFileToWorkbook(
+        file,
+        state.customColumns
+      );
+      if (session.sheets.length === 0 && !session.fullBackupPayload) {
+        onShowFeedback(
+          'error',
+          'File tidak berisi data atau kolom yang terbaca.',
+          'Gunakan file Excel (.xlsx/.xls), CSV, atau JSON.'
+        );
+        return;
+      }
+      loadWorkbookIntoMatcher(
+        session.sourceLabel,
+        session.sheets,
+        session.fullBackupPayload
+      );
+      onShowFeedback(
+        'success',
+        `FILE "${file.name}" BERHASIL DIBACA`,
+        session.sheets.length > 0
+          ? `Ditemukan ${session.sheets.length} sheet. Periksa pencocokan kolom lalu simpan.`
+          : 'Data siap disimpan.'
+      );
+    } catch {
+      onShowFeedback(
+        'error',
+        'Gagal membaca file tersebut.',
+        'Pastikan file Excel/CSV/JSON tidak rusak atau terkunci.'
+      );
+    }
+  };
+
+  const computedPayload = useMemo<ParsedExternalPayload | null>(() => {
+    if (mappedSheets.length === 0 && directBackupPayload) {
+      return directBackupPayload;
+    }
+    if (mappedSheets.length === 0) return null;
+
+    const configs: SheetMappingConfig[] = mappedSheets.map((s) => ({
+      sheetName: s.sheetName,
+      target: s.target,
+      rows: s.rows,
+      mapping: s.mapping,
+      defaultGroupOrRoom: s.defaultGroupOrRoom,
+      include: s.include,
+    }));
+    return buildPayloadFromMappedSheets(
+      configs,
+      sourceLabel,
+      state.customColumns
+    );
+  }, [mappedSheets, directBackupPayload, sourceLabel, state.customColumns]);
+
+  const handleApplyExternalPayload = async () => {
+    if (!computedPayload) return;
+    setSavingImport(true);
+    await onApplyImportedData(computedPayload, replaceMode);
+    setSavingImport(false);
+    setMappedSheets([]);
+    setDirectBackupPayload(null);
+    setExternalUrl('');
+  };
+
+  // --- HANDLERS TAB 3: INPUT DATA ---
+  const handleQuickInputSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetRoom =
+      inputRoom === '__custom__' ? customRoomInput.trim() : inputRoom.trim();
+    const cleanNama = inputNama.trim();
+
+    if (!targetRoom) {
+      onShowFeedback('error', 'Pilih atau isi nama ruangan / kelompok terlebih dahulu.');
+      return;
+    }
+    if (!cleanNama) {
+      onShowFeedback('error', 'Nama barang wajib diisi ya.');
+      return;
+    }
+
+    const total =
+      Number(inputBaik || 0) + Number(inputKurang || 0) + Number(inputBuruk || 0);
+
+    setSavingQuickInput(true);
+    await onQuickSaveRoomOrInventarisItem(
+      targetRoom,
+      {
+        kelompok: targetRoom,
+        inspectionDate: inputDate || todayISO(),
+        namaBarang: cleanNama,
+        stock: Number(inputStock || 0),
+        tanggalMasuk: inputDate || todayISO(),
+        qtyIn: Number(inputQtyIn || 0),
+        tanggalKeluar: '',
+        qtyOut: Number(inputQtyOut || 0),
+        baik: Number(inputBaik || 0),
+        kurang: Number(inputKurang || 0),
+        buruk: Number(inputBuruk || 0),
+        totalStock: total > 0 ? total : Number(inputStock || 0),
+        customValues: {},
+      },
+      alsoToInventaris
+    );
+    setSavingQuickInput(false);
+
+    setInputNama('');
+    setInputStock(1);
+    setInputQtyIn(0);
+    setInputQtyOut(0);
+    setInputBaik(1);
+    setInputKurang(0);
+    setInputBuruk(0);
+    setCustomRoomInput('');
+  };
+
+  // --- HANDLERS TAB 4: CODE.GS ---
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(scriptText);
+      setCopiedScript(true);
+      setTimeout(() => setCopiedScript(false), 3000);
+      onShowFeedback(
+        'success',
+        'KODE CODE.GS DISALIN',
+        'Tempel kode ke Ekstensi > Apps Script di Google Spreadsheet Anda.'
+      );
+    } catch {
+      onShowFeedback(
+        'error',
+        'Gagal menyalin otomatis. Silakan blok dan salin manual.'
+      );
+    }
+  };
+
+  const handleDownloadCodeGs = () => {
+    const blob = new Blob([scriptText], { type: 'text/plain;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'Code.gs';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(link.href);
+    onShowFeedback('success', 'FILE CODE.GS DIUNDUH', 'File Code.gs siap dipasang di Google Apps Script.');
+  };
+
+  const currentSheet = mappedSheets[activeSheetIdx];
+  const totalSummaryCount = computedPayload
+    ? computedPayload.inventaris.length +
+      computedPayload.roomChecks.length +
+      computedPayload.pengajuan.length +
+      computedPayload.opnameEntries.length
+    : 0;
+
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto max-w-xl space-y-5">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100 sm:text-base"
+          >
+            <ArrowLeft className="h-5 w-5 shrink-0" />
+            <span>{backLabel}</span>
+          </button>
+        </div>
+
+        <section className="rounded-3xl border-2 border-emerald-500 bg-white p-6 text-center sm:p-8">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+            <Lock className="h-8 w-8" />
+          </div>
+          <h1 className="mt-4 text-xl font-extrabold text-slate-900 sm:text-2xl">
+            Pengaturan Mode Staff
+          </h1>
+          <p className="mt-2 text-sm text-slate-600 sm:text-base">
+            Saat ini Anda berada di{' '}
+            <strong className="text-emerald-700">Mode Staff</strong>. Menu Pengaturan untuk Staff hanya digunakan untuk berganti ke{' '}
+            <strong className="text-red-600">Mode Admin</strong>.
+          </p>
+
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
+            <button
+              type="button"
+              onClick={onRequestAdmin}
+              className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-red-600 px-6 py-3 text-base font-extrabold text-white transition-colors hover:bg-red-700 whitespace-nowrap"
+            >
+              <ShieldCheck className="h-5 w-5 shrink-0" />
+              <span>Ganti ke Mode Admin</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-slate-50 px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+            >
+              <ArrowLeft className="h-5 w-5 shrink-0" />
+              <span>Kembali ke Dashboard</span>
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5">
+      {/* Header Navigasi & Aksi Utama */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100"
+          className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100 sm:text-base"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-5 w-5 shrink-0" />
           <span>{backLabel}</span>
         </button>
 
-        <a
-          href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3 text-base font-bold text-white hover:bg-emerald-700"
-        >
-          <ExternalLink className="h-5 w-5" />
-          <span>Buka Google Spreadsheet</span>
-        </a>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={onOpenDataTransfer}
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-[#1A5276] bg-white px-4 py-2.5 text-sm font-bold text-[#1A5276] hover:bg-blue-50 whitespace-nowrap"
+          >
+            <ArrowLeftRight className="h-4 w-4 shrink-0" />
+            <span>Tarik & Ekspor Lengkap</span>
+          </button>
+
+          <a
+            href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 whitespace-nowrap"
+          >
+            <ExternalLink className="h-4 w-4 shrink-0" />
+            <span>Buka Google Spreadsheet</span>
+          </a>
+
+          <button
+            type="button"
+            onClick={onExitAdmin}
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-red-600 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-red-700 whitespace-nowrap"
+          >
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span>Kembali ke Mode Staff</span>
+          </button>
+        </div>
       </div>
 
-      {/* LANGKAH 1: TEMPEL URL APPS SCRIPT */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
-        <h1 className="text-2xl font-extrabold text-slate-900">
-          Sambungkan ke Google Spreadsheet & Drive
-        </h1>
-        <p className="mt-1 text-base text-slate-600">
-          Tempel URL Web App dari Google Apps Script agar semua pengisian data langsung masuk ke Spreadsheet berwarna dan foto tersimpan di Google Drive.
-        </p>
-
-        <form onSubmit={handleSave} className="mt-6 space-y-5">
-          <div>
-            <label className="block text-base font-bold text-slate-800">
-              Apps Script Web App URL
-            </label>
-            <input
-              type="text"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://script.google.com/macros/s/.../exec"
-              className="mt-2 min-h-[54px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 font-num text-sm text-slate-900 focus:border-blue-600 focus:outline-none sm:text-base"
-            />
-            <p className="mt-1.5 text-sm text-slate-500">
-              Status saat ini:{' '}
-              <span className={connected ? 'font-bold text-emerald-700' : 'font-bold text-amber-700'}>
-                {connected ? 'URL valid dan siap tersinkron' : 'Belum diisi (data tetap tersimpan aman di perangkat ini)'}
-              </span>
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label className="block text-base font-bold text-slate-800">
-                Spreadsheet ID
-              </label>
-              <input
-                type="text"
-                value={spreadsheetId}
-                onChange={(e) => setSpreadsheetId(e.target.value)}
-                className="mt-2 min-h-[50px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-blue-600 focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-base font-bold text-slate-800">
-                Folder Drive Foto ID
-              </label>
-              <input
-                type="text"
-                value={driveFolderId}
-                onChange={(e) => setDriveFolderId(e.target.value)}
-                className="mt-2 min-h-[50px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-blue-600 focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-3 pt-2">
-            <button
-              type="submit"
-              className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-base font-bold text-white hover:bg-emerald-700"
-            >
-              <Save className="h-5 w-5" />
-              <span>SIMPAN PENGATURAN</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleTest}
-              disabled={testing}
-              className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-blue-600 px-6 py-3 text-base font-bold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              <Wifi className="h-5 w-5" />
-              <span>{testing ? 'MENGETES...' : 'TES KONEKSI SEKARANG'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handlePull}
-              disabled={pulling}
-              className="inline-flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-amber-300 px-6 py-3 text-base font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-5 w-5 ${pulling ? 'animate-spin' : ''}`} />
-              <span>{pulling ? 'MENGAMBIL...' : 'AMBIL DATA DARI SHEET'}</span>
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {/* UNDUH FILE HTML TUNGGAL (1 FILE) */}
-      <section className="rounded-3xl border border-blue-200 bg-blue-50/60 p-6 sm:p-8">
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div>
-            <h2 className="text-xl font-extrabold text-slate-900">
-              Unduh Aplikasi Versi 1 File (HTML + CSS + JavaScript)
-            </h2>
-            <p className="mt-1 text-base text-slate-700">
-              Butuh file tunggal yang bisa dibuka langsung di HP atau komputer mana saja tanpa install apa-apa? Klik tombol di samping untuk mengunduh 1 file HTML lengkap yang sudah terisi URL Anda.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleDownloadSingleHtml}
-            className="inline-flex min-h-[56px] shrink-0 items-center justify-center gap-2.5 rounded-2xl bg-blue-600 px-6 py-3 text-base font-bold text-white hover:bg-blue-700"
-          >
-            <Download className="h-5 w-5" />
-            <span>UNDUH FILE HTML (1 FILE)</span>
-          </button>
-        </div>
-      </section>
-
-      {/* KODE APPS SCRIPT SIAP TEMPEL */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
+      {/* Header Pengaturan Admin + Tab Switcher */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-xl font-extrabold text-slate-900">
-              Kode Google Apps Script (Code.gs) — Siap Tempel
-            </h2>
-            <p className="mt-1 text-base text-slate-600">
-              Salin kode ini ke menu <strong>Ekstensi &gt; Apps Script</strong> di Google Spreadsheet Anda, lalu klik <strong>Terapkan &gt; Deployment baru &gt; Aplikasi web (Akses: Siapa saja)</strong>.
+            <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+              Pengaturan Admin & Google Spreadsheet
+            </h1>
+            <p className="mt-1 text-sm text-slate-600 sm:text-base">
+              Kelola koneksi Spreadsheet, tarik data dari luar/Sheet, input data barang, dan lihat kode Google Apps Script (Code.gs).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleCopyCode}
-            className={`inline-flex min-h-[52px] shrink-0 items-center gap-2 rounded-2xl px-5 py-3 text-base font-bold transition-colors ${
-              copiedScript
-                ? 'bg-emerald-600 text-white'
-                : 'bg-slate-900 text-white hover:bg-slate-800'
-            }`}
-          >
-            {copiedScript ? <Check className="h-5 w-5" /> : <Copy className="h-5 w-5" />}
-            <span>{copiedScript ? 'KODE SUDAH DISALIN!' : 'SALIN KODE APPS SCRIPT'}</span>
-          </button>
+          <div className="text-xs font-semibold text-slate-600 sm:text-right">
+            <div>
+              Status Koneksi:{' '}
+              <span
+                className={
+                  connected
+                    ? 'font-extrabold text-emerald-700'
+                    : 'font-extrabold text-amber-700'
+                }
+              >
+                {connected ? 'Terhubung ke Apps Script' : 'Belum Terhubung'}
+              </span>
+            </div>
+            <div className="font-num mt-0.5 text-slate-500">
+              {state.inventaris.length} Barang · {state.rooms.length} Ruangan ·{' '}
+              {state.customColumns.length} Kolom Tambahan
+            </div>
+          </div>
         </div>
 
-        <pre className="mt-4 max-h-80 overflow-auto rounded-2xl border border-slate-200 bg-slate-950 p-4 font-num text-xs leading-relaxed text-slate-100">
-          {scriptText}
-        </pre>
+        {/* 4 Tab Navigasi Admin */}
+        <div
+          role="tablist"
+          aria-label="Menu Pengaturan Admin"
+          className="mt-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1.5 sm:grid-cols-4"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'spreadsheet'}
+            onClick={() => setActiveTab('spreadsheet')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
+              activeTab === 'spreadsheet'
+                ? 'bg-[#1A5276] text-white shadow-sm'
+                : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
+            }`}
+          >
+            <Settings className="h-4 w-4 shrink-0" />
+            <span>Atur Spreadsheet</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'tarik'}
+            onClick={() => setActiveTab('tarik')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
+              activeTab === 'tarik'
+                ? 'bg-[#1A5276] text-white shadow-sm'
+                : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
+            }`}
+          >
+            <ArrowDownToLine className="h-4 w-4 shrink-0" />
+            <span>Tarik Data</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'input'}
+            onClick={() => setActiveTab('input')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
+              activeTab === 'input'
+                ? 'bg-[#1A5276] text-white shadow-sm'
+                : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
+            }`}
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span>Input Data</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'kode'}
+            onClick={() => setActiveTab('kode')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
+              activeTab === 'kode'
+                ? 'bg-[#5E217A] text-white shadow-sm'
+                : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
+            }`}
+          >
+            <Code2 className="h-4 w-4 shrink-0" />
+            <span>Kode Code.gs</span>
+          </button>
+        </div>
       </section>
+
+      {/* ==================== TAB 1: ATUR SPREADSHEET ==================== */}
+      {activeTab === 'spreadsheet' && (
+        <div className="space-y-5">
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+            <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
+              Koneksi Google Spreadsheet & Google Drive
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 sm:text-base">
+              Atur alamat Web App Apps Script, ID Google Spreadsheet, dan ID Folder Google Drive untuk penyimpanan foto dan sinkronisasi otomatis.
+            </p>
+
+            <form onSubmit={handleSave} className="mt-5 space-y-4">
+              <div>
+                <label className="block text-sm font-bold text-slate-800 sm:text-base">
+                  Apps Script Web App URL
+                </label>
+                <input
+                  type="text"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="mt-1.5 min-h-[50px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 font-num text-sm text-slate-900 focus:border-[#1A5276] focus:outline-none sm:text-base"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-bold text-slate-800 sm:text-base">
+                    Spreadsheet ID
+                  </label>
+                  <input
+                    type="text"
+                    value={spreadsheetId}
+                    onChange={(e) => setSpreadsheetId(e.target.value)}
+                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-800 sm:text-base">
+                    Folder Drive Foto ID
+                  </label>
+                  <input
+                    type="text"
+                    value={driveFolderId}
+                    onChange={(e) => setDriveFolderId(e.target.value)}
+                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-3 pt-2">
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-700 whitespace-nowrap sm:text-base"
+                >
+                  <Save className="h-5 w-5" />
+                  <span>Simpan Pengaturan</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTest}
+                  disabled={testing}
+                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 whitespace-nowrap sm:text-base"
+                >
+                  <Wifi className="h-5 w-5" />
+                  <span>{testing ? 'Mengetes...' : 'Tes Koneksi Sheet'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadSpreadsheetTemplateXlsx(
+                      state.rooms,
+                      state.customColumns
+                    )
+                  }
+                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap sm:text-base"
+                >
+                  <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
+                  <span>Unduh Template Spreadsheet (.xlsx)</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Kelola Struktur Ruangan & Kolom Spreadsheet */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  Kelola Ruangan & Kolom Spreadsheet
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Tambahkan ruangan atau kolom baru agar muncul otomatis di aplikasi dan tab Google Spreadsheet.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  onClick={onOpenAddRoom}
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-2xl bg-amber-100 px-4 py-2 text-sm font-extrabold text-amber-950 hover:bg-amber-200 whitespace-nowrap"
+                >
+                  <BedDouble className="h-4 w-4" />
+                  <span>+ Tambah Ruangan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenAddColumn}
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-2xl bg-blue-100 px-4 py-2 text-sm font-extrabold text-blue-900 hover:bg-blue-200 whitespace-nowrap"
+                >
+                  <Columns3 className="h-4 w-4" />
+                  <span>+ Tambah Kolom</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-2">
+              <div>
+                <div className="text-xs font-extrabold text-slate-500">
+                  Daftar Ruangan Aktif ({state.rooms.length})
+                </div>
+                <p className="mt-1 text-sm font-medium text-slate-700">
+                  {state.rooms.length > 0
+                    ? state.rooms.join(' · ')
+                    : 'Belum ada ruangan terdaftar.'}
+                </p>
+              </div>
+              <div>
+                <div className="text-xs font-extrabold text-slate-500">
+                  Kolom Tambahan Spreadsheet ({state.customColumns.length})
+                </div>
+                <p className="mt-1 text-sm font-medium text-slate-700">
+                  {state.customColumns.length > 0
+                    ? state.customColumns
+                        .map((c) => `${c.label} (${c.target})`)
+                        .join(' · ')
+                    : 'Belum ada kolom tambahan.'}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Unduh 1 File HTML */}
+          <section className="rounded-3xl border border-blue-200 bg-blue-50/60 p-5 sm:p-6">
+            <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  Unduh Aplikasi Versi 1 File (HTML + CSS + JavaScript)
+                </h2>
+                <p className="mt-1 text-sm text-slate-700">
+                  Simpan 1 file HTML siap pakai yang sudah tertanam URL Apps Script & ID Spreadsheet Anda.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadSingleHtml}
+                className="inline-flex min-h-[50px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-blue-900 whitespace-nowrap"
+              >
+                <Download className="h-5 w-5" />
+                <span>Unduh File HTML</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 2: TARIK DATA ==================== */}
+      {activeTab === 'tarik' && (
+        <div className="space-y-5">
+          {/* Tarik dari Sheet Utama */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
+                  1. Tarik Data dari Google Spreadsheet Utama
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Mengambil data terbaru Inventaris, Ruangan, Cek Kamar, Hasil Cek, List Pengajuan, dan Stok Opname dari Google Spreadsheet yang tersambung.
+                </p>
+                <p className="font-num mt-1.5 text-xs font-semibold text-slate-500">
+                  Inventaris: {state.inventaris.length} · Cek Kamar:{' '}
+                  {state.roomChecks.length} · Pengajuan: {state.pengajuan.length} ·
+                  Opname: {state.opnameEntries.length}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handlePullMain}
+                disabled={pullingMain}
+                className="inline-flex min-h-[52px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 whitespace-nowrap sm:text-base"
+              >
+                <RefreshCw
+                  className={`h-5 w-5 ${pullingMain ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {pullingMain
+                    ? 'Menarik Data...'
+                    : 'Tarik Data dari Sheet Utama'}
+                </span>
+              </button>
+            </div>
+          </section>
+
+          {/* Tarik Data dari Luar (Link Sheet / Upload File) */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
+                  2. Tarik Data dari Luar (Link Spreadsheet / Upload File)
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Tarik data dari file Excel (.xlsx/.xls), CSV, JSON, atau link Google Sheets eksternal lalu cocokkan kolomnya sebelum disimpan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenDataTransfer}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-100 whitespace-nowrap sm:text-sm"
+              >
+                <ArrowLeftRight className="h-4 w-4" />
+                <span>Buka Menu Tarik & Ekspor Lengkap →</span>
+              </button>
+            </div>
+
+            <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {/* Via Link */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <label className="flex items-center gap-2 text-sm font-extrabold text-slate-800">
+                  <Link2 className="h-4 w-4 text-[#1A5276]" />
+                  <span>Tarik dari Link Google Sheets / CSV / JSON</span>
+                </label>
+                <input
+                  type="url"
+                  value={externalUrl}
+                  onChange={(e) => setExternalUrl(e.target.value)}
+                  placeholder="https://docs.google.com/spreadsheets/d/..."
+                  className="mt-2 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#1A5276] focus:outline-none"
+                />
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <select
+                    value={targetHint}
+                    onChange={(e) =>
+                      setTargetHint(e.target.value as ImportTargetType)
+                    }
+                    className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800"
+                  >
+                    <option value="inventaris">Inventaris Total</option>
+                    <option value="room_gi">Cek Kamar / Per Ruangan</option>
+                    <option value="pengajuan">List Pengajuan</option>
+                    <option value="opname">Stok Opname</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={handlePullExternal}
+                    disabled={pullingExt}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1A5276] px-4 py-2 text-sm font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <ArrowDownToLine className="h-4 w-4" />
+                    <span>{pullingExt ? 'Menarik...' : 'Tarik Link'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Via File Upload */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-slate-800">
+                  <FileUp className="h-4 w-4 text-emerald-700" />
+                  <span>Unggah File Excel / CSV / Backup JSON</span>
+                </div>
+                <p className="mt-1 text-xs text-slate-600">
+                  Pilih file dari HP atau laptop untuk dicocokkan kolomnya secara otomatis.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <label className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 whitespace-nowrap">
+                    <FileUp className="h-4 w-4" />
+                    <span>Pilih File Excel / CSV</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv,.tsv,.txt,.json"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  <select
+                    value={replaceMode}
+                    onChange={(e) =>
+                      setReplaceMode(e.target.value as 'merge' | 'replace')
+                    }
+                    className="min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800"
+                  >
+                    <option value="merge">Gabung Data</option>
+                    <option value="replace">Ganti Data Lama</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Preview & Column Matcher jika ada file/link yang ditarik */}
+            {(mappedSheets.length > 0 || directBackupPayload) && (
+              <div className="mt-5 rounded-2xl border-2 border-[#1A5276]/30 bg-blue-50/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-extrabold text-slate-900">
+                      Sumber Terbaca: {sourceLabel}
+                    </div>
+                    <div className="font-num text-xs font-semibold text-slate-600">
+                      Siap disimpan: {totalSummaryCount} baris data (Inventaris:{' '}
+                      {computedPayload?.inventaris.length || 0} · Kamar:{' '}
+                      {computedPayload?.roomChecks.length || 0} · Pengajuan:{' '}
+                      {computedPayload?.pengajuan.length || 0} · Opname:{' '}
+                      {computedPayload?.opnameEntries.length || 0})
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleApplyExternalPayload}
+                    disabled={savingImport}
+                    className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Save className="h-4 w-4" />
+                    <span>
+                      {savingImport
+                        ? 'Menyimpan...'
+                        : 'Simpan & Sinkronkan ke Sheet'}
+                    </span>
+                  </button>
+                </div>
+
+                {mappedSheets.length > 0 && currentSheet && (
+                  <div className="mt-4 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {mappedSheets.map((s, idx) => (
+                        <button
+                          key={s.sheetName}
+                          type="button"
+                          onClick={() => setActiveSheetIdx(idx)}
+                          className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-extrabold whitespace-nowrap ${
+                            idx === activeSheetIdx
+                              ? 'bg-[#1A5276] text-white'
+                              : 'border border-slate-300 bg-white text-slate-700'
+                          }`}
+                        >
+                          {s.sheetName} ({s.rows.length})
+                        </button>
+                      ))}
+                      <select
+                        value={currentSheet.target}
+                        onChange={(e) => {
+                          const nextTarget = e.target.value as SheetImportTarget;
+                          setMappedSheets((prev) =>
+                            prev.map((s, idx) =>
+                              idx === activeSheetIdx
+                                ? {
+                                    ...s,
+                                    target: nextTarget,
+                                    mapping: autoMatchSheetColumns(
+                                      s.headers,
+                                      nextTarget,
+                                      state.customColumns
+                                    ),
+                                  }
+                                : s
+                            )
+                          );
+                        }}
+                        className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800"
+                      >
+                        <option value="inventaris">1. Inventaris Total</option>
+                        <option value="room_gi">2. Cek Kamar / Ruangan</option>
+                        <option value="pengajuan">4. List Pengajuan</option>
+                        <option value="opname">5. Stok Opname</option>
+                      </select>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="bg-[#1A5276] text-white">
+                            <th className="px-3 py-2 font-bold">Kolom di Aplikasi</th>
+                            <th className="px-3 py-2 font-bold">
+                              Cocokkan dengan Kolom File
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {getTargetFieldDefs(
+                            currentSheet.target,
+                            state.customColumns
+                          ).map((field) => (
+                            <tr key={field.key}>
+                              <td className="px-3 py-2 font-bold text-slate-800">
+                                {field.label}
+                                {field.required ? ' *' : ''}
+                              </td>
+                              <td className="px-3 py-2">
+                                <select
+                                  value={currentSheet.mapping[field.key] || ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setMappedSheets((prev) =>
+                                      prev.map((s, idx) =>
+                                        idx === activeSheetIdx
+                                          ? {
+                                              ...s,
+                                              mapping: {
+                                                ...s.mapping,
+                                                [field.key]: val,
+                                              },
+                                            }
+                                          : s
+                                      )
+                                    );
+                                  }}
+                                  className="min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                                >
+                                  <option value="">-- Abaikan --</option>
+                                  {currentSheet.headers.map((h) => (
+                                    <option key={h} value={h}>
+                                      {h}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 3: INPUT DATA ==================== */}
+      {activeTab === 'input' && (
+        <div className="space-y-5">
+          {/* Form Input Barang Cepat Admin */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+            <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
+              Input Data Barang Cepat (Langsung ke Ruangan & Inventaris Total)
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Admin dapat menginput barang langsung per ruangan atau langsung ke Inventaris Total dan otomatis tersimpan ke Google Spreadsheet.
+            </p>
+
+            <form onSubmit={handleQuickInputSubmit} className="mt-5 space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="block text-sm font-bold text-slate-800">
+                    Ruangan / Kelompok *
+                  </label>
+                  <select
+                    value={inputRoom}
+                    onChange={(e) => setInputRoom(e.target.value)}
+                    className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900"
+                  >
+                    <option value="Pelayanan Residen/Klien">
+                      Pelayanan Residen/Klien
+                    </option>
+                    {state.rooms.map((rm) => (
+                      <option key={rm} value={rm}>
+                        {rm}
+                      </option>
+                    ))}
+                    <option value="__custom__">+ Ketik Ruangan Baru...</option>
+                  </select>
+                </div>
+
+                {inputRoom === '__custom__' && (
+                  <div>
+                    <label className="block text-sm font-bold text-slate-800">
+                      Nama Ruangan Baru *
+                    </label>
+                    <input
+                      type="text"
+                      value={customRoomInput}
+                      onChange={(e) => setCustomRoomInput(e.target.value)}
+                      placeholder="Contoh: Kamar 7 / Ruang Tengah"
+                      className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-800">
+                    Nama Barang *
+                  </label>
+                  <input
+                    type="text"
+                    value={inputNama}
+                    onChange={(e) => setInputNama(e.target.value)}
+                    placeholder="Contoh: Kasur Busa / Lemari"
+                    className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-800">
+                    Tanggal Input / Cek
+                  </label>
+                  <input
+                    type="date"
+                    value={inputDate}
+                    onChange={(e) => setInputDate(e.target.value)}
+                    className="font-num mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    Stock Awal
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={inputStock}
+                    onChange={(e) => setInputStock(Number(e.target.value || 0))}
+                    className="font-num mt-1 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-sm font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    Masuk (In)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={inputQtyIn}
+                    onChange={(e) => setInputQtyIn(Number(e.target.value || 0))}
+                    className="font-num mt-1 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-sm font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    Keluar (Out)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={inputQtyOut}
+                    onChange={(e) => setInputQtyOut(Number(e.target.value || 0))}
+                    className="font-num mt-1 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3 text-center text-sm font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-emerald-800">
+                    Baik
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={inputBaik}
+                    onChange={(e) => setInputBaik(Number(e.target.value || 0))}
+                    className="font-num mt-1 min-h-[46px] w-full rounded-xl border border-emerald-400 bg-emerald-50 px-3 text-center text-sm font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-amber-800">
+                    Kurang
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={inputKurang}
+                    onChange={(e) => setInputKurang(Number(e.target.value || 0))}
+                    className="font-num mt-1 min-h-[46px] w-full rounded-xl border border-amber-400 bg-amber-50 px-3 text-center text-sm font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-red-800">
+                    Buruk
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={inputBuruk}
+                    onChange={(e) => setInputBuruk(Number(e.target.value || 0))}
+                    className="font-num mt-1 min-h-[46px] w-full rounded-xl border border-red-400 bg-red-50 px-3 text-center text-sm font-bold"
+                  />
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2.5 text-sm font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={alsoToInventaris}
+                  onChange={(e) => setAlsoToInventaris(e.target.checked)}
+                  className="h-4 w-4 accent-[#1A5276]"
+                />
+                <span>
+                  Sekaligus masukkan ke Inventaris Total (Menu 1) & Google Spreadsheet
+                </span>
+              </label>
+
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="submit"
+                  disabled={savingQuickInput}
+                  className="inline-flex min-h-[50px] items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap sm:text-base"
+                >
+                  <Save className="h-5 w-5" />
+                  <span>
+                    {savingQuickInput ? 'Menyimpan...' : 'Simpan Data Barang'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Pintasan Input Data Lainnya */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+            <h2 className="text-lg font-extrabold text-slate-900">
+              Pintasan Input Data Lengkap & Struktur
+            </h2>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <button
+                type="button"
+                onClick={onOpenInventarisForm}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-4 py-3 text-sm font-extrabold text-white hover:bg-blue-900"
+              >
+                <Plus className="h-4 w-4 shrink-0" />
+                <span>Form Inventaris Lengkap</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAddRoom}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-amber-100 px-4 py-3 text-sm font-extrabold text-amber-950 hover:bg-amber-200"
+              >
+                <BedDouble className="h-4 w-4 shrink-0" />
+                <span>+ Tambah Ruangan Baru</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAddColumn}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-blue-100 px-4 py-3 text-sm font-extrabold text-blue-900 hover:bg-blue-200"
+              >
+                <Columns3 className="h-4 w-4 shrink-0" />
+                <span>+ Tambah Kolom Spreadsheet</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenDataTransfer}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-sm font-extrabold text-slate-800 hover:bg-slate-100"
+              >
+                <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-700" />
+                <span>Input Banyak Barang per Ruangan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('room_gi')}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-sm font-extrabold text-slate-800 hover:bg-slate-100"
+              >
+                <BedDouble className="h-4 w-4 shrink-0 text-indigo-700" />
+                <span>Buka Cek Kamar / GI</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('pengajuan_form')}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-sm font-extrabold text-slate-800 hover:bg-slate-100"
+              >
+                <Plus className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>Input Pengajuan Barang Baru</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 4: KODE CODE.GS ==================== */}
+      {activeTab === 'kode' && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
+                Kode Google Apps Script (Code.gs)
+              </h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Kode ini sudah otomatis memakai Spreadsheet ID & Folder Drive ID Anda. Salin atau unduh lalu pasang di Google Spreadsheet.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                className={`inline-flex min-h-[48px] items-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-extrabold transition-colors whitespace-nowrap ${
+                  copiedScript
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
+              >
+                {copiedScript ? (
+                  <Check className="h-4 w-4" />
+                ) : (
+                  <Copy className="h-4 w-4" />
+                )}
+                <span>{copiedScript ? 'Kode Tersalin!' : 'Salin Code.gs'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadCodeGs}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-extrabold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+              >
+                <Download className="h-4 w-4" />
+                <span>Unduh Code.gs</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Panduan Pemasangan 4 Langkah */}
+          <div className="mt-4 grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs font-medium text-slate-700 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <span className="font-extrabold text-slate-900">1. Buka Spreadsheet</span>
+              <p className="mt-0.5">Klik Ekstensi &gt; Apps Script di Google Spreadsheet Anda.</p>
+            </div>
+            <div>
+              <span className="font-extrabold text-slate-900">2. Tempel Kode</span>
+              <p className="mt-0.5">Hapus isi lama lalu tempel kode Code.gs di bawah dan simpan.</p>
+            </div>
+            <div>
+              <span className="font-extrabold text-slate-900">3. Deploy Web App</span>
+              <p className="mt-0.5">Terapkan &gt; Deployment baru &gt; Aplikasi web (Akses: Siapa saja).</p>
+            </div>
+            <div>
+              <span className="font-extrabold text-slate-900">4. Pasang URL</span>
+              <p className="mt-0.5">Salin URL /exec lalu tempel di tab Atur Spreadsheet.</p>
+            </div>
+          </div>
+
+          {/* Pencarian Baris Kode */}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={codeSearch}
+                onChange={(e) => setCodeSearch(e.target.value)}
+                placeholder="Cari fungsi atau kata di Code.gs (contoh: doGet, doPost, addCekKamar)..."
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-xs font-semibold text-slate-800 focus:border-[#5E217A] focus:outline-none sm:text-sm"
+              />
+            </div>
+            {['doGet', 'doPost', 'INVENTARIS', 'CEK KAMAR', 'importDataBatch'].map(
+              (chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setCodeSearch(codeSearch === chip ? '' : chip)}
+                  className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
+                    codeSearch === chip
+                      ? 'border-[#5E217A] bg-[#5E217A] text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {chip}
+                </button>
+              )
+            )}
+          </div>
+
+          <pre className="mt-3 max-h-[460px] overflow-auto rounded-2xl border border-slate-200 bg-slate-950 p-4 font-num text-xs leading-relaxed text-slate-100">
+            {filteredCodeLines}
+          </pre>
+        </section>
+      )}
     </div>
   );
 };

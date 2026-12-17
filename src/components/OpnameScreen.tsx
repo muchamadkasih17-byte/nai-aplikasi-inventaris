@@ -63,12 +63,45 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
     }
   }, [group, selectedItem, onSelectStockItem]);
 
-  const [tanggal, setTanggal] = useState(todayISO());
-  const [namaPJ, setNamaPJ] = useState('');
+  const [tanggal, setTanggal] = useState(() => {
+    const today = todayISO();
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem('nawasena_daily_opname_pj_v1') || '{}'
+      ) as { tanggal?: string };
+      return saved.tanggal === today ? saved.tanggal : today;
+    } catch {
+      return today;
+    }
+  });
+  const [namaPJ, setNamaPJ] = useState(() => {
+    const today = todayISO();
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem('nawasena_daily_opname_pj_v1') || '{}'
+      ) as { tanggal?: string; namaPJ?: string };
+      return saved.tanggal === today && typeof saved.namaPJ === 'string'
+        ? saved.namaPJ
+        : '';
+    } catch {
+      return '';
+    }
+  });
   const [keteranganSTP, setKeteranganSTP] = useState('');
   const [jumlah, setJumlah] = useState<number>(0);
   const [stock, setStock] = useState<number>(0);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'nawasena_daily_opname_pj_v1',
+        JSON.stringify({ tanggal, namaPJ })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [tanggal, namaPJ]);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [newItemName, setNewItemName] = useState('');
