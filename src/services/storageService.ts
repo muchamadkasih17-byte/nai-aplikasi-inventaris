@@ -87,7 +87,42 @@ export function saveLocalState(state: AppDataState): void {
   }
 }
 
+const SHARED_DAILY_OPERATOR_KEY = 'nawasena_shared_daily_operator_v1';
 const DAILY_CEK_SESSION_KEY = 'nawasena_daily_cek_session_v1';
+const DAILY_OPNAME_SESSION_KEY = 'nawasena_daily_opname_session_v1';
+const INV_DRAFTS_KEY = 'nawasena_inv_drafts_v1';
+const PENGAJUAN_DRAFTS_KEY = 'nawasena_pengajuan_drafts_v1';
+
+export interface SharedDailyOperator {
+  tanggal: string;
+  petugas: string;
+}
+
+export function loadSharedDailyOperator(): SharedDailyOperator {
+  const today = todayISO();
+  try {
+    const raw = localStorage.getItem(SHARED_DAILY_OPERATOR_KEY);
+    if (!raw) return { tanggal: today, petugas: '' };
+    const parsed = JSON.parse(raw) as Partial<SharedDailyOperator>;
+    if (parsed.tanggal && parsed.tanggal !== today) {
+      return { tanggal: today, petugas: '' };
+    }
+    return {
+      tanggal: parsed.tanggal || today,
+      petugas: typeof parsed.petugas === 'string' ? parsed.petugas : '',
+    };
+  } catch {
+    return { tanggal: today, petugas: '' };
+  }
+}
+
+export function saveSharedDailyOperator(op: SharedDailyOperator): void {
+  try {
+    localStorage.setItem(SHARED_DAILY_OPERATOR_KEY, JSON.stringify(op));
+  } catch {
+    // Abaikan jika penyimpanan browser penuh
+  }
+}
 
 export interface DailyRoomCheckSession {
   tanggal: string;
@@ -98,10 +133,11 @@ export interface DailyRoomCheckSession {
 }
 
 export function loadDailyCekSession(): DailyRoomCheckSession {
+  const shared = loadSharedDailyOperator();
   const today = todayISO();
   const empty: DailyRoomCheckSession = {
-    tanggal: today,
-    petugas: '',
+    tanggal: shared.tanggal || today,
+    petugas: shared.petugas || '',
     drafts: {},
     skippedRooms: [],
     sentRooms: [],
@@ -114,14 +150,18 @@ export function loadDailyCekSession(): DailyRoomCheckSession {
       parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {};
     const hasPendingDrafts = Object.keys(drafts).length > 0;
 
-    // Jika sudah ganti hari dan tidak ada draft tertunda dari kemarin, mulai sesi baru untuk hari ini
     if (parsed.tanggal && parsed.tanggal !== today && !hasPendingDrafts) {
       return empty;
     }
 
     return {
-      tanggal: parsed.tanggal || today,
-      petugas: typeof parsed.petugas === 'string' ? parsed.petugas : '',
+      tanggal: shared.tanggal || parsed.tanggal || today,
+      petugas:
+        shared.petugas.trim()
+          ? shared.petugas
+          : typeof parsed.petugas === 'string'
+          ? parsed.petugas
+          : '',
       drafts,
       skippedRooms: Array.isArray(parsed.skippedRooms)
         ? parsed.skippedRooms
@@ -136,6 +176,166 @@ export function loadDailyCekSession(): DailyRoomCheckSession {
 export function saveDailyCekSession(session: DailyRoomCheckSession): void {
   try {
     localStorage.setItem(DAILY_CEK_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Abaikan jika penyimpanan browser penuh
+  }
+}
+
+export interface DailyOpnameSession {
+  tanggal: string;
+  namaPJ: string;
+  drafts: Record<string, OpnameEntry>; // key = `${group}__${kategori}`
+  skippedKeys: string[];
+  sentKeys: string[];
+}
+
+export function loadDailyOpnameSession(): DailyOpnameSession {
+  const shared = loadSharedDailyOperator();
+  const today = todayISO();
+  const empty: DailyOpnameSession = {
+    tanggal: shared.tanggal || today,
+    namaPJ: shared.petugas || '',
+    drafts: {},
+    skippedKeys: [],
+    sentKeys: [],
+  };
+  try {
+    const raw = localStorage.getItem(DAILY_OPNAME_SESSION_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<DailyOpnameSession>;
+    const drafts =
+      parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {};
+    const hasPendingDrafts = Object.keys(drafts).length > 0;
+
+    if (parsed.tanggal && parsed.tanggal !== today && !hasPendingDrafts) {
+      return empty;
+    }
+
+    return {
+      tanggal: shared.tanggal || parsed.tanggal || today,
+      namaPJ:
+        shared.petugas.trim()
+          ? shared.petugas
+          : typeof parsed.namaPJ === 'string'
+          ? parsed.namaPJ
+          : '',
+      drafts,
+      skippedKeys: Array.isArray(parsed.skippedKeys)
+        ? parsed.skippedKeys
+        : [],
+      sentKeys: Array.isArray(parsed.sentKeys) ? parsed.sentKeys : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveDailyOpnameSession(session: DailyOpnameSession): void {
+  try {
+    localStorage.setItem(DAILY_OPNAME_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Abaikan jika penyimpanan browser penuh
+  }
+}
+
+export function loadInventarisDrafts(): InventarisItem[] {
+  try {
+    const raw = localStorage.getItem(INV_DRAFTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as InventarisItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveInventarisDrafts(items: InventarisItem[]): void {
+  try {
+    localStorage.setItem(INV_DRAFTS_KEY, JSON.stringify(items));
+  } catch {
+    // Abaikan jika penyimpanan browser penuh
+  }
+}
+
+export function loadPengajuanDrafts(): PengajuanItem[] {
+  try {
+    const raw = localStorage.getItem(PENGAJUAN_DRAFTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PengajuanItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePengajuanDrafts(items: PengajuanItem[]): void {
+  try {
+    localStorage.setItem(PENGAJUAN_DRAFTS_KEY, JSON.stringify(items));
+  } catch {
+    // Abaikan jika penyimpanan browser penuh
+  }
+}
+
+const ADMIN_AUTH_KEY = 'nawasena_admin_auth_v1';
+
+export interface AdminAuthConfig {
+  password: string;
+  activeAdminName: string;
+  personnelList: string[];
+  securityQuestion: string;
+  securityAnswer: string;
+  recoveryCode: string;
+}
+
+const DEFAULT_ADMIN_AUTH: AdminAuthConfig = {
+  password: '123456',
+  activeAdminName: 'Admin Utama',
+  personnelList: ['Admin Utama', 'Koordinator Aset', 'Pengurus Yayasan'],
+  securityQuestion: 'Nama yayasan pengelola sistem aset ini?',
+  securityAnswer: 'nawasena',
+  recoveryCode: 'NAWASENA-2026',
+};
+
+export function loadAdminAuthConfig(): AdminAuthConfig {
+  try {
+    const raw = localStorage.getItem(ADMIN_AUTH_KEY);
+    if (!raw) return { ...DEFAULT_ADMIN_AUTH, personnelList: [...DEFAULT_ADMIN_AUTH.personnelList] };
+    const parsed = JSON.parse(raw) as Partial<AdminAuthConfig>;
+    const personnel = Array.isArray(parsed.personnelList)
+      ? parsed.personnelList.map((x) => String(x || '').trim()).filter(Boolean)
+      : [];
+    return {
+      password:
+        typeof parsed.password === 'string' && parsed.password.trim()
+          ? parsed.password.trim()
+          : DEFAULT_ADMIN_AUTH.password,
+      activeAdminName:
+        typeof parsed.activeAdminName === 'string' && parsed.activeAdminName.trim()
+          ? parsed.activeAdminName.trim()
+          : DEFAULT_ADMIN_AUTH.activeAdminName,
+      personnelList:
+        personnel.length > 0 ? personnel : [...DEFAULT_ADMIN_AUTH.personnelList],
+      securityQuestion:
+        typeof parsed.securityQuestion === 'string' && parsed.securityQuestion.trim()
+          ? parsed.securityQuestion.trim()
+          : DEFAULT_ADMIN_AUTH.securityQuestion,
+      securityAnswer:
+        typeof parsed.securityAnswer === 'string' && parsed.securityAnswer.trim()
+          ? parsed.securityAnswer.trim()
+          : DEFAULT_ADMIN_AUTH.securityAnswer,
+      recoveryCode:
+        typeof parsed.recoveryCode === 'string' && parsed.recoveryCode.trim()
+          ? parsed.recoveryCode.trim()
+          : DEFAULT_ADMIN_AUTH.recoveryCode,
+    };
+  } catch {
+    return { ...DEFAULT_ADMIN_AUTH, personnelList: [...DEFAULT_ADMIN_AUTH.personnelList] };
+  }
+}
+
+export function saveAdminAuthConfig(config: AdminAuthConfig): void {
+  try {
+    localStorage.setItem(ADMIN_AUTH_KEY, JSON.stringify(config));
   } catch {
     // Abaikan jika penyimpanan browser penuh
   }

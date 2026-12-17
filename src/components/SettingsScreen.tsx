@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -9,9 +9,11 @@ import {
   Columns3,
   Copy,
   Download,
+  Edit2,
   ExternalLink,
   FileSpreadsheet,
   FileUp,
+  KeyRound,
   Link2,
   Lock,
   Plus,
@@ -20,11 +22,14 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Trash2,
+  Users,
   Wifi,
 } from 'lucide-react';
 import { AppDataState, InventarisItem, MenuScreen } from '../types';
 import { buildAppsScriptCode } from '../utils/appsScriptCode';
 import {
+  AdminAuthConfig,
   isValidAppsScriptUrl,
   postToAppsScript,
   pullFromAppsScript,
@@ -50,10 +55,12 @@ export type AdminSettingsTab = 'spreadsheet' | 'tarik' | 'input' | 'kode';
 interface SettingsScreenProps {
   state: AppDataState;
   isAdmin: boolean;
+  adminAuth: AdminAuthConfig;
   backLabel?: string;
   onBack: () => void;
   onRequestAdmin: () => void;
   onExitAdmin: () => void;
+  onUpdateAdminAuth: (next: AdminAuthConfig) => void;
   onSaveConfig: (url: string, spreadsheetId: string, driveFolderId: string) => void;
   onPullData: (remoteData: Partial<AppDataState>) => void;
   onApplyImportedData: (
@@ -66,6 +73,8 @@ interface SettingsScreenProps {
     alsoToInventaris: boolean
   ) => Promise<void>;
   onOpenAddRoom: () => void;
+  onRenameRoom: (oldName: string, newName: string) => Promise<void>;
+  onDeleteRoom: (roomName: string) => Promise<void>;
   onOpenAddColumn: () => void;
   onOpenInventarisForm: () => void;
   onOpenDataTransfer: () => void;
@@ -81,15 +90,19 @@ interface EditableSheetState extends ParsedSheetData {
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   state,
   isAdmin,
+  adminAuth,
   backLabel = 'Kembali ke Dashboard',
   onBack,
   onRequestAdmin,
   onExitAdmin,
+  onUpdateAdminAuth,
   onSaveConfig,
   onPullData,
   onApplyImportedData,
   onQuickSaveRoomOrInventarisItem,
   onOpenAddRoom,
+  onRenameRoom,
+  onDeleteRoom,
   onOpenAddColumn,
   onOpenInventarisForm,
   onOpenDataTransfer,
@@ -97,6 +110,30 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onShowFeedback,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminSettingsTab>('spreadsheet');
+
+  // --- KEAMANAN & PERSONEL ADMIN ---
+  const [secPassword, setSecPassword] = useState(adminAuth.password);
+  const [secQuestion, setSecQuestion] = useState(adminAuth.securityQuestion);
+  const [secAnswer, setSecAnswer] = useState(adminAuth.securityAnswer);
+  const [secRecoveryCode, setSecRecoveryCode] = useState(adminAuth.recoveryCode);
+  const [newPersonnelName, setNewPersonnelName] = useState('');
+
+  useEffect(() => {
+    setSecPassword(adminAuth.password);
+    setSecQuestion(adminAuth.securityQuestion);
+    setSecAnswer(adminAuth.securityAnswer);
+    setSecRecoveryCode(adminAuth.recoveryCode);
+  }, [
+    adminAuth.password,
+    adminAuth.securityQuestion,
+    adminAuth.securityAnswer,
+    adminAuth.recoveryCode,
+  ]);
+
+  // --- KELOLA RUANGAN (RENAME / DELETE INLINE) ---
+  const [editingRoomName, setEditingRoomName] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState<string | null>(null);
 
   // --- TAB 1: SPREADSHEET & KONEKSI ---
   const [url, setUrl] = useState(state.appsScriptUrl);
@@ -476,6 +513,70 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       computedPayload.opnameEntries.length
     : 0;
 
+  const handleSaveSecuritySettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!secPassword.trim() || secPassword.trim().length < 4) {
+      onShowFeedback('error', 'Password Admin minimal 4 karakter ya.');
+      return;
+    }
+    if (!secQuestion.trim() || !secAnswer.trim() || !secRecoveryCode.trim()) {
+      onShowFeedback(
+        'error',
+        'Pertanyaan keamanan, jawaban, dan kode pemulihan tidak boleh kosong.'
+      );
+      return;
+    }
+    onUpdateAdminAuth({
+      ...adminAuth,
+      password: secPassword.trim(),
+      securityQuestion: secQuestion.trim(),
+      securityAnswer: secAnswer.trim(),
+      recoveryCode: secRecoveryCode.trim(),
+    });
+    onShowFeedback(
+      'success',
+      'KEAMANAN ADMIN DISIMPAN',
+      'Password & cara pemulihan lupa password Admin berhasil diperbarui.'
+    );
+  };
+
+  const handleAddPersonnel = () => {
+    const clean = newPersonnelName.trim();
+    if (!clean) return;
+    if (
+      adminAuth.personnelList.some(
+        (p) => p.toLowerCase() === clean.toLowerCase()
+      )
+    ) {
+      onShowFeedback('error', `Personel "${clean}" sudah terdaftar.`);
+      return;
+    }
+    onUpdateAdminAuth({
+      ...adminAuth,
+      personnelList: [...adminAuth.personnelList, clean],
+    });
+    setNewPersonnelName('');
+    onShowFeedback('success', 'PERSONEL ADMIN DITAMBAHKAN', `"${clean}" siap dipilih saat Ganti Akun.`);
+  };
+
+  const handleRemovePersonnel = (name: string) => {
+    if (adminAuth.personnelList.length <= 2) {
+      onShowFeedback(
+        'error',
+        'Minimal harus ada 2 personel admin agar fitur konfirmasi admin tetap berjalan.'
+      );
+      return;
+    }
+    const nextList = adminAuth.personnelList.filter((p) => p !== name);
+    const nextActive =
+      adminAuth.activeAdminName === name ? nextList[0] : adminAuth.activeAdminName;
+    onUpdateAdminAuth({
+      ...adminAuth,
+      personnelList: nextList,
+      activeAdminName: nextActive,
+    });
+  };
+
   if (!isAdmin) {
     return (
       <div className="mx-auto max-w-xl space-y-5">
@@ -499,8 +600,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </h1>
           <p className="mt-2 text-sm text-slate-600 sm:text-base">
             Saat ini Anda berada di{' '}
-            <strong className="text-emerald-700">Mode Staff</strong>. Menu Pengaturan untuk Staff hanya digunakan untuk berganti ke{' '}
-            <strong className="text-red-600">Mode Admin</strong>.
+            <strong className="text-emerald-700">Mode Staff</strong>. Pergantian akun ke{' '}
+            <strong className="text-red-600">Mode Admin</strong> atau pergantian personel Admin hanya dilakukan melalui menu di bawah ini.
           </p>
 
           <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
@@ -509,8 +610,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               onClick={onRequestAdmin}
               className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-red-600 px-6 py-3 text-base font-extrabold text-white transition-colors hover:bg-red-700 whitespace-nowrap"
             >
-              <ShieldCheck className="h-5 w-5 shrink-0" />
-              <span>Ganti ke Mode Admin</span>
+              <Users className="h-5 w-5 shrink-0" />
+              <span>Ganti Akun / Ganti Personel Admin</span>
             </button>
 
             <button
@@ -543,6 +644,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            onClick={onRequestAdmin}
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+          >
+            <Users className="h-4 w-4 shrink-0 text-[#1A5276]" />
+            <span>Ganti Personel ({adminAuth.activeAdminName})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenDataTransfer}
             className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-[#1A5276] bg-white px-4 py-2.5 text-sm font-bold text-[#1A5276] hover:bg-blue-50 whitespace-nowrap"
           >
@@ -563,7 +673,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <button
             type="button"
             onClick={onExitAdmin}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-red-600 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-red-700 whitespace-nowrap"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-emerald-700 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-800 whitespace-nowrap"
           >
             <ShieldCheck className="h-4 w-4 shrink-0" />
             <span>Kembali ke Mode Staff</span>
@@ -791,13 +901,111 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             <div className="mt-4 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-2">
               <div>
                 <div className="text-xs font-extrabold text-slate-500">
-                  Daftar Ruangan Aktif ({state.rooms.length})
+                  Daftar Ruangan Aktif ({state.rooms.length}) · Tambah / Ubah Nama / Hapus Khusus Admin
                 </div>
-                <p className="mt-1 text-sm font-medium text-slate-700">
-                  {state.rooms.length > 0
-                    ? state.rooms.join(' · ')
-                    : 'Belum ada ruangan terdaftar.'}
-                </p>
+                {state.rooms.length === 0 ? (
+                  <p className="mt-1 text-sm font-medium text-slate-700">
+                    Belum ada ruangan terdaftar.
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                    {state.rooms.map((rm) => (
+                      <div
+                        key={rm}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
+                      >
+                        {editingRoomName === rm ? (
+                          <div className="flex flex-1 items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              className="min-h-[34px] flex-1 rounded-lg border border-blue-400 bg-white px-2 text-xs font-bold text-slate-900 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const trimmed = renameDraft.trim();
+                                if (!trimmed || trimmed === rm) {
+                                  setEditingRoomName(null);
+                                  return;
+                                }
+                                await onRenameRoom(rm, trimmed);
+                                setEditingRoomName(null);
+                              }}
+                              className="min-h-[34px] rounded-lg bg-emerald-600 px-2.5 text-xs font-bold text-white"
+                            >
+                              Simpan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingRoomName(null)}
+                              className="min-h-[34px] rounded-lg bg-slate-200 px-2 text-xs font-bold text-slate-700"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : confirmDeleteRoom === rm ? (
+                          <div className="flex flex-1 items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-rose-800">
+                              Hapus "{rm}"?
+                            </span>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onDeleteRoom(rm);
+                                  setConfirmDeleteRoom(null);
+                                }}
+                                className="min-h-[32px] rounded-lg bg-rose-600 px-2.5 text-xs font-extrabold text-white"
+                              >
+                                Ya, Hapus
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRoom(null)}
+                                className="min-h-[32px] rounded-lg bg-slate-200 px-2.5 text-xs font-bold text-slate-700"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                              {rm}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteRoom(null);
+                                  setEditingRoomName(rm);
+                                  setRenameDraft(rm);
+                                }}
+                                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-blue-50"
+                              >
+                                <Edit2 className="h-3 w-3" />
+                                <span>Ubah</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingRoomName(null);
+                                  setConfirmDeleteRoom(rm);
+                                }}
+                                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Hapus</span>
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               <div>
                 <div className="text-xs font-extrabold text-slate-500">
@@ -810,6 +1018,130 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                         .join(' · ')
                     : 'Belum ada kolom tambahan.'}
                 </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Keamanan, Personel & Pemulihan Password Admin */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+            <div className="flex items-center gap-2.5">
+              <KeyRound className="h-5 w-5 text-[#1A5276]" />
+              <h2 className="text-lg font-extrabold text-slate-900">
+                Keamanan, Personel &amp; Pemulihan Password Admin
+              </h2>
+            </div>
+            <p className="mt-1 text-sm text-slate-600">
+              Atur password Admin, pertanyaan keamanan, dan kode pemulihan darurat agar Admin tidak pernah terkunci permanen bila lupa password.
+            </p>
+
+            <form
+              onSubmit={handleSaveSecuritySettings}
+              className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2"
+            >
+              <div>
+                <label className="block text-xs font-bold text-slate-700 sm:text-sm">
+                  Password Admin Saat Ini
+                </label>
+                <input
+                  type="text"
+                  value={secPassword}
+                  onChange={(e) => setSecPassword(e.target.value)}
+                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 sm:text-sm">
+                  Kode Pemulihan Darurat (Lupa Password)
+                </label>
+                <input
+                  type="text"
+                  value={secRecoveryCode}
+                  onChange={(e) => setSecRecoveryCode(e.target.value)}
+                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 sm:text-sm">
+                  Pertanyaan Keamanan
+                </label>
+                <input
+                  type="text"
+                  value={secQuestion}
+                  onChange={(e) => setSecQuestion(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 sm:text-sm">
+                  Jawaban Pertanyaan Keamanan
+                </label>
+                <input
+                  type="text"
+                  value={secAnswer}
+                  onChange={(e) => setSecAnswer(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#1A5276] px-5 py-2 text-sm font-extrabold text-white hover:bg-blue-900"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>Simpan Pengaturan Keamanan Admin</span>
+                </button>
+              </div>
+            </form>
+
+            <div className="mt-5 border-t border-slate-100 pt-4">
+              <div className="text-xs font-extrabold text-slate-700 sm:text-sm">
+                Daftar Personel Admin (Untuk Ganti Personel &amp; Konfirmasi Pemulihan)
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {adminAuth.personnelList.map((name) => (
+                  <div
+                    key={name}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                      adminAuth.activeAdminName === name
+                        ? 'border-red-300 bg-red-50 text-red-900'
+                        : 'border-slate-200 bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <span>{name}</span>
+                    {adminAuth.personnelList.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePersonnel(name)}
+                        aria-label={`Hapus personel ${name}`}
+                        className="ml-1 text-slate-500 hover:text-rose-700"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={newPersonnelName}
+                  onChange={(e) => setNewPersonnelName(e.target.value)}
+                  placeholder="Tambah nama personel admin baru..."
+                  className="min-h-[42px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 sm:text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPersonnel}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2 text-xs font-extrabold text-white hover:bg-slate-900"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Tambah Personel</span>
+                </button>
               </div>
             </div>
           </section>

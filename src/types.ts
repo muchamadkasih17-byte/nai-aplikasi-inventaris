@@ -91,6 +91,7 @@ export interface OpnameEntry {
   stock: number;  // masuk / tambah
   totalSebelumnya: number;
   totalKeseluruhan: number;
+  useCustomBase?: boolean;
 }
 
 export interface HasilCekApiData {

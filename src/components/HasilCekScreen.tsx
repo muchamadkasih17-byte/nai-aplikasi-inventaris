@@ -73,37 +73,37 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
   }, [roomChecks]);
 
   const effectiveRooms = useMemo(() => {
-    const merged = new Set<string>();
+    const mergedMap = new Map<string, string>();
+    const addRoom = (name: string) => {
+      const clean = String(name || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!mergedMap.has(key)) mergedMap.set(key, clean);
+    };
+    rooms.forEach(addRoom);
+    roomChecks.forEach((chk) => addRoom(chk.kamar));
     if (hasilCekData && hasilCekData.rooms.length > 0) {
-      hasilCekData.rooms.forEach((r) => {
-        if (r.name) merged.add(r.name);
-      });
+      hasilCekData.rooms.forEach((r) => addRoom(r.name));
     }
-    rooms.forEach((r) => {
-      if (r) merged.add(r);
-    });
-    roomChecks.forEach((chk) => {
-      if (chk.kamar) merged.add(chk.kamar);
-    });
-    return Array.from(merged);
+    return Array.from(mergedMap.values());
   }, [hasilCekData, rooms, roomChecks]);
 
   const itemNames = useMemo(() => {
-    const set = new Set<string>();
+    const map = new Map<string, string>();
+    const addItem = (name: string) => {
+      const clean = String(name || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!map.has(key)) map.set(key, clean);
+    };
     if (hasilCekData && hasilCekData.items.length > 0) {
-      hasilCekData.items.forEach((it) => {
-        if (it) set.add(it);
-      });
+      hasilCekData.items.forEach(addItem);
     }
-    inventaris.forEach((i) => {
-      if (i.namaBarang) set.add(i.namaBarang);
-    });
+    inventaris.forEach((i) => addItem(i.namaBarang));
     roomChecks.forEach((chk) => {
-      chk.items.forEach((it) => {
-        if (it.barang) set.add(it.barang);
-      });
+      chk.items.forEach((it) => addItem(it.barang));
     });
-    return Array.from(set);
+    return Array.from(map.values());
   }, [hasilCekData, inventaris, roomChecks]);
 
   const q = search.trim().toLowerCase();
@@ -123,6 +123,19 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
   );
 
   const getRoomQty = (room: string, itemName: string) => {
+    const chk = latestByRoom.get(room);
+    if (chk) {
+      const found = chk.items.find(
+        (x) => x.barang.toLowerCase() === itemName.toLowerCase()
+      );
+      if (found) {
+        const condSum =
+          Number(found.baik || 0) +
+          Number(found.kurang || 0) +
+          Number(found.buruk || 0);
+        return condSum > 0 ? condSum : Number(found.jumlahPasti || 0);
+      }
+    }
     if (hasilCekData && hasilCekData.rooms.length > 0) {
       const apiRoom = hasilCekData.rooms.find(
         (r) => r.name.toLowerCase() === room.toLowerCase()
@@ -130,13 +143,6 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
       if (apiRoom && apiRoom.values[itemName] !== undefined) {
         return Number(apiRoom.values[itemName] || 0);
       }
-    }
-    const chk = latestByRoom.get(room);
-    if (chk) {
-      const found = chk.items.find(
-        (x) => x.barang.toLowerCase() === itemName.toLowerCase()
-      );
-      if (found) return Number(found.jumlahPasti || 0);
     }
     const invInRoom = inventaris.find(
       (i) =>
@@ -149,32 +155,38 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
   };
 
   const getTotalHasilCek = (itemName: string) => {
+    if (effectiveRooms.length > 0) {
+      return effectiveRooms.reduce(
+        (sum, room) => sum + getRoomQty(room, itemName),
+        0
+      );
+    }
     if (
       hasilCekData?.totalHasilCek &&
       hasilCekData.totalHasilCek[itemName] !== undefined
     ) {
       return Number(hasilCekData.totalHasilCek[itemName] || 0);
     }
-    return effectiveRooms.reduce(
-      (sum, room) => sum + getRoomQty(room, itemName),
-      0
-    );
+    return 0;
   };
 
   const getInventarisAwal = (itemName: string) => {
+    const found = inventaris.filter(
+      (i) => i.namaBarang.toLowerCase() === itemName.toLowerCase()
+    );
+    if (found.length > 0) {
+      return found.reduce(
+        (s, i) => s + Number(i.totalStock || i.stock || 0),
+        0
+      );
+    }
     if (
       hasilCekData?.inventarisAwal &&
       hasilCekData.inventarisAwal[itemName] !== undefined
     ) {
       return Number(hasilCekData.inventarisAwal[itemName] || 0);
     }
-    const found = inventaris.filter(
-      (i) => i.namaBarang.toLowerCase() === itemName.toLowerCase()
-    );
-    return found.reduce(
-      (s, i) => s + Number(i.totalStock || i.stock || 0),
-      0
-    );
+    return 0;
   };
 
   // Analitik & pembacaan data per ruangan untuk kurva
@@ -470,7 +482,7 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
         </section>
       )}
 
-      {/* SECTION 2: TABEL MATRIKS HASIL PENGECEKAN (HP & LAPTOP SAMA-SAMA TABEL RINGKAS, TANPA KARTU) */}
+      {/* SECTION 2: TABEL MATRIKS NERACA INVENTARIS (HP & LAPTOP SAMA-SAMA TABEL RINGKAS, TANPA KARTU) */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
           <div className="flex items-start gap-2.5">
@@ -479,10 +491,10 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
             </div>
             <div>
               <h1 className="text-lg font-extrabold text-slate-900 sm:text-2xl">
-                Menu 3: Hasil Pengecekan Inventaris
+                Menu 3: Hasil Cek &amp; Neraca Inventaris
               </h1>
               <p className="mt-0.5 text-xs text-slate-600 sm:text-base">
-                Pengecekan Inventaris: <strong>{todayFormatted}</strong>
+                Neraca per: <strong>{todayFormatted}</strong> · Ruangan &amp; kategori barang baru otomatis menjadi baris &amp; kolom tabel.
               </p>
             </div>
           </div>
@@ -498,6 +510,40 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
             />
           </div>
         </div>
+
+        {!hasNoData && (() => {
+          const grandHasilCek = itemNames.reduce((s, it) => s + getTotalHasilCek(it), 0);
+          const grandInvAwal = itemNames.reduce((s, it) => s + getInventarisAwal(it), 0);
+          const grandDiff = grandHasilCek - grandInvAwal;
+          return (
+            <div className="mt-4 grid grid-cols-3 gap-2 text-center sm:gap-3">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-2.5 sm:p-3">
+                <div className="text-[11px] font-bold text-blue-900 sm:text-xs">
+                  Inventaris Awal
+                </div>
+                <div className="font-num text-lg font-extrabold text-[#1A5276] sm:text-2xl">
+                  {grandInvAwal}
+                </div>
+              </div>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 sm:p-3">
+                <div className="text-[11px] font-bold text-emerald-900 sm:text-xs">
+                  Total Hasil Cek
+                </div>
+                <div className="font-num text-lg font-extrabold text-emerald-700 sm:text-2xl">
+                  {grandHasilCek}
+                </div>
+              </div>
+              <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-2.5 sm:p-3">
+                <div className="text-[11px] font-bold text-amber-950 sm:text-xs">
+                  Selisih Neraca
+                </div>
+                <div className="font-num text-lg font-extrabold text-slate-900 sm:text-2xl">
+                  {grandDiff > 0 ? `+${grandDiff}` : grandDiff}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {hasNoData ? (
           <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center">

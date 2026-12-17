@@ -4,20 +4,28 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  CloudUpload,
   Columns3,
+  HardDrive,
   Info,
   Plus,
   Receipt,
-  Save,
   Search,
   ShoppingCart,
+  SkipForward,
 } from 'lucide-react';
 import { CustomColumn, PengajuanItem, PengajuanStatus } from '../types';
-import { formatRupiah, todayISO } from '../services/storageService';
+import {
+  formatRupiah,
+  loadSharedDailyOperator,
+  saveSharedDailyOperator,
+  todayISO,
+} from '../services/storageService';
 import { compressImageFile } from '../utils/imageCompress';
 
 interface PengajuanListProps {
   items: PengajuanItem[];
+  draftItems?: PengajuanItem[];
   isAdmin: boolean;
   backLabel?: string;
   onBack: () => void;
@@ -25,11 +33,14 @@ interface PengajuanListProps {
   onAddColumn: () => void;
   onUpdateStatus: (item: PengajuanItem, nextStatus: PengajuanStatus) => Promise<void>;
   onUploadNota: (item: PengajuanItem, fotoNotaDataUrl: string) => Promise<void>;
+  onRemoveDraft?: (itemId: string) => void;
+  onUploadDrafts?: () => Promise<boolean>;
   onValidationError: (msg: string) => void;
 }
 
 export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
   items,
+  draftItems = [],
   isAdmin,
   backLabel = 'Kembali ke Menu Utama',
   onBack,
@@ -37,11 +48,21 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
   onAddColumn,
   onUpdateStatus,
   onUploadNota,
+  onRemoveDraft,
+  onUploadDrafts,
   onValidationError,
 }) => {
   const [filter, setFilter] = useState<'ALL' | PengajuanStatus>('ALL');
   const [search, setSearch] = useState('');
   const [uploadingNotaId, setUploadingNotaId] = useState<string | null>(null);
+  const [uploadingDrafts, setUploadingDrafts] = useState(false);
+
+  const handleUploadDraftsClick = async () => {
+    if (!onUploadDrafts) return;
+    setUploadingDrafts(true);
+    await onUploadDrafts();
+    setUploadingDrafts(false);
+  };
 
   const filtered = items
     .filter((item) => (filter === 'ALL' ? true : item.status === filter))
@@ -150,6 +171,67 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
         </div>
       </section>
 
+      {/* PANEL PENGAJUAN TERSIMPAN DI PERANGKAT */}
+      {draftItems.length > 0 && (
+        <section className="space-y-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 p-3.5 sm:rounded-3xl sm:p-5">
+          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                <HardDrive className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                  Pengajuan Tersimpan di Perangkat ({draftItems.length} item)
+                </h2>
+                <p className="text-xs text-slate-700">
+                  Pengajuan baru disimpan di perangkat dulu. Lewati item yang tidak jadi diajukan, lalu kirim semua ke Spreadsheet.
+                </p>
+              </div>
+            </div>
+
+            {onUploadDrafts && (
+              <button
+                type="button"
+                disabled={uploadingDrafts}
+                onClick={handleUploadDraftsClick}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 sm:text-sm"
+              >
+                <CloudUpload className="h-4 w-4 shrink-0" />
+                <span>
+                  {uploadingDrafts
+                    ? 'MENGIRIM...'
+                    : `KIRIM SEMUA KE SPREADSHEET (${draftItems.length})`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {draftItems.map((d) => (
+              <div
+                key={d.id}
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-800"
+              >
+                <span>
+                  {d.namaBarang} ({d.jumlah} pcs · {formatRupiah(d.jumlahHarga)})
+                </span>
+                {onRemoveDraft && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveDraft(d.id)}
+                    title="Lewati / batalkan pengajuan ini"
+                    className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-extrabold text-amber-900 hover:bg-amber-200"
+                  >
+                    <SkipForward className="h-3 w-3" />
+                    <span>Lewati</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
           <p className="text-base font-bold text-slate-800 sm:text-xl">
@@ -160,7 +242,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
         </div>
       ) : (
         <>
-          {/* VERSI HP: TABEL RINGKAS (TANPA KARTU BESAR) */}
+          {/* VERSI HP & TABLET: TABEL RINGKAS DENGAN KOP STICKY */}
           <div className="max-h-[65vh] overflow-auto rounded-xl border border-slate-300 bg-white md:hidden">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
@@ -303,212 +385,169 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
             </table>
           </div>
 
-          {/* VERSI LAPTOP: GRID RINGKAS */}
-          <div className="hidden grid-cols-1 gap-5 md:grid lg:grid-cols-2">
-            {filtered.map((item) => {
-              const statusBoxClass =
-                item.status === 'SELESAI'
-                  ? 'bg-emerald-100 text-emerald-900'
-                  : item.status === 'ACC'
-                  ? 'bg-blue-100 text-blue-900'
-                  : 'bg-amber-100 text-amber-950';
+          {/* VERSI LAPTOP: TABEL SPREADSHEET DENGAN KOP ATAS STICKY */}
+          <div className="hidden max-h-[66vh] overflow-auto rounded-2xl border border-slate-300 bg-white md:block">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="bg-[#1A5276] font-bold text-white">
+                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Tanggal
+                  </th>
+                  <th className="sticky top-0 left-0 z-30 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.3)]">
+                    Nama Barang
+                  </th>
+                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Jumlah
+                  </th>
+                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Est. Harga
+                  </th>
+                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Jumlah Harga
+                  </th>
+                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Keterangan
+                  </th>
+                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Foto (01/02/03)
+                  </th>
+                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                    Status &amp; Aksi
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((item, idx) => {
+                  const statusBadge =
+                    item.status === 'SELESAI'
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : item.status === 'ACC'
+                      ? 'bg-blue-100 text-blue-900'
+                      : 'bg-amber-100 text-amber-950';
+                  const rowBg = idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70';
 
-              return (
-                <article
-                  key={item.id}
-                  className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-5"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <h2 className="text-lg font-extrabold text-slate-900">
-                          {item.namaBarang}
-                        </h2>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {item.tanggal ? `Diajukan ${item.tanggal}` : 'Pengajuan Pembelian'}
-                        </p>
-                      </div>
-                      <div
-                        className={`rounded-xl px-3 py-1.5 text-xs font-extrabold ${statusBoxClass}`}
-                      >
-                        Status: {item.status}
-                      </div>
-                    </div>
-
-                    <div className="mt-3 grid grid-cols-3 gap-2">
-                      <div className="rounded-xl bg-amber-50 p-2.5">
-                        <div className="text-[11px] font-bold text-amber-900">Jumlah</div>
-                        <div className="font-num mt-0.5 text-lg font-extrabold text-slate-900">
-                          {item.jumlah}
-                        </div>
-                      </div>
-                      <div className="rounded-xl bg-slate-50 p-2.5">
-                        <div className="text-[11px] font-bold text-slate-600">Harga Satuan</div>
-                        <div className="font-num mt-0.5 text-sm font-bold text-slate-900">
-                          {formatRupiah(item.estimasiHarga)}
-                        </div>
-                      </div>
-                      <div className="rounded-xl bg-emerald-700 p-2.5 text-white">
-                        <div className="text-[11px] font-bold text-emerald-100">Total Harga</div>
-                        <div className="font-num mt-0.5 text-sm font-extrabold">
-                          {formatRupiah(item.jumlahHarga)}
-                        </div>
-                      </div>
-                    </div>
-
-                    {item.description && (
-                      <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
-                        {item.description}
-                      </p>
-                    )}
-
-                    {(item.fotoBarang || item.fotoShopee || item.fotoNota) && (
-                      <div className="mt-3 grid grid-cols-3 gap-2">
-                        {item.fotoBarang && (
-                          <div>
-                            <div className="mb-1 text-xs font-bold text-slate-600">
+                  return (
+                    <tr key={item.id} className={`border-t border-slate-200 ${rowBg}`}>
+                      <td className="font-num border border-slate-200 px-3 py-2.5 text-slate-700 whitespace-nowrap">
+                        {item.tanggal || '-'}
+                      </td>
+                      <td className="sticky left-0 z-10 border border-slate-200 bg-[#AED6F1]/55 px-3 py-2.5 font-extrabold text-slate-950 whitespace-nowrap">
+                        {item.namaBarang}
+                      </td>
+                      <td className="font-num border border-slate-200 px-3 py-2.5 text-right font-bold text-slate-900 whitespace-nowrap">
+                        {item.jumlah} pcs
+                      </td>
+                      <td className="font-num border border-slate-200 px-3 py-2.5 text-right text-slate-700 whitespace-nowrap">
+                        {formatRupiah(item.estimasiHarga)}
+                      </td>
+                      <td className="font-num border border-slate-200 bg-emerald-50/60 px-3 py-2.5 text-right font-extrabold text-emerald-800 whitespace-nowrap">
+                        {formatRupiah(item.jumlahHarga)}
+                      </td>
+                      <td className="max-w-[220px] border border-slate-200 px-3 py-2.5 text-xs text-slate-700">
+                        {item.description || '-'}
+                      </td>
+                      <td className="border border-slate-200 px-3 py-2.5 text-xs font-bold whitespace-nowrap">
+                        <div className="flex flex-wrap gap-2">
+                          {item.fotoBarang && (
+                            <a
+                              href={item.fotoBarang}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-700 underline"
+                            >
                               01_Barang
-                            </div>
-                            {item.fotoBarang.startsWith('data:image') ? (
-                              <img
-                                src={item.fotoBarang}
-                                alt={`01 Barang ${item.namaBarang}`}
-                                referrerPolicy="no-referrer"
-                                className="h-20 w-full rounded-xl border border-slate-200 object-cover"
-                              />
-                            ) : (
-                              <a
-                                href={item.fotoBarang}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex h-16 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-2 text-center text-xs font-bold text-blue-800 hover:bg-blue-100"
-                              >
-                                Buka 01_Barang
-                              </a>
-                            )}
-                          </div>
-                        )}
-
-                        {item.fotoShopee && (
-                          <div>
-                            <div className="mb-1 text-xs font-bold text-slate-600">
+                            </a>
+                          )}
+                          {item.fotoShopee && (
+                            <a
+                              href={item.fotoShopee}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-700 underline"
+                            >
                               02_Shopee
-                            </div>
-                            {item.fotoShopee.startsWith('data:image') ? (
-                              <img
-                                src={item.fotoShopee}
-                                alt={`02 Shopee ${item.namaBarang}`}
-                                referrerPolicy="no-referrer"
-                                className="h-20 w-full rounded-xl border border-slate-200 object-cover"
-                              />
-                            ) : (
-                              <a
-                                href={item.fotoShopee}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex h-16 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-2 text-center text-xs font-bold text-blue-800 hover:bg-blue-100"
-                              >
-                                Buka 02_Shopee
-                              </a>
-                            )}
-                          </div>
-                        )}
-
-                        {item.fotoNota && (
-                          <div>
-                            <div className="mb-1 text-xs font-bold text-emerald-700">
+                            </a>
+                          )}
+                          {item.fotoNota && (
+                            <a
+                              href={item.fotoNota}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-emerald-700 underline"
+                            >
                               03_Nota
-                            </div>
-                            {item.fotoNota.startsWith('data:image') ? (
-                              <img
-                                src={item.fotoNota}
-                                alt={`03 Nota ${item.namaBarang}`}
-                                referrerPolicy="no-referrer"
-                                className="h-20 w-full rounded-xl border border-emerald-300 object-cover"
-                              />
-                            ) : (
-                              <a
-                                href={item.fotoNota}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex h-16 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-center text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                              >
-                                Buka 03_Nota
-                              </a>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-4 space-y-2 pt-2">
-                    {item.status === 'PENGAJUAN' && (
-                      <button
-                        type="button"
-                        onClick={() => onUpdateStatus(item, 'ACC')}
-                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-blue-700"
-                      >
-                        <Check className="h-4 w-4" strokeWidth={2.5} />
-                        <span>SETUJUI PENGAJUAN (ACC)</span>
-                      </button>
-                    )}
-
-                    {item.status === 'ACC' && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="flex min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-300 px-3 py-2 text-center text-xs font-extrabold text-slate-950 hover:bg-amber-400">
-                          <Receipt className="h-4 w-4 shrink-0" />
-                          <span>
-                            {uploadingNotaId === item.id
-                              ? 'UPLOAD NOTA...'
-                              : item.fotoNota
-                              ? 'Ganti 03_Nota'
-                              : 'Upload 03_Nota'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            disabled={uploadingNotaId === item.id}
-                            onChange={(e) => handleNotaFile(e, item)}
-                            className="hidden"
-                          />
-                        </label>
-
-                        <button
-                          type="button"
-                          onClick={() => onUpdateStatus(item, 'SELESAI')}
-                          className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>TANDAI SELESAI</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {item.status === 'SELESAI' && (
-                      <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 p-2.5">
-                        <div className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-800">
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>Pembelian Selesai</span>
+                            </a>
+                          )}
+                          {!item.fotoBarang && !item.fotoShopee && !item.fotoNota && (
+                            <span className="text-slate-400">-</span>
+                          )}
                         </div>
-                        {!item.fotoNota && (
-                          <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg bg-amber-200 px-2.5 py-1 text-xs font-extrabold text-slate-900 hover:bg-amber-300">
-                            <Receipt className="h-3.5 w-3.5" />
-                            <span>Susulkan Nota</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => handleNotaFile(e, item)}
-                              className="hidden"
-                            />
-                          </label>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
+                      </td>
+                      <td className="border border-slate-200 px-3 py-2.5 whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-lg px-2 py-1 text-xs font-extrabold ${statusBadge}`}
+                          >
+                            {item.status}
+                          </span>
+                          {item.status === 'PENGAJUAN' && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateStatus(item, 'ACC')}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-extrabold text-white hover:bg-blue-700"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              <span>ACC</span>
+                            </button>
+                          )}
+                          {item.status === 'ACC' && (
+                            <>
+                              <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-extrabold text-slate-950 hover:bg-amber-400">
+                                <Receipt className="h-3.5 w-3.5" />
+                                <span>
+                                  {uploadingNotaId === item.id
+                                    ? 'Upload...'
+                                    : item.fotoNota
+                                    ? 'Ganti Nota'
+                                    : 'Upload Nota'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={uploadingNotaId === item.id}
+                                  onChange={(e) => handleNotaFile(e, item)}
+                                  className="hidden"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateStatus(item, 'SELESAI')}
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-extrabold text-white hover:bg-emerald-700"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>Selesai</span>
+                              </button>
+                            </>
+                          )}
+                          {item.status === 'SELESAI' && !item.fotoNota && (
+                            <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-amber-200 px-2.5 py-1 text-xs font-extrabold text-slate-900 hover:bg-amber-300">
+                              <Receipt className="h-3.5 w-3.5" />
+                              <span>Susulkan Nota</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleNotaFile(e, item)}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </>
       )}
@@ -532,7 +571,10 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
   onValidationError,
 }) => {
   const pengColumns = customColumns.filter((c) => c.target === 'pengajuan');
+  const sharedOp = loadSharedDailyOperator();
 
+  const [tanggal, setTanggal] = useState(sharedOp.tanggal || todayISO());
+  const [petugas, setPetugas] = useState(sharedOp.petugas || '');
   const [namaBarang, setNamaBarang] = useState('');
   const [jumlah, setJumlah] = useState<number>(1);
   const [estimasiHarga, setEstimasiHarga] = useState<number>(0);
@@ -543,6 +585,16 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
   const [fotoShopeeInfo, setFotoShopeeInfo] = useState('');
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+
+  const handleDateChange = (nextDate: string) => {
+    setTanggal(nextDate);
+    saveSharedDailyOperator({ tanggal: nextDate, petugas });
+  };
+
+  const handlePetugasChange = (nextPetugas: string) => {
+    setPetugas(nextPetugas);
+    saveSharedDailyOperator({ tanggal, petugas: nextPetugas });
+  };
 
   const jumlahHarga = Number(jumlah || 0) * Number(estimasiHarga || 0);
 
@@ -585,12 +637,17 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
     setSaving(true);
     const payload: PengajuanItem = {
       id: `peng-${Date.now()}`,
-      tanggal: todayISO(),
+      tanggal: tanggal || todayISO(),
       namaBarang: namaBarang.trim(),
       jumlah: Number(jumlah),
       estimasiHarga: Number(estimasiHarga),
       jumlahHarga,
-      description: description.trim(),
+      description:
+        petugas.trim() && !description.toLowerCase().includes(petugas.trim().toLowerCase())
+          ? description.trim()
+            ? `${description.trim()} (Petugas: ${petugas.trim()})`
+            : `Petugas: ${petugas.trim()}`
+          : description.trim(),
       fotoBarang,
       fotoShopee,
       fotoNota: '',
@@ -625,8 +682,35 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
               Buat Pengajuan Beli Baru
             </h1>
             <p className="text-base text-slate-600">
-              Foto otomatis tersimpan urut di Drive: 01_Barang, 02_Shopee, lalu 03_Nota setelah ACC.
+              Tanggal &amp; petugas diisi 1x untuk hari ini. Pengajuan disimpan di perangkat terlebih dahulu.
             </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-4 sm:grid-cols-2">
+          <div>
+            <label className="block text-sm font-bold text-slate-800">
+              Tanggal Pengajuan (1x/Hari)
+            </label>
+            <input
+              type="date"
+              value={tanggal}
+              onChange={(e) => handleDateChange(e.target.value)}
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none sm:text-base"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold text-slate-800">
+              Nama Petugas (1x/Hari)
+            </label>
+            <input
+              type="text"
+              value={petugas}
+              onChange={(e) => handlePetugasChange(e.target.value)}
+              placeholder="Otomatis sama untuk semua kartu hari ini"
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-blue-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none sm:text-base"
+            />
           </div>
         </div>
 
@@ -777,10 +861,10 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
         <button
           type="submit"
           disabled={saving}
-          className="flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 px-6 py-4 text-xl font-extrabold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+          className="flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl bg-[#1A5276] px-6 py-4 text-lg font-extrabold text-white transition-colors hover:bg-blue-900 disabled:opacity-60 sm:text-xl"
         >
-          <Save className="h-6 w-6" />
-          <span>{saving ? 'SEDANG MENGIRIM PENGAJUAN...' : 'KIRIM PENGAJUAN'}</span>
+          <HardDrive className="h-6 w-6" />
+          <span>{saving ? 'MENYIMPAN...' : 'SIMPAN DI PERANGKAT'}</span>
         </button>
       </form>
     </div>

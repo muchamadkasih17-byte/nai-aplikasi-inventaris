@@ -2,15 +2,22 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  CloudUpload,
   Columns3,
+  HardDrive,
   Pencil,
   Plus,
   RefreshCw,
   Save,
+  SkipForward,
   Trash2,
 } from 'lucide-react';
 import { CustomColumn, InventarisItem } from '../types';
-import { todayISO } from '../services/storageService';
+import {
+  loadSharedDailyOperator,
+  saveSharedDailyOperator,
+  todayISO,
+} from '../services/storageService';
 import { RoomChartSeries, RoomDiagramWidget } from './RoomDiagramWidget';
 
 type InventarisFilter = 'Semua' | 'Baik' | 'Kurang' | 'Buruk' | 'Stock Habis';
@@ -27,6 +34,7 @@ const GROUP_HEADER_STYLES = [
 
 interface InventarisListProps {
   items: InventarisItem[];
+  draftItems?: InventarisItem[];
   customColumns: CustomColumn[];
   rooms?: string[];
   hasRoomSourceData?: boolean;
@@ -38,11 +46,14 @@ interface InventarisListProps {
   onAddNew: () => void;
   onEdit: (item: InventarisItem) => void;
   onDelete: (item: InventarisItem) => void;
+  onRemoveDraft?: (itemId: string) => void;
+  onUploadDrafts?: () => Promise<boolean>;
   onAddColumn: () => void;
 }
 
 export const InventarisListScreen: React.FC<InventarisListProps> = ({
   items,
+  draftItems = [],
   customColumns,
   rooms = [],
   hasRoomSourceData = false,
@@ -54,6 +65,8 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   onAddNew,
   onEdit,
   onDelete,
+  onRemoveDraft,
+  onUploadDrafts,
   onAddColumn,
 }) => {
   const [search, setSearch] = useState('');
@@ -61,8 +74,21 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   const [selectedRoomFilter, setSelectedRoomFilter] = useState<string>('');
   const [syncing, setSyncing] = useState(false);
   const [promoting, setPromoting] = useState(false);
+  const [uploadingDrafts, setUploadingDrafts] = useState(false);
   const [confirmDeleteItem, setConfirmDeleteItem] =
     useState<InventarisItem | null>(null);
+
+  const draftIdSet = useMemo(
+    () => new Set(draftItems.map((d) => d.id)),
+    [draftItems]
+  );
+
+  const handleUploadDraftsClick = async () => {
+    if (!onUploadDrafts) return;
+    setUploadingDrafts(true);
+    await onUploadDrafts();
+    setUploadingDrafts(false);
+  };
 
   const handleSync = async () => {
     if (!onSyncSheet) return;
@@ -388,6 +414,67 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
         </div>
       )}
 
+      {/* PANEL DRAFT PERANGKAT: SIMPAN DI PERANGKAT DULU, KIRIM BATCH KE SPREADSHEET */}
+      {isAdmin && draftItems.length > 0 && (
+        <section className="space-y-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 p-3.5 sm:rounded-3xl sm:p-5">
+          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                <HardDrive className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                  Draft Tersimpan di Perangkat ({draftItems.length} barang)
+                </h2>
+                <p className="text-xs text-slate-700">
+                  Input/perubahan disimpan di perangkat dulu. Lewati barang yang belum jadi dikirim, lalu kirim semua ke Spreadsheet.
+                </p>
+              </div>
+            </div>
+
+            {onUploadDrafts && (
+              <button
+                type="button"
+                disabled={uploadingDrafts}
+                onClick={handleUploadDraftsClick}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 sm:text-sm"
+              >
+                <CloudUpload className="h-4 w-4 shrink-0" />
+                <span>
+                  {uploadingDrafts
+                    ? 'MENGIRIM...'
+                    : `KIRIM SEMUA KE SPREADSHEET (${draftItems.length})`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {draftItems.map((d) => (
+              <div
+                key={d.id}
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-800"
+              >
+                <span>
+                  {d.namaBarang} ({d.kelompok || DEFAULT_GROUP})
+                </span>
+                {onRemoveDraft && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveDraft(d.id)}
+                    title="Lewati / keluarkan dari antrean kirim"
+                    className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-extrabold text-amber-900 hover:bg-amber-200"
+                  >
+                    <SkipForward className="h-3 w-3" />
+                    <span>Lewati</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* TABEL SPREADSHEET INVENTARIS TOTAL (HP & LAPTOP SAMA-SAMA TABEL PADAT, TANPA KARTU) */}
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
@@ -533,6 +620,11 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
                             <td className="sticky left-0 z-10 min-w-[110px] max-w-[140px] border border-slate-300 bg-[#AED6F1] px-2 py-2 text-left font-extrabold text-slate-950 shadow-[3px_0_6px_-2px_rgba(15,23,42,0.18)] md:min-w-[130px] md:max-w-[180px] md:px-3 md:py-3">
                               <div className="flex items-center gap-1">
                                 <span className="break-words">{item.namaBarang}</span>
+                                {draftIdSet.has(item.id) && (
+                                  <span className="rounded bg-amber-200 px-1 py-0.5 text-[10px] font-extrabold text-amber-950">
+                                    Draft
+                                  </span>
+                                )}
                                 {hasBuruk && (
                                   <AlertCircle
                                     className="h-3.5 w-3.5 shrink-0 text-rose-700 md:h-4 md:w-4"
@@ -755,6 +847,7 @@ export const InventarisFormScreen: React.FC<InventarisFormProps> = ({
   onValidationError,
 }) => {
   const today = todayISO();
+  const sharedOp = loadSharedDailyOperator();
   const invColumns = customColumns.filter((c) => c.target === 'inventaris');
   const groupChoices = Array.from(new Set([DEFAULT_GROUP, ...rooms]));
 
@@ -763,11 +856,12 @@ export const InventarisFormScreen: React.FC<InventarisFormProps> = ({
   );
   const [namaBarang, setNamaBarang] = useState(initialItem?.namaBarang ?? '');
   const [inspectionDate, setInspectionDate] = useState(
-    initialItem?.inspectionDate ?? today
+    initialItem?.inspectionDate || sharedOp.tanggal || today
   );
+  const [petugas, setPetugas] = useState(sharedOp.petugas || '');
   const [stock, setStock] = useState<number>(initialItem?.stock ?? 0);
   const [tanggalMasuk, setTanggalMasuk] = useState(
-    initialItem?.tanggalMasuk ?? today
+    initialItem?.tanggalMasuk || sharedOp.tanggal || today
   );
   const [qtyIn, setQtyIn] = useState<number>(initialItem?.qtyIn ?? 0);
   const [tanggalKeluar, setTanggalKeluar] = useState(
@@ -781,6 +875,16 @@ export const InventarisFormScreen: React.FC<InventarisFormProps> = ({
     initialItem?.customValues ?? {}
   );
   const [saving, setSaving] = useState(false);
+
+  const handleDateChange = (nextDate: string) => {
+    setInspectionDate(nextDate);
+    saveSharedDailyOperator({ tanggal: nextDate, petugas });
+  };
+
+  const handlePetugasChange = (nextPetugas: string) => {
+    setPetugas(nextPetugas);
+    saveSharedDailyOperator({ tanggal: inspectionDate, petugas: nextPetugas });
+  };
 
   const totalStock =
     Number(baik || 0) + Number(kurang || 0) + Number(buruk || 0);
@@ -860,32 +964,46 @@ export const InventarisFormScreen: React.FC<InventarisFormProps> = ({
           </select>
         </div>
 
-        {/* Nama Barang & Tanggal Cek */}
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
-          <div className="sm:col-span-2">
-            <label className="block text-base font-bold text-slate-800">
-              Nama Barang *
-            </label>
-            <input
-              type="text"
-              value={namaBarang}
-              onChange={(e) => setNamaBarang(e.target.value)}
-              placeholder="Contoh: Kasur Busa, Lemari, Kipas Angin"
-              className="mt-2 min-h-[54px] w-full rounded-2xl border-2 border-blue-200 bg-blue-50/40 px-4 text-lg font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
-            />
-          </div>
-
+        {/* Tanggal Cek & Petugas (1x untuk hari ini) + Nama Barang */}
+        <div className="grid grid-cols-1 gap-4 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-4 sm:grid-cols-2">
           <div>
-            <label className="block text-base font-bold text-slate-800">
-              Tanggal Cek (Inspection Date)
+            <label className="block text-sm font-bold text-slate-800">
+              Tanggal Cek / Inspection Date (1x/Hari)
             </label>
             <input
               type="date"
               value={inspectionDate}
-              onChange={(e) => setInspectionDate(e.target.value)}
-              className="mt-2 min-h-[54px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-base font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+              onChange={(e) => handleDateChange(e.target.value)}
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none sm:text-base"
             />
           </div>
+
+          <div>
+            <label className="block text-sm font-bold text-slate-800">
+              Nama Petugas (1x/Hari)
+            </label>
+            <input
+              type="text"
+              value={petugas}
+              onChange={(e) => handlePetugasChange(e.target.value)}
+              placeholder="Otomatis sama untuk semua kartu hari ini"
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-blue-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none sm:text-base"
+            />
+          </div>
+        </div>
+
+        {/* Nama Barang */}
+        <div>
+          <label className="block text-base font-bold text-slate-800">
+            Nama Barang *
+          </label>
+          <input
+            type="text"
+            value={namaBarang}
+            onChange={(e) => setNamaBarang(e.target.value)}
+            placeholder="Contoh: Kasur Busa, Lemari, Kipas Angin"
+            className="mt-2 min-h-[54px] w-full rounded-2xl border-2 border-blue-200 bg-blue-50/40 px-4 text-lg font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+          />
         </div>
 
         {/* Stock & Barang Masuk / Keluar */}
@@ -1043,10 +1161,10 @@ export const InventarisFormScreen: React.FC<InventarisFormProps> = ({
         <button
           type="submit"
           disabled={saving}
-          className="flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 px-6 py-4 text-xl font-extrabold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+          className="flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl bg-[#1A5276] px-6 py-4 text-lg font-extrabold text-white transition-colors hover:bg-blue-900 disabled:opacity-60 sm:text-xl"
         >
-          <Save className="h-6 w-6" />
-          <span>{saving ? 'SEDANG MENYIMPAN...' : 'SIMPAN DATA BARANG'}</span>
+          <HardDrive className="h-6 w-6" />
+          <span>{saving ? 'MENYIMPAN...' : 'SIMPAN DI PERANGKAT'}</span>
         </button>
       </form>
     </div>

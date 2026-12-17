@@ -19,6 +19,12 @@ import { formatRupiah } from '../services/storageService';
 interface HomeScreenProps {
   state: AppDataState;
   isAdmin: boolean;
+  draftCounts?: {
+    inventaris: number;
+    cekKamar: number;
+    pengajuan: number;
+    opname: number;
+  };
   onNavigate: (screen: MenuScreen) => void;
   onOpenDataTransfer: () => void;
   onSyncSheet?: () => Promise<boolean>;
@@ -32,6 +38,7 @@ type SearchFilter = 'Semua' | 'Inventaris' | 'Kamar' | 'Pengajuan' | 'Stok Opnam
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   state,
   isAdmin,
+  draftCounts = { inventaris: 0, cekKamar: 0, pengajuan: 0, opname: 0 },
   onNavigate,
   onOpenDataTransfer,
   onSyncSheet,
@@ -278,6 +285,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
                 <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#154360] sm:text-sm">
                   {totalBarang} barang
+                  {draftCounts.inventaris > 0
+                    ? ` · ${draftCounts.inventaris} draft`
+                    : ''}
                 </span>
               </div>
               <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">
@@ -308,6 +318,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
                 <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#4A235A] sm:text-sm">
                   {state.rooms.length} ruang
+                  {draftCounts.cekKamar > 0
+                    ? ` · ${draftCounts.cekKamar} draft`
+                    : ''}
                 </span>
               </div>
               <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">
@@ -364,6 +377,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
                 <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#7D6608] sm:text-sm">
                   {pengajuanBaru} baru
+                  {draftCounts.pengajuan > 0
+                    ? ` · ${draftCounts.pengajuan} draft`
+                    : ''}
                 </span>
               </div>
               <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">
@@ -392,6 +408,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
                 <span className="font-num text-right text-[11px] font-extrabold leading-tight text-[#0E6251] sm:text-sm">
                   {state.opnameItems.length} item
+                  {draftCounts.opname > 0 ? ` · ${draftCounts.opname} draft` : ''}
                 </span>
               </div>
               <h3 className="mt-2.5 text-sm font-extrabold leading-snug text-slate-950 sm:mt-4 sm:text-xl">

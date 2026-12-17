@@ -166,6 +166,14 @@ function doPost(e) {
       case 'add_room':
         return jsonResponse(handleAddRoom(payload.roomName || payload.namaRuangan));
 
+      case 'renameRuangan':
+      case 'rename_room':
+        return jsonResponse(handleRenameRoom(payload.oldName, payload.newName));
+
+      case 'deleteRuangan':
+      case 'delete_room':
+        return jsonResponse(handleDeleteRoom(payload.roomName || payload.namaRuangan));
+
       case 'addCekKamar':
       case 'save_room_gi':
         return jsonResponse(handleSaveRoomGI(payload.check || payload));
@@ -191,6 +199,12 @@ function doPost(e) {
       case 'add_opname_item':
       case 'add_opname_category':
         return jsonResponse(handleAddOpnameItem(payload.group || 'RESIDENT', payload.name || payload.categoryName));
+
+      case 'renameJenisStock':
+        return jsonResponse(handleRenameOpnameItem(payload.group || 'RESIDENT', payload.oldName, payload.newName));
+
+      case 'deleteJenisStock':
+        return jsonResponse(handleDeleteOpnameItem(payload.group || 'RESIDENT', payload.name));
 
       case 'addStock':
       case 'save_opname':
@@ -625,6 +639,75 @@ function handleAddRoom(roomName) {
   return { ok: true };
 }
 
+function handleRenameRoom(oldName, newName) {
+  const cleanOld = String(oldName || '').trim();
+  const cleanNew = String(newName || '').trim();
+  if (!cleanOld || !cleanNew) return { ok: false, error: 'Nama ruangan tidak lengkap' };
+  const ss = getSS();
+
+  const hasil = ss.getSheetByName('Hasil Pengecekan');
+  if (hasil && hasil.getLastRow() >= DATA_START_ROW) {
+    const colA = hasil.getRange(DATA_START_ROW, 1, hasil.getLastRow() - DATA_START_ROW + 1, 1).getValues();
+    for (let r = 0; r < colA.length; r++) {
+      const val = String(colA[r][0] || '').trim();
+      if (val === 'TOTAL HASIL CEK') break;
+      if (val.toLowerCase() === cleanOld.toLowerCase()) {
+        hasil.getRange(DATA_START_ROW + r, 1).setValue(cleanNew);
+      }
+    }
+  }
+
+  const roomSheet = ss.getSheetByName('Room GI');
+  if (roomSheet && roomSheet.getLastRow() >= DATA_START_ROW) {
+    const colA = roomSheet.getRange(DATA_START_ROW, 1, roomSheet.getLastRow() - DATA_START_ROW + 1, 1).getValues();
+    for (let r = 0; r < colA.length; r++) {
+      if (String(colA[r][0] || '').trim().toLowerCase() === cleanOld.toLowerCase()) {
+        roomSheet.getRange(DATA_START_ROW + r, 1).setValue(cleanNew);
+      }
+    }
+  }
+
+  const invSheet = ss.getSheetByName('Inventaris Total');
+  if (invSheet && invSheet.getLastRow() >= DATA_START_ROW) {
+    const headers = invSheet.getRange(HEADER_ROW, 1, 1, invSheet.getLastColumn()).getValues()[0].map(String);
+    const idxKel = headers.indexOf('Kelompok') + 1;
+    if (idxKel > 0) {
+      const colK = invSheet.getRange(DATA_START_ROW, idxKel, invSheet.getLastRow() - DATA_START_ROW + 1, 1).getValues();
+      for (let r = 0; r < colK.length; r++) {
+        if (String(colK[r][0] || '').trim().toLowerCase() === cleanOld.toLowerCase()) {
+          invSheet.getRange(DATA_START_ROW + r, idxKel).setValue(cleanNew);
+        }
+      }
+    }
+  }
+
+  return { ok: true };
+}
+
+function handleDeleteRoom(roomName) {
+  const target = String(roomName || '').trim().toLowerCase();
+  if (!target) return { ok: false, error: 'Nama ruangan kosong' };
+  const ss = getSS();
+
+  const hasil = ss.getSheetByName('Hasil Pengecekan');
+  if (hasil && hasil.getLastRow() >= DATA_START_ROW) {
+    const lastRow = hasil.getLastRow();
+    const lastCol = Math.max(hasil.getLastColumn(), 2);
+    const oldData = hasil.getRange(HEADER_ROW, 1, lastRow - HEADER_ROW + 1, lastCol).getValues();
+    const headers = oldData[0] || ['Ruangan'];
+    const itemCols = headers.slice(1).filter(Boolean);
+    const rooms = [];
+    for (let r = 1; r < oldData.length; r++) {
+      const val = String(oldData[r][0] || '').trim();
+      if (val === 'TOTAL HASIL CEK') break;
+      if (val && val.toLowerCase() !== target) rooms.push(val);
+    }
+    rebuildHasilPengecekanSheet(rooms, itemCols, oldData);
+  }
+
+  return { ok: true };
+}
+
 function syncBarangToHasilPengecekan(namaBarang) {
   if (!namaBarang) return;
   const ss = getSS();
@@ -1022,7 +1105,7 @@ function formatPengajuanRow(sheet, rowNum, headers, status) {
 // ============================================================================
 
 function initDefaultRingkasanOpname(sheet) {
-  const headers = ['Kategori', 'Nama Barang', 'Sisa Stock Terakhir', 'Tanggal Update'];
+  const headers = ['Kategori', 'Nama Barang', 'Stok Akhir', 'Tanggal Update'];
   applyKopBanner(sheet, headers.length);
   sheet.getRange(HEADER_ROW, 1, 1, 4).setValues([headers]);
   styleTableHeaderRow(sheet, 4);
@@ -1077,6 +1160,48 @@ function handleAddOpnameItem(group, name) {
   return { ok: true };
 }
 
+function handleRenameOpnameItem(group, oldName, newName) {
+  const cleanOld = String(oldName || '').trim().toLowerCase();
+  const cleanNew = String(newName || '').trim();
+  if (!cleanOld || !cleanNew) return { ok: false, error: 'Nama tidak lengkap' };
+  const ss = getSS();
+  const ringkasan = ss.getSheetByName('Ringkasan Opname');
+  if (ringkasan && ringkasan.getLastRow() >= DATA_START_ROW) {
+    const data = ringkasan.getRange(DATA_START_ROW, 1, ringkasan.getLastRow() - DATA_START_ROW + 1, 2).getValues();
+    for (let i = 0; i < data.length; i++) {
+      if (String(data[i][0]) === String(group) && String(data[i][1]).trim().toLowerCase() === cleanOld) {
+        ringkasan.getRange(DATA_START_ROW + i, 2).setValue(cleanNew);
+      }
+    }
+  }
+  const opSheet = ss.getSheetByName('Stok Opname');
+  if (opSheet && opSheet.getLastRow() >= DATA_START_ROW) {
+    const data = opSheet.getRange(DATA_START_ROW, 1, opSheet.getLastRow() - DATA_START_ROW + 1, 2).getValues();
+    for (let i = 0; i < data.length; i++) {
+      if (String(data[i][0]) === String(group) && String(data[i][1]).trim().toLowerCase() === cleanOld) {
+        opSheet.getRange(DATA_START_ROW + i, 2).setValue(cleanNew);
+      }
+    }
+  }
+  return { ok: true };
+}
+
+function handleDeleteOpnameItem(group, name) {
+  const target = String(name || '').trim().toLowerCase();
+  if (!target) return { ok: false, error: 'Nama barang kosong' };
+  const ss = getSS();
+  const ringkasan = ss.getSheetByName('Ringkasan Opname');
+  if (ringkasan && ringkasan.getLastRow() >= DATA_START_ROW) {
+    const data = ringkasan.getRange(DATA_START_ROW, 1, ringkasan.getLastRow() - DATA_START_ROW + 1, 2).getValues();
+    for (let i = data.length - 1; i >= 0; i--) {
+      if (String(data[i][0]) === String(group) && String(data[i][1]).trim().toLowerCase() === target) {
+        ringkasan.deleteRow(DATA_START_ROW + i);
+      }
+    }
+  }
+  return { ok: true };
+}
+
 function handleSaveOpname(entry) {
   const ss = getSS();
   const opSheet = ss.getSheetByName('Stok Opname');
@@ -1099,10 +1224,13 @@ function handleSaveOpname(entry) {
       break;
     }
   }
+  if (entry.useCustomBase === true && entry.totalSebelumnya !== undefined) {
+    prevTotal = Number(entry.totalSebelumnya || 0);
+  }
 
   const jumlah = Number(entry.jumlah || 0);
   const stock = Number(entry.stock || 0);
-  const newTotal = prevTotal - jumlah + stock;
+  const newTotal = Math.max(0, prevTotal - jumlah + stock);
   const tgl = entry.tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
 
   const targetRow = Math.max(opSheet.getLastRow() + 1, DATA_START_ROW);

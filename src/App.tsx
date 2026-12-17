@@ -26,6 +26,7 @@ import {
   RoomGICheck,
 } from './types';
 import {
+  AdminAuthConfig,
   fetchCekKamar,
   fetchConfig,
   fetchHasilCek,
@@ -33,9 +34,19 @@ import {
   fetchPengajuan,
   fetchStock,
   getInitialState,
+  loadAdminAuthConfig,
+  loadDailyCekSession,
+  loadDailyOpnameSession,
+  loadInventarisDrafts,
+  loadPengajuanDrafts,
   postToAppsScript,
   pullFromAppsScript,
+  saveAdminAuthConfig,
+  saveDailyCekSession,
+  saveDailyOpnameSession,
+  saveInventarisDrafts,
   saveLocalState,
+  savePengajuanDrafts,
   todayISO,
 } from './services/storageService';
 import { FeedbackBanner, FeedbackMessage } from './components/FeedbackBanner';
@@ -79,10 +90,19 @@ export default function App() {
   const [historyStack, setHistoryStack] = useState<MenuScreen[]>(['home']);
   const screen = historyStack[historyStack.length - 1];
   const [isAdmin, setIsAdmin] = useState(false); // Default: Mode Staff
+  const [adminAuth, setAdminAuth] = useState<AdminAuthConfig>(() =>
+    loadAdminAuthConfig()
+  );
   const [showAdminModal, setShowAdminModal] = useState(false);
 
   const [editingInventaris, setEditingInventaris] =
     useState<InventarisItem | null>(null);
+  const [inventarisDrafts, setInventarisDrafts] = useState<InventarisItem[]>(
+    () => loadInventarisDrafts()
+  );
+  const [pengajuanDrafts, setPengajuanDrafts] = useState<PengajuanItem[]>(() =>
+    loadPengajuanDrafts()
+  );
   const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
   const [showAddColumnModal, setShowAddColumnModal] = useState(false);
   const [showAddRoomModal, setShowAddRoomModal] = useState(false);
@@ -103,6 +123,14 @@ export default function App() {
   useEffect(() => {
     saveLocalState(state);
   }, [state]);
+
+  useEffect(() => {
+    saveInventarisDrafts(inventarisDrafts);
+  }, [inventarisDrafts]);
+
+  useEffect(() => {
+    savePengajuanDrafts(pengajuanDrafts);
+  }, [pengajuanDrafts]);
 
   const applyRemoteData = useCallback((remoteData: Partial<AppDataState>) => {
     setState((prev) => ({
@@ -347,7 +375,6 @@ export default function App() {
 
   const navigate = (next: MenuScreen) => {
     if (!isAdmin && (next === 'inventaris_form' || next === 'data_transfer')) {
-      setShowAdminModal(true);
       return;
     }
 
@@ -401,18 +428,25 @@ export default function App() {
     }
   };
 
-  const handleEnterAdminSuccess = () => {
+  const handleUpdateAdminAuth = (next: AdminAuthConfig) => {
+    setAdminAuth(next);
+    saveAdminAuthConfig(next);
+  };
+
+  const handleEnterAdminSuccess = (adminName?: string) => {
     setIsAdmin(true);
     setShowAdminModal(false);
+    const activeName = adminName || adminAuth.activeAdminName || 'Admin';
     showFeedback(
       'success',
-      'MODE ADMIN AKTIF',
-      'Sekarang Anda bisa tambah/edit barang, tambah kolom/ruangan, dan mengatur link Google Sheet.'
+      `MODE ADMIN AKTIF (${activeName.toUpperCase()})`,
+      'Sekarang Anda bisa kelola ruangan, tambah/edit barang, tarik data, dan mengatur Google Sheet.'
     );
   };
 
   const handleExitAdmin = () => {
     setIsAdmin(false);
+    setFeedback(null);
     if (
       screen === 'settings' ||
       screen === 'inventaris_form' ||
@@ -422,14 +456,9 @@ export default function App() {
       historyStackRef.current = rootStack;
       setHistoryStack(rootStack);
     }
-    showFeedback(
-      'success',
-      'KEMBALI KE MODE STAFF',
-      'Tampilan sekarang aman untuk pengecekan dan input harian Staff.'
-    );
   };
 
-  // --- MENU 1: INVENTARIS ---
+  // --- MENU 1: INVENTARIS (SIMPAN DI PERANGKAT DULU, LALU KIRIM BATCH KE SPREADSHEET) ---
   const handleSaveInventaris = async (item: InventarisItem) => {
     if (!isAdmin) return;
     setState((prev) => {
@@ -440,11 +469,9 @@ export default function App() {
       return { ...prev, inventaris: updated };
     });
 
-    const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'addBarangBaru',
-      item,
-      ...item,
-      customColumns: state.customColumns,
+    setInventarisDrafts((prev) => {
+      const exists = prev.some((i) => i.id === item.id);
+      return exists ? prev.map((i) => (i.id === item.id ? item : i)) : [...prev, item];
     });
 
     setEditingInventaris(null);
@@ -458,12 +485,69 @@ export default function App() {
     });
     showFeedback(
       'success',
-      'BERHASIL DISIMPAN',
-      syncRes.synced
-        ? `Barang "${item.namaBarang}" sudah tersimpan dan masuk ke Google Spreadsheet.`
-        : `Barang "${item.namaBarang}" sudah tersimpan di aplikasi.`
+      'DISIMPAN DI PERANGKAT',
+      `"${item.namaBarang}" disimpan di perangkat. Anda bisa lanjut input/cek barang lain atau lewati yang tidak dicek, lalu tekan Kirim ke Spreadsheet.`
     );
-    void syncMenuFromApi('inventaris');
+  };
+
+  const handleRemoveInventarisDraft = (itemId: string) => {
+    setInventarisDrafts((prev) => prev.filter((i) => i.id !== itemId));
+    showFeedback(
+      'success',
+      'DRAFT DILEWATI',
+      'Barang tersebut dikeluarkan dari antrean kirim ke Spreadsheet.'
+    );
+  };
+
+  const handleUploadInventarisDrafts = async (): Promise<boolean> => {
+    if (!isAdmin || inventarisDrafts.length === 0) return false;
+
+    const batchRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'importDataBatch',
+      inventaris: inventarisDrafts,
+      customColumns: state.customColumns,
+    });
+
+    let allSynced = batchRes.synced;
+    let syncedCount = batchRes.synced ? inventarisDrafts.length : 0;
+
+    if (!allSynced) {
+      const remaining: InventarisItem[] = [];
+      for (const item of inventarisDrafts) {
+        const res = await postToAppsScript(state.appsScriptUrl, {
+          action: 'addBarangBaru',
+          item,
+          ...item,
+          customColumns: state.customColumns,
+        });
+        if (res.synced) {
+          syncedCount++;
+        } else {
+          remaining.push(item);
+        }
+      }
+      setInventarisDrafts(remaining);
+      allSynced = remaining.length === 0;
+    } else {
+      setInventarisDrafts([]);
+    }
+
+    if (allSynced) {
+      showFeedback(
+        'success',
+        `${syncedCount} BARANG TERKIRIM KE SPREADSHEET`,
+        'Semua perubahan Inventaris Total dari perangkat sudah masuk ke Google Spreadsheet.'
+      );
+      void syncMenuFromApi('inventaris');
+    } else {
+      showFeedback(
+        'error',
+        'GAGAL MENGIRIM SEBAGIAN DATA',
+        'Sisa data masih tersimpan aman di perangkat. Periksa koneksi internet lalu coba kirim ulang.'
+      );
+    }
+
+    return allSynced;
   };
 
   const handleDeleteInventaris = async (item: InventarisItem) => {
@@ -522,7 +606,6 @@ export default function App() {
   const handleSyncFromSheet = useCallback(
     async (withFeedback = false): Promise<boolean> => {
       if (!isAdmin) {
-        setShowAdminModal(true);
         return false;
       }
       const res = await pullFromAppsScript(state.appsScriptUrl);
@@ -636,6 +719,138 @@ export default function App() {
     );
   };
 
+  const handleRenameRoom = async (oldName: string, newName: string) => {
+    if (!isAdmin) return;
+    const oldClean = oldName.trim();
+    const newClean = newName.trim();
+    if (!oldClean || !newClean || oldClean === newClean) return;
+
+    const duplicate = state.rooms.some(
+      (r) =>
+        r.trim().toLowerCase() === newClean.toLowerCase() &&
+        r.trim().toLowerCase() !== oldClean.toLowerCase()
+    );
+    if (duplicate) {
+      showFeedback(
+        'error',
+        `Ruangan "${newClean}" sudah ada.`,
+        'Silakan gunakan nama ruangan lain.'
+      );
+      return;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      rooms: prev.rooms.map((r) =>
+        r.trim().toLowerCase() === oldClean.toLowerCase() ? newClean : r
+      ),
+      inventaris: prev.inventaris.map((it) =>
+        (it.kelompok || '').trim().toLowerCase() === oldClean.toLowerCase()
+          ? { ...it, kelompok: newClean }
+          : it
+      ),
+      roomChecks: prev.roomChecks.map((chk) =>
+        chk.kamar.trim().toLowerCase() === oldClean.toLowerCase()
+          ? { ...chk, kamar: newClean }
+          : chk
+      ),
+      hasilCekData: prev.hasilCekData
+        ? {
+            ...prev.hasilCekData,
+            rooms: prev.hasilCekData.rooms.map((rm) =>
+              rm.name.trim().toLowerCase() === oldClean.toLowerCase()
+                ? { ...rm, name: newClean }
+                : rm
+            ),
+          }
+        : null,
+    }));
+
+    const session = loadDailyCekSession();
+    const nextDrafts = { ...session.drafts };
+    if (nextDrafts[oldClean]) {
+      nextDrafts[newClean] = { ...nextDrafts[oldClean], kamar: newClean };
+      delete nextDrafts[oldClean];
+    }
+    const nextSkipped = session.skippedRooms.map((r) =>
+      r.trim().toLowerCase() === oldClean.toLowerCase() ? newClean : r
+    );
+    const nextSent = session.sentRooms.map((r) =>
+      r.trim().toLowerCase() === oldClean.toLowerCase() ? newClean : r
+    );
+    saveDailyCekSession({
+      ...session,
+      drafts: nextDrafts,
+      skippedRooms: nextSkipped,
+      sentRooms: nextSent,
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'renameRuangan',
+      oldName: oldClean,
+      newName: newClean,
+    });
+
+    showFeedback(
+      'success',
+      'NAMA RUANGAN DIUBAH',
+      syncRes.synced
+        ? `Ruangan "${oldClean}" diubah menjadi "${newClean}" di aplikasi & Spreadsheet.`
+        : `Ruangan "${oldClean}" diubah menjadi "${newClean}".`
+    );
+  };
+
+  const handleDeleteRoom = async (roomName: string) => {
+    if (!isAdmin) return;
+    const target = roomName.trim();
+    if (!target) return;
+
+    setState((prev) => ({
+      ...prev,
+      rooms: prev.rooms.filter(
+        (r) => r.trim().toLowerCase() !== target.toLowerCase()
+      ),
+      roomChecks: prev.roomChecks.filter(
+        (chk) => chk.kamar.trim().toLowerCase() !== target.toLowerCase()
+      ),
+      hasilCekData: prev.hasilCekData
+        ? {
+            ...prev.hasilCekData,
+            rooms: prev.hasilCekData.rooms.filter(
+              (rm) => rm.name.trim().toLowerCase() !== target.toLowerCase()
+            ),
+          }
+        : null,
+    }));
+
+    const session = loadDailyCekSession();
+    const nextDrafts = { ...session.drafts };
+    delete nextDrafts[target];
+    saveDailyCekSession({
+      ...session,
+      drafts: nextDrafts,
+      skippedRooms: session.skippedRooms.filter(
+        (r) => r.trim().toLowerCase() !== target.toLowerCase()
+      ),
+      sentRooms: session.sentRooms.filter(
+        (r) => r.trim().toLowerCase() !== target.toLowerCase()
+      ),
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'deleteRuangan',
+      roomName: target,
+    });
+
+    showFeedback(
+      'success',
+      'RUANGAN DIHAPUS',
+      syncRes.synced
+        ? `Ruangan "${target}" telah dihapus dari aplikasi & Spreadsheet.`
+        : `Ruangan "${target}" telah dihapus dari daftar kamar.`
+    );
+  };
+
   const handleAddRoomItemToInventaris = async (
     roomName: string,
     draft: Omit<InventarisItem, 'id' | 'nomor'>,
@@ -701,7 +916,6 @@ export default function App() {
 
   const handlePromoteRoomsToInventaris = async () => {
     if (!isAdmin) {
-      setShowAdminModal(true);
       return;
     }
 
@@ -975,42 +1189,12 @@ export default function App() {
     return allSynced;
   };
 
-  // --- MENU 4: PENGAJUAN ---
+  // --- MENU 4: PENGAJUAN (SIMPAN DI PERANGKAT DULU, LALU KIRIM BATCH KE SPREADSHEET) ---
   const handleSavePengajuan = async (item: PengajuanItem) => {
-    const { fotoBarang, fotoShopee, fotoNota, ...metaWithoutPhotos } = item;
-    const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'addPengajuan',
-      item: metaWithoutPhotos,
-      ...metaWithoutPhotos,
-      fotoBarangBase64: fotoBarang,
-      fotoShopeeBase64: fotoShopee,
-      fotoNotaBase64: fotoNota,
-      customColumns: state.customColumns,
+    setPengajuanDrafts((prev) => {
+      const exists = prev.some((p) => p.id === item.id);
+      return exists ? prev.map((p) => (p.id === item.id ? item : p)) : [item, ...prev];
     });
-
-    const savedItem: PengajuanItem = {
-      ...item,
-      fotoBarang:
-        typeof syncRes.data?.fotoBarangUrl === 'string' &&
-        syncRes.data.fotoBarangUrl
-          ? syncRes.data.fotoBarangUrl
-          : item.fotoBarang,
-      fotoShopee:
-        typeof syncRes.data?.fotoShopeeUrl === 'string' &&
-        syncRes.data.fotoShopeeUrl
-          ? syncRes.data.fotoShopeeUrl
-          : item.fotoShopee,
-      fotoNota:
-        typeof syncRes.data?.fotoNotaUrl === 'string' &&
-        syncRes.data.fotoNotaUrl
-          ? syncRes.data.fotoNotaUrl
-          : item.fotoNota,
-    };
-
-    setState((prev) => ({
-      ...prev,
-      pengajuan: [savedItem, ...prev.pengajuan],
-    }));
 
     setHistoryStack((prev) => {
       const base =
@@ -1022,12 +1206,85 @@ export default function App() {
     });
     showFeedback(
       'success',
-      'BERHASIL DISIMPAN',
-      syncRes.synced
-        ? `Pengajuan "${item.namaBarang}" & foto 01_BARANG / 02_SHOPEE sudah tersimpan urut di Drive.`
-        : `Pengajuan "${item.namaBarang}" tersimpan. Nanti setelah ACC, unggah Foto Nota (03_NOTA) ya.`
+      'PENGAJUAN DISIMPAN DI PERANGKAT',
+      `"${item.namaBarang}" tersimpan di perangkat. Tekan "Kirim Semua ke Spreadsheet" saat semua pengajuan selesai dicatat.`
     );
-    void syncMenuFromApi('pengajuan');
+  };
+
+  const handleRemovePengajuanDraft = (itemId: string) => {
+    setPengajuanDrafts((prev) => prev.filter((p) => p.id !== itemId));
+    showFeedback(
+      'success',
+      'PENGAJUAN DILEWATI',
+      'Pengajuan dikeluarkan dari antrean kirim ke Spreadsheet.'
+    );
+  };
+
+  const handleUploadPengajuanDrafts = async (): Promise<boolean> => {
+    if (pengajuanDrafts.length === 0) return false;
+    const syncedItems: PengajuanItem[] = [];
+    const failedItems: PengajuanItem[] = [];
+
+    for (const item of pengajuanDrafts) {
+      const { fotoBarang, fotoShopee, fotoNota, ...metaWithoutPhotos } = item;
+      const syncRes = await postToAppsScript(state.appsScriptUrl, {
+        action: 'addPengajuan',
+        item: metaWithoutPhotos,
+        ...metaWithoutPhotos,
+        fotoBarangBase64: fotoBarang,
+        fotoShopeeBase64: fotoShopee,
+        fotoNotaBase64: fotoNota,
+        customColumns: state.customColumns,
+      });
+
+      if (syncRes.synced) {
+        syncedItems.push({
+          ...item,
+          fotoBarang:
+            typeof syncRes.data?.fotoBarangUrl === 'string' &&
+            syncRes.data.fotoBarangUrl
+              ? syncRes.data.fotoBarangUrl
+              : item.fotoBarang,
+          fotoShopee:
+            typeof syncRes.data?.fotoShopeeUrl === 'string' &&
+            syncRes.data.fotoShopeeUrl
+              ? syncRes.data.fotoShopeeUrl
+              : item.fotoShopee,
+          fotoNota:
+            typeof syncRes.data?.fotoNotaUrl === 'string' &&
+            syncRes.data.fotoNotaUrl
+              ? syncRes.data.fotoNotaUrl
+              : item.fotoNota,
+        });
+      } else {
+        failedItems.push(item);
+      }
+    }
+
+    if (syncedItems.length > 0) {
+      setState((prev) => ({
+        ...prev,
+        pengajuan: [...syncedItems, ...prev.pengajuan],
+      }));
+    }
+    setPengajuanDrafts(failedItems);
+
+    const allSynced = failedItems.length === 0;
+    if (allSynced) {
+      showFeedback(
+        'success',
+        `${syncedItems.length} PENGAJUAN TERKIRIM KE SPREADSHEET`,
+        'Semua pengajuan & foto 01_BARANG / 02_SHOPEE sudah masuk ke Spreadsheet dan Google Drive.'
+      );
+      void syncMenuFromApi('pengajuan');
+    } else {
+      showFeedback(
+        'error',
+        'GAGAL MENGIRIM SEBAGIAN PENGAJUAN',
+        `${failedItems.length} pengajuan masih tersimpan di perangkat. Coba kirim ulang saat koneksi stabil.`
+      );
+    }
+    return allSynced;
   };
 
   const handleUpdatePengajuanStatus = async (
@@ -1097,6 +1354,7 @@ export default function App() {
 
   // --- MENU 5: STOK OPNAME ---
   const handleAddOpnameItem = async (group: OpnameGroup, name: string) => {
+    if (!isAdmin) return;
     setState((prev) => ({
       ...prev,
       opnameItems: [...prev.opnameItems, { group, name }],
@@ -1118,26 +1376,184 @@ export default function App() {
     );
   };
 
-  const handleSaveOpname = async (entry: OpnameEntry) => {
+  const handleRenameOpnameItem = async (
+    group: OpnameGroup,
+    oldName: string,
+    newName: string
+  ) => {
+    if (!isAdmin) return;
+    const oldClean = oldName.trim();
+    const newClean = newName.trim();
+    if (!oldClean || !newClean || oldClean === newClean) return;
+
+    const duplicate = state.opnameItems.some(
+      (it) =>
+        it.group === group &&
+        it.name.trim().toLowerCase() === newClean.toLowerCase() &&
+        it.name.trim().toLowerCase() !== oldClean.toLowerCase()
+    );
+    if (duplicate) {
+      showFeedback(
+        'error',
+        `Barang "${newClean}" sudah ada di kategori ${group}.`
+      );
+      return;
+    }
+
     setState((prev) => ({
       ...prev,
-      opnameEntries: [...prev.opnameEntries, entry],
+      opnameItems: prev.opnameItems.map((it) =>
+        it.group === group &&
+        it.name.trim().toLowerCase() === oldClean.toLowerCase()
+          ? { ...it, name: newClean }
+          : it
+      ),
+      opnameEntries: prev.opnameEntries.map((ent) =>
+        ent.group === group &&
+        ent.kategori.trim().toLowerCase() === oldClean.toLowerCase()
+          ? { ...ent, kategori: newClean }
+          : ent
+      ),
     }));
 
+    const oldKey = `${group}__${oldClean.toUpperCase()}`;
+    const newKey = `${group}__${newClean.toUpperCase()}`;
+    const session = loadDailyOpnameSession();
+    const nextDrafts = { ...session.drafts };
+    if (nextDrafts[oldKey]) {
+      nextDrafts[newKey] = { ...nextDrafts[oldKey], kategori: newClean };
+      delete nextDrafts[oldKey];
+    }
+    saveDailyOpnameSession({
+      ...session,
+      drafts: nextDrafts,
+      skippedKeys: session.skippedKeys.map((k) => (k === oldKey ? newKey : k)),
+      sentKeys: session.sentKeys.map((k) => (k === oldKey ? newKey : k)),
+    });
+
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'addStock',
-      entry,
-      ...entry,
-      jenis: `${entry.group} - ${entry.kategori.toUpperCase()}`,
+      action: 'renameJenisStock',
+      group,
+      oldName: oldClean,
+      newName: newClean,
+      oldJenis: `${group} - ${oldClean.toUpperCase()}`,
+      newJenis: `${group} - ${newClean.toUpperCase()}`,
     });
 
     showFeedback(
       'success',
-      'BERHASIL DISIMPAN',
+      'NAMA BARANG GUDANG DIUBAH',
       syncRes.synced
-        ? `Opname ${entry.kategori} tersisa ${entry.totalKeseluruhan} dan masuk ke Spreadsheet.`
-        : `Opname ${entry.kategori} tersisa ${entry.totalKeseluruhan}.`
+        ? `"${oldClean}" diubah menjadi "${newClean}" di aplikasi & Spreadsheet.`
+        : `"${oldClean}" diubah menjadi "${newClean}".`
     );
+  };
+
+  const handleDeleteOpnameItem = async (group: OpnameGroup, name: string) => {
+    if (!isAdmin) return;
+    const target = name.trim();
+    if (!target) return;
+
+    setState((prev) => ({
+      ...prev,
+      opnameItems: prev.opnameItems.filter(
+        (it) =>
+          !(
+            it.group === group &&
+            it.name.trim().toLowerCase() === target.toLowerCase()
+          )
+      ),
+      opnameEntries: prev.opnameEntries.filter(
+        (ent) =>
+          !(
+            ent.group === group &&
+            ent.kategori.trim().toLowerCase() === target.toLowerCase()
+          )
+      ),
+    }));
+
+    const targetKey = `${group}__${target.toUpperCase()}`;
+    const session = loadDailyOpnameSession();
+    const nextDrafts = { ...session.drafts };
+    delete nextDrafts[targetKey];
+    saveDailyOpnameSession({
+      ...session,
+      drafts: nextDrafts,
+      skippedKeys: session.skippedKeys.filter((k) => k !== targetKey),
+      sentKeys: session.sentKeys.filter((k) => k !== targetKey),
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'deleteJenisStock',
+      group,
+      name: target,
+      jenis: `${group} - ${target.toUpperCase()}`,
+    });
+
+    showFeedback(
+      'success',
+      'BARANG GUDANG DIHAPUS',
+      syncRes.synced
+        ? `Barang "${target}" (${group}) dihapus dari aplikasi & Spreadsheet.`
+        : `Barang "${target}" (${group}) dihapus dari daftar.`
+    );
+  };
+
+  const handleSaveOpnameBatch = async (
+    entriesToSend: OpnameEntry[]
+  ): Promise<boolean> => {
+    if (entriesToSend.length === 0) return false;
+
+    const batchRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'importDataBatch',
+      opnameEntries: entriesToSend,
+    });
+
+    const syncedList: OpnameEntry[] = batchRes.synced ? [...entriesToSend] : [];
+    if (!batchRes.synced) {
+      for (const entry of entriesToSend) {
+        const res = await postToAppsScript(state.appsScriptUrl, {
+          action: 'addStock',
+          entry,
+          ...entry,
+          jenis: `${entry.group} - ${entry.kategori.toUpperCase()}`,
+        });
+        if (res.synced) {
+          syncedList.push(entry);
+        }
+      }
+    }
+
+    if (syncedList.length > 0) {
+      setState((prev) => {
+        const syncedIds = new Set(syncedList.map((e) => e.id));
+        const filteredPrev = prev.opnameEntries.filter(
+          (e) => !syncedIds.has(e.id)
+        );
+        return {
+          ...prev,
+          opnameEntries: [...filteredPrev, ...syncedList],
+        };
+      });
+    }
+
+    const allSynced = syncedList.length === entriesToSend.length;
+    if (allSynced) {
+      showFeedback(
+        'success',
+        `${syncedList.length} OPNAME TERKIRIM KE SPREADSHEET`,
+        'Seluruh pencatatan Stok Opname dari perangkat sudah masuk ke Google Spreadsheet.'
+      );
+      void syncMenuFromApi('opname');
+    } else {
+      showFeedback(
+        'error',
+        'GAGAL MENGIRIM OPNAME KE SPREADSHEET',
+        'Data masih tersimpan aman di perangkat. Periksa koneksi lalu coba kirim ulang.'
+      );
+    }
+
+    return allSynced;
   };
 
   // --- SETTINGS (KHUSUS ADMIN) ---
@@ -1156,7 +1572,6 @@ export default function App() {
 
   const handlePullData = (remoteData: Partial<AppDataState>) => {
     if (!isAdmin) {
-      setShowAdminModal(true);
       return;
     }
     applyRemoteData(remoteData);
@@ -1168,7 +1583,6 @@ export default function App() {
     replaceMode: 'merge' | 'replace'
   ) => {
     if (!isAdmin) {
-      setShowAdminModal(true);
       return;
     }
     setState((prev) => {
@@ -1451,18 +1865,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleExitAdmin}
+                  title="Klik untuk kembali ke Mode Staff"
                   className="min-h-[40px] rounded-xl bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-red-700 whitespace-nowrap sm:text-sm"
                 >
                   Mode Admin
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowAdminModal(true)}
-                  className="min-h-[40px] rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap sm:text-sm"
-                >
+                <span className="inline-flex min-h-[40px] items-center rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white whitespace-nowrap sm:text-sm">
                   Mode Staff
-                </button>
+                </span>
               )}
             </div>
           </div>
@@ -1479,6 +1890,12 @@ export default function App() {
           <HomeScreen
             state={state}
             isAdmin={isAdmin}
+            draftCounts={{
+              inventaris: inventarisDrafts.length,
+              cekKamar: Object.keys(loadDailyCekSession().drafts).length,
+              pengajuan: pengajuanDrafts.length,
+              opname: Object.keys(loadDailyOpnameSession().drafts).length,
+            }}
             onNavigate={navigate}
             onOpenDataTransfer={() => navigate('data_transfer')}
             onSyncSheet={isAdmin ? () => handleSyncFromSheet(true) : undefined}
@@ -1495,6 +1912,7 @@ export default function App() {
         {screen === 'inventaris' && (
           <InventarisListScreen
             items={state.inventaris}
+            draftItems={inventarisDrafts}
             customColumns={state.customColumns}
             rooms={state.rooms}
             hasRoomSourceData={
@@ -1517,6 +1935,8 @@ export default function App() {
               navigate('inventaris_form');
             }}
             onDelete={handleDeleteInventaris}
+            onRemoveDraft={handleRemoveInventarisDraft}
+            onUploadDrafts={handleUploadInventarisDrafts}
             onAddColumn={() => isAdmin && setShowAddColumnModal(true)}
           />
         )}
@@ -1549,10 +1969,10 @@ export default function App() {
             onAddRoom={() => {
               if (isAdmin) {
                 setShowAddRoomModal(true);
-              } else {
-                setShowAdminModal(true);
               }
             }}
+            onRenameRoom={isAdmin ? handleRenameRoom : undefined}
+            onDeleteRoom={isAdmin ? handleDeleteRoom : undefined}
             onSyncSheet={isAdmin ? () => handleSyncFromSheet(true) : undefined}
             onOpenImportTemplate={() => navigate('data_transfer')}
             onAddRoomItemToInventaris={handleAddRoomItemToInventaris}
@@ -1578,6 +1998,7 @@ export default function App() {
         {screen === 'pengajuan' && (
           <PengajuanListScreen
             items={state.pengajuan}
+            draftItems={pengajuanDrafts}
             isAdmin={isAdmin}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
@@ -1585,6 +2006,8 @@ export default function App() {
             onAddColumn={() => isAdmin && setShowAddColumnModal(true)}
             onUpdateStatus={handleUpdatePengajuanStatus}
             onUploadNota={handleUploadNota}
+            onRemoveDraft={handleRemovePengajuanDraft}
+            onUploadDrafts={handleUploadPengajuanDrafts}
             onValidationError={(msg) => showFeedback('error', msg)}
           />
         )}
@@ -1603,11 +2026,15 @@ export default function App() {
           <OpnameScreen
             opnameItems={state.opnameItems}
             entries={state.opnameEntries}
+            isAdmin={isAdmin}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onSelectStockItem={handleSelectStockItem}
             onAddOpnameItem={handleAddOpnameItem}
-            onSaveEntry={handleSaveOpname}
+            onRenameOpnameItem={isAdmin ? handleRenameOpnameItem : undefined}
+            onDeleteOpnameItem={isAdmin ? handleDeleteOpnameItem : undefined}
+            onSaveAllEntries={handleSaveOpnameBatch}
+            onShowFeedback={showFeedback}
             onValidationError={(msg) => showFeedback('error', msg)}
           />
         )}
@@ -1632,15 +2059,19 @@ export default function App() {
           <SettingsScreen
             state={state}
             isAdmin={isAdmin}
+            adminAuth={adminAuth}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onRequestAdmin={() => setShowAdminModal(true)}
             onExitAdmin={handleExitAdmin}
+            onUpdateAdminAuth={handleUpdateAdminAuth}
             onSaveConfig={handleSaveConfig}
             onPullData={handlePullData}
             onApplyImportedData={handleApplyImportedData}
             onQuickSaveRoomOrInventarisItem={handleAddRoomItemToInventaris}
             onOpenAddRoom={() => setShowAddRoomModal(true)}
+            onRenameRoom={handleRenameRoom}
+            onDeleteRoom={handleDeleteRoom}
             onOpenAddColumn={() => setShowAddColumnModal(true)}
             onOpenInventarisForm={() => {
               setEditingInventaris(null);
@@ -1666,6 +2097,9 @@ export default function App() {
 
       <AdminPasswordModal
         isOpen={showAdminModal}
+        adminAuth={adminAuth}
+        spreadsheetId={state.spreadsheetId}
+        onUpdateAdminAuth={handleUpdateAdminAuth}
         onClose={() => setShowAdminModal(false)}
         onSuccess={handleEnterAdminSuccess}
       />
