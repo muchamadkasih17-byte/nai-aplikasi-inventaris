@@ -16,6 +16,7 @@ interface RoomGIScreenProps {
   inventaris: InventarisItem[];
   roomChecks: RoomGICheck[];
   isAdmin: boolean;
+  backLabel?: string;
   onBack: () => void;
   onAddRoom: () => void;
   onSaveCheck: (check: RoomGICheck) => Promise<void>;
@@ -27,6 +28,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
   inventaris,
   roomChecks,
   isAdmin,
+  backLabel = 'Kembali ke Menu Utama',
   onBack,
   onAddRoom,
   onSaveCheck,
@@ -34,7 +36,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
 }) => {
   const [periode, setPeriode] = useState(todayISO());
   const [petugas, setPetugas] = useState('');
-  const [selectedRoom, setSelectedRoom] = useState(rooms[0] || 'Kamar 1');
+  const [selectedRoom, setSelectedRoom] = useState(rooms[0] || '');
   const [searchItem, setSearchItem] = useState('');
   const [items, setItems] = useState<RoomItemCheck[]>([]);
   const [openKurangIdx, setOpenKurangIdx] = useState<Record<number, boolean>>({});
@@ -59,19 +61,39 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
       (latestRoomCheck?.items || []).map((p) => [p.barang, p])
     );
 
-    const nextItems: RoomItemCheck[] = inventaris.map((inv) => {
+    const seen = new Set<string>();
+    const nextItems: RoomItemCheck[] = [];
+
+    inventaris.forEach((inv) => {
+      seen.add(inv.namaBarang.toLowerCase());
       const prev = prevMap.get(inv.namaBarang);
       const mentah = prev ? prev.jumlahPasti : 0;
       const pasti = prev ? prev.jumlahPasti : 0;
-      return {
+      nextItems.push({
         barang: inv.namaBarang,
         jumlahMentah: mentah,
         jumlahPasti: pasti,
         baik: pasti,
         kurang: 0,
         buruk: 0,
-      };
+      });
     });
+
+    (latestRoomCheck?.items || []).forEach((prev) => {
+      if (!seen.has(prev.barang.toLowerCase())) {
+        seen.add(prev.barang.toLowerCase());
+        const pasti = Number(prev.jumlahPasti || 0);
+        nextItems.push({
+          barang: prev.barang,
+          jumlahMentah: pasti,
+          jumlahPasti: pasti,
+          baik: pasti,
+          kurang: 0,
+          buruk: 0,
+        });
+      }
+    });
+
     setItems(nextItems);
     setOpenKurangIdx({});
     setOpenBurukIdx({});
@@ -181,7 +203,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
           className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100"
         >
           <ArrowLeft className="h-5 w-5" />
-          <span>Kembali ke Menu Utama</span>
+          <span>{backLabel}</span>
         </button>
 
         {isAdmin && (
@@ -245,33 +267,39 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
           <label className="block text-base font-bold text-slate-800">
             3. Pilih Kamar / Ruangan
           </label>
-          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
-            {rooms.map((room) => {
-              const active = selectedRoom === room;
-              return (
-                <button
-                  key={room}
-                  type="button"
-                  onClick={() => setSelectedRoom(room)}
-                  className={`flex min-h-[54px] items-center justify-center gap-2 rounded-2xl border-2 px-3 py-2.5 text-sm font-extrabold transition-colors sm:text-base ${
-                    active
-                      ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-blue-300 hover:bg-blue-50'
-                  }`}
-                >
-                  <BedDouble className="h-5 w-5 shrink-0" />
-                  <span className="truncate">{room}</span>
-                </button>
-              );
-            })}
-          </div>
+          {rooms.length === 0 ? (
+            <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center text-base font-bold text-slate-700">
+              Belum ada data, silakan tambah dulu ya
+            </div>
+          ) : (
+            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
+              {rooms.map((room) => {
+                const active = selectedRoom === room;
+                return (
+                  <button
+                    key={room}
+                    type="button"
+                    onClick={() => setSelectedRoom(room)}
+                    className={`flex min-h-[54px] items-center justify-center gap-2 rounded-2xl border-2 px-3 py-2.5 text-sm font-extrabold transition-colors sm:text-base ${
+                      active
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-blue-300 hover:bg-blue-50'
+                    }`}
+                  >
+                    <BedDouble className="h-5 w-5 shrink-0" />
+                    <span className="truncate">{room}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* 4. Hitung Barang di Kamar */}
         <div className="space-y-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <h2 className="text-xl font-extrabold text-slate-900">
-              Hitung Barang di {selectedRoom}
+              Hitung Barang di {selectedRoom || 'Kamar'}
             </h2>
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -286,7 +314,12 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
           </div>
 
           <div className="space-y-4">
-            {visibleItems.map(({ item, originalIndex }) => (
+            {items.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-base font-bold text-slate-700">
+                Belum ada data, silakan tambah dulu ya
+              </div>
+            ) : (
+              visibleItems.map(({ item, originalIndex }) => (
               <div
                 key={item.barang}
                 className="rounded-2xl border-2 border-slate-200 bg-slate-50/70 p-4 sm:p-5"
@@ -430,7 +463,8 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                   )}
                 </div>
               </div>
-            ))}
+            ))
+            )}
           </div>
 
           <div className="flex flex-col gap-2 rounded-2xl border border-dashed border-slate-300 bg-white p-4 sm:flex-row">

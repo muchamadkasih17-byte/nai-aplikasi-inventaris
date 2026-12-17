@@ -31,6 +31,14 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-[2px]">
       <div className="animate-pop-in w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xl">
+        <div className="mb-4 flex justify-center">
+          <img
+            src="/assets/logo-nawasena.png"
+            alt="Logo Nawasena Arsa Indonesia"
+            className="h-24 w-auto object-contain"
+          />
+        </div>
+
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-100 text-[#1A5276]">

@@ -105,8 +105,34 @@ function getSS() {
 function doGet(e) {
   try {
     ensureAllSheetsInitialized();
+    const action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : '';
     const state = readAllStateFromSpreadsheet();
-    return jsonResponse({ ok: true, data: state });
+
+    switch (action) {
+      case 'getInventaris':
+        return jsonResponse({ ok: true, data: state.inventaris, customColumns: state.customColumns });
+      case 'getCekKamar':
+        return jsonResponse({ ok: true, data: readRoomGIChecks() });
+      case 'getHasilCek':
+        return jsonResponse({ ok: true, data: readHasilCekMatrix() });
+      case 'getPengajuan':
+        return jsonResponse({ ok: true, data: state.pengajuan });
+      case 'getStock': {
+        const jenis = (e && e.parameter && e.parameter.jenis) ? String(e.parameter.jenis) : '';
+        return jsonResponse({ ok: true, data: readOpnameEntries(jenis) });
+      }
+      case 'getConfig':
+        return jsonResponse({
+          ok: true,
+          data: {
+            rooms: state.rooms,
+            opnameItems: state.opnameItems,
+            customColumns: state.customColumns
+          }
+        });
+      default:
+        return jsonResponse({ ok: true, data: state });
+    }
   } catch (err) {
     return jsonResponse({ ok: false, error: err.message });
   }
@@ -124,36 +150,51 @@ function doPost(e) {
       case 'ping':
         return jsonResponse({ ok: true, message: 'Terhubung ke Spreadsheet Nawasena!' });
 
+      case 'addBarangBaru':
       case 'save_inventaris':
-        return jsonResponse(handleSaveInventaris(payload.item, payload.customColumns || []));
+        return jsonResponse(handleSaveInventaris(payload.item || payload, payload.customColumns || []));
 
+      case 'deleteBarang':
       case 'delete_inventaris':
         return jsonResponse(handleDeleteInventaris(payload.namaBarang, payload.nomor));
 
+      case 'addKolomBaru':
       case 'add_custom_column':
-        return jsonResponse(handleAddCustomColumn(payload.column));
+        return jsonResponse(handleAddCustomColumn(payload.column || { label: payload.label, target: payload.target }));
 
+      case 'addRuanganBaru':
       case 'add_room':
-        return jsonResponse(handleAddRoom(payload.roomName));
+        return jsonResponse(handleAddRoom(payload.roomName || payload.namaRuangan));
 
+      case 'addCekKamar':
       case 'save_room_gi':
-        return jsonResponse(handleSaveRoomGI(payload.check));
+        return jsonResponse(handleSaveRoomGI(payload.check || payload));
 
-      case 'save_pengajuan':
-        return jsonResponse(handleSavePengajuan(payload.item, payload.customColumns || []));
+      case 'addPengajuan':
+      case 'save_pengajuan': {
+        const pengItem = payload.item || payload;
+        if (payload.fotoBarangBase64 && !pengItem.fotoBarang) pengItem.fotoBarang = payload.fotoBarangBase64;
+        if (payload.fotoShopeeBase64 && !pengItem.fotoShopee) pengItem.fotoShopee = payload.fotoShopeeBase64;
+        if (payload.fotoNotaBase64 && !pengItem.fotoNota) pengItem.fotoNota = payload.fotoNotaBase64;
+        return jsonResponse(handleSavePengajuan(pengItem, payload.customColumns || []));
+      }
 
+      case 'updateStatusPengajuan':
       case 'update_pengajuan_status':
         return jsonResponse(handleUpdatePengajuanStatus(payload.namaBarang, payload.tanggal, payload.status));
 
+      case 'uploadNota':
       case 'upload_nota':
-        return jsonResponse(handleUploadNota(payload.namaBarang, payload.tanggal, payload.fotoNota, payload.status));
+        return jsonResponse(handleUploadNota(payload.namaBarang, payload.tanggal, payload.fotoNotaBase64 || payload.fotoNota, payload.status));
 
+      case 'addJenisStock':
       case 'add_opname_item':
       case 'add_opname_category':
         return jsonResponse(handleAddOpnameItem(payload.group || 'RESIDENT', payload.name || payload.categoryName));
 
+      case 'addStock':
       case 'save_opname':
-        return jsonResponse(handleSaveOpname(payload.entry));
+        return jsonResponse(handleSaveOpname(payload.entry || payload));
 
       default:
         return jsonResponse({ ok: false, error: 'Aksi tidak dikenal: ' + action });
@@ -754,13 +795,20 @@ function getOrCreatePengajuanSubfolder(namaBarang, tanggal) {
 }
 
 function uploadOrderedPhotoToDrive(dataUrl, orderedPrefix, namaBarang, tanggal) {
-  if (!dataUrl || dataUrl.indexOf('data:image') !== 0) {
-    return dataUrl || '';
+  if (!dataUrl) return '';
+  if (String(dataUrl).indexOf('http://') === 0 || String(dataUrl).indexOf('https://') === 0) {
+    return dataUrl;
   }
-  const parts = dataUrl.split(',');
-  const mimeMatch = parts[0].match(/:(.*?);/);
-  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
-  const bytes = Utilities.base64Decode(parts[1]);
+  let mimeType = 'image/jpeg';
+  let base64Body = String(dataUrl);
+  if (base64Body.indexOf('data:image') === 0) {
+    const parts = base64Body.split(',');
+    const mimeMatch = parts[0].match(/:(.*?);/);
+    mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    base64Body = parts[1] || '';
+  }
+  if (!base64Body) return '';
+  const bytes = Utilities.base64Decode(base64Body);
 
   const cleanItem = String(namaBarang || 'Barang').replace(/[^a-zA-Z0-9_-]/g, '_');
   const fileName = orderedPrefix + '_' + cleanItem + '_' + (tanggal || Date.now()) + '.jpg';
@@ -787,9 +835,9 @@ function handleSavePengajuan(item, customColumns) {
   styleTableHeaderRow(sheet, headers.length);
 
   const tgl = item.tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
-  const url01Barang = uploadOrderedPhotoToDrive(item.fotoBarang, '01_Barang', item.namaBarang, tgl);
-  const url02Shopee = uploadOrderedPhotoToDrive(item.fotoShopee, '02_Shopee', item.namaBarang, tgl);
-  const url03Nota = uploadOrderedPhotoToDrive(item.fotoNota, '03_Nota', item.namaBarang, tgl);
+  const url01Barang = uploadOrderedPhotoToDrive(item.fotoBarangBase64 || item.fotoBarang, '01_BARANG', item.namaBarang, tgl);
+  const url02Shopee = uploadOrderedPhotoToDrive(item.fotoShopeeBase64 || item.fotoShopee, '02_SHOPEE', item.namaBarang, tgl);
+  const url03Nota = uploadOrderedPhotoToDrive(item.fotoNotaBase64 || item.fotoNota, '03_NOTA', item.namaBarang, tgl);
   const jumlahHarga = Number(item.jumlah || 0) * Number(item.estimasiHarga || 0);
 
   const rowValues = headers.map(h => {
@@ -834,7 +882,7 @@ function handleUploadNota(namaBarang, tanggal, fotoNota, status) {
   const idxStatus = headers.indexOf('Status') + 1;
 
   const tgl = tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
-  const url03Nota = uploadOrderedPhotoToDrive(fotoNota, '03_Nota', namaBarang, tgl);
+  const url03Nota = uploadOrderedPhotoToDrive(fotoNota, '03_NOTA', namaBarang, tgl);
 
   const data = sheet.getRange(DATA_START_ROW, idxNama, lastRow - DATA_START_ROW + 1, 1).getValues();
   for (let i = data.length - 1; i >= 0; i--) {
@@ -1101,6 +1149,67 @@ function readAllStateFromSpreadsheet() {
     pengajuan,
     opnameItems
   };
+}
+
+function readRoomGIChecks() {
+  const ss = getSS();
+  const sheet = ss.getSheetByName('Room GI');
+  if (!sheet || sheet.getLastRow() < DATA_START_ROW) return [];
+  const rows = sheet.getRange(DATA_START_ROW, 1, sheet.getLastRow() - DATA_START_ROW + 1, ROOM_GI_HEADERS.length).getValues();
+  return rows.map(r => ({
+    KAMAR: String(r[0] || ''),
+    Barang: String(r[1] || ''),
+    'Jumlah Mentah': Number(r[2] || 0),
+    'Jumlah Pasti': Number(r[3] || 0),
+    Baik: Number(r[4] || 0),
+    Kurang: Number(r[5] || 0),
+    Buruk: Number(r[6] || 0),
+    'Keterangan Kamar': String(r[7] || ''),
+    Periode: String(r[8] || ''),
+    Petugas: String(r[9] || ''),
+    Bersih: String(r[10] || 'Ya'),
+    Rapi: String(r[11] || 'Ya'),
+    Dilarang: String(r[12] || 'Tidak Ada'),
+    'Tanggal Cek': String(r[13] || '')
+  }));
+}
+
+function readHasilCekMatrix() {
+  const ss = getSS();
+  const hasil = ss.getSheetByName('Hasil Pengecekan');
+  if (!hasil || hasil.getLastRow() < HEADER_ROW) return { headers: [], rows: [] };
+  const lastCol = Math.max(hasil.getLastColumn(), 2);
+  const headers = hasil.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0].map(String);
+  const rows = hasil.getLastRow() >= DATA_START_ROW
+    ? hasil.getRange(DATA_START_ROW, 1, hasil.getLastRow() - DATA_START_ROW + 1, lastCol).getValues()
+    : [];
+  return { headers: headers, rows: rows };
+}
+
+function readOpnameEntries(jenis) {
+  const ss = getSS();
+  const opSheet = ss.getSheetByName('Stok Opname');
+  if (!opSheet || opSheet.getLastRow() < DATA_START_ROW) return [];
+  const rows = opSheet.getRange(DATA_START_ROW, 1, opSheet.getLastRow() - DATA_START_ROW + 1, OPNAME_HEADERS.length).getValues();
+  const target = String(jenis || '').trim().toUpperCase();
+  return rows
+    .filter(r => {
+      if (!r[1]) return false;
+      if (!target) return true;
+      const combined = (String(r[0] || '').toUpperCase() + ' - ' + String(r[1] || '').toUpperCase());
+      return combined === target || String(r[1] || '').toUpperCase() === target;
+    })
+    .map((r, i) => ({
+      id: 'op_' + i,
+      group: String(r[0] || 'RESIDENT'),
+      kategori: String(r[1] || ''),
+      tanggal: String(r[2] || ''),
+      namaPJ: String(r[3] || ''),
+      keteranganSTP: String(r[4] || ''),
+      jumlah: Number(r[5] || 0),
+      stock: Number(r[6] || 0),
+      totalKeseluruhan: Number(r[7] || 0)
+    }));
 }
 `;
 }

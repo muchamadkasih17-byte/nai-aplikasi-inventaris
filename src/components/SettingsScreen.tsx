@@ -20,6 +20,7 @@ import { generateSingleFileHtml } from '../utils/singleFileHtmlGenerator';
 
 interface SettingsScreenProps {
   state: AppDataState;
+  backLabel?: string;
   onBack: () => void;
   onSaveConfig: (url: string, spreadsheetId: string, driveFolderId: string) => void;
   onPullData: (remoteData: Partial<AppDataState>) => void;
@@ -28,6 +29,7 @@ interface SettingsScreenProps {
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   state,
+  backLabel = 'Kembali ke Menu Utama',
   onBack,
   onSaveConfig,
   onPullData,
@@ -148,7 +150,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100"
         >
           <ArrowLeft className="h-5 w-5" />
-          <span>Kembali ke Menu Utama</span>
+          <span>{backLabel}</span>
         </button>
 
         <a

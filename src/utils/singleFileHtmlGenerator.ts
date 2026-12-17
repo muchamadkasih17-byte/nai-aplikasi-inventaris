@@ -9,7 +9,7 @@ interface SingleFileHtmlOptions {
  * yang langsung terhubung ke Google Apps Script Web App.
  */
 export function generateSingleFileHtml(opts: SingleFileHtmlOptions): string {
-  const safeUrl = (opts.appsScriptUrl || '[TEMPEL URL WEB APP KAMU DI SINI SETELAH DEPLOY]').replace(/'/g, "\\'");
+  const safeUrl = (opts.appsScriptUrl || 'https://script.google.com/macros/s/AKfycbzLJyuzwZa-w8lDjBmS3S9GrCquc7xE6EgouIyVDbfOOHGsELQCiOc3kV7CUr/exec').replace(/'/g, "\\'");
   const safeSs = (opts.spreadsheetId || '1D-ayx41N-lThYGU19QIG1duDzT3u_mUvUug1KsPrljQ').replace(/'/g, "\\'");
   const safeDrive = (opts.driveFolderId || '1IdBm9zwtWT6LR4y3O9yVxVzDv5meIgGD').replace(/'/g, "\\'");
 
@@ -219,24 +219,22 @@ export function generateSingleFileHtml(opts: SingleFileHtmlOptions): string {
 
 <script>
 let API_URL = localStorage.getItem('nawasena_api_url') || '${safeUrl}';
+if (!API_URL || API_URL.indexOf('http') !== 0) {
+  API_URL = 'https://script.google.com/macros/s/AKfycbzLJyuzwZa-w8lDjBmS3S9GrCquc7xE6EgouIyVDbfOOHGsELQCiOc3kV7CUr/exec';
+}
 let isAdmin = false;
 const today = () => new Date().toISOString().slice(0, 10);
 let activeFilter = 'Semua';
 let fotoBarangB64 = '', fotoShopeeB64 = '';
 
-let state = JSON.parse(localStorage.getItem('nawasena_v2_html') || 'null') || {
-  inventaris: [
-    { nomor: 1, namaBarang: 'Kasur Besar', stock: 14, baik: 14, kurang: 0, buruk: 0, totalStock: 14 },
-    { nomor: 2, namaBarang: 'Kasur Kecil', stock: 46, baik: 42, kurang: 4, buruk: 0, totalStock: 46 },
-    { nomor: 3, namaBarang: 'Bantal', stock: 49, baik: 45, kurang: 4, buruk: 0, totalStock: 49 },
-    { nomor: 4, namaBarang: 'Guling', stock: 6, baik: 5, kurang: 1, buruk: 0, totalStock: 6 }
-  ],
-  rooms: ['Kamar 1','Kamar 2','Kamar 3','Rg. Konseling','Rg. Kesehatan','Rg. Laktasi','Gudang'],
+let state = JSON.parse(localStorage.getItem('nawasena_v3_html') || 'null') || {
+  inventaris: [],
+  rooms: [],
   roomChecks: {},
   pengajuan: [],
   opnameItems: {
-    'RESIDENT': ['Sabun Mandi','Shampoo','Sikat Gigi'],
-    'RUMAH TANGGA': ['Sabun Cuci Baju','Sabun Cuci Piring','Wipol','Sabun Tangan','Pasta Gigi','Antiseptik']
+    'RESIDENT': [],
+    'RUMAH TANGGA': []
   },
   opnameTotals: {}
 };
@@ -272,7 +270,7 @@ function cekPasswordAdmin(){
   }
 }
 
-function saveState(){ localStorage.setItem('nawasena_v2_html', JSON.stringify(state)); updateStats(); }
+function saveState(){ localStorage.setItem('nawasena_v3_html', JSON.stringify(state)); updateStats(); }
 function updateStats(){
   document.getElementById('totalBarang').innerText = state.inventaris.length;
   document.getElementById('barangKurang').innerText = state.inventaris.filter(i => i.kurang > 0 || i.buruk > 0).length;
@@ -286,7 +284,7 @@ function showSuccess(title, desc){
 function tutupSuccess(){ document.getElementById('successModal').classList.remove('open'); }
 async function postGS(payload){
   if(!API_URL || !API_URL.startsWith('https://script.google.com/')) return;
-  try { await fetch(API_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(payload) }); } catch(e){}
+  try { await fetch(API_URL, { method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(payload) }); } catch(e){}
 }
 
 function buka(id){
@@ -314,7 +312,9 @@ function cariUtama(v){
 
 function renderInventaris(q){
   const list = state.inventaris.filter(i=>!q || i.namaBarang.toLowerCase().includes(q.toLowerCase()));
-  document.getElementById('listInventaris').innerHTML = list.map((it)=>\`
+  document.getElementById('listInventaris').innerHTML = list.length === 0
+    ? '<div class="card" style="text-align:center;cursor:default"><b>Belum ada data, silakan tambah dulu ya</b></div>'
+    : list.map((it)=>\`
     <div class="card" style="margin-bottom:10px;cursor:default">
       <h3>\${it.namaBarang}</h3>
       <p>Stock: <b>\${it.stock}</b> · Baik: <b>\${it.baik}</b> · Kurang: <b>\${it.kurang}</b> · Buruk: <b>\${it.buruk}</b> · Total: <b>\${it.baik+it.kurang+it.buruk}</b></p>
@@ -427,10 +427,11 @@ function kompresFoto(inp, kind, callback){
   const f = inp.files[0]; if(!f) return;
   const r = new FileReader();
   r.onload=()=>{ const img=new Image(); img.onload=()=>{
-    let w=img.width, h=img.height, max=960; if(w>max||h>max){ if(w>=h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;} }
+    let w=img.width, h=img.height, max=800; if(w>max){ h=Math.round(h*max/w); w=max; }
     const c=document.createElement('canvas'); c.width=w; c.height=h;
     const ctx=c.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,w,h); ctx.drawImage(img,0,0,w,h);
-    const b64=c.toDataURL('image/jpeg',0.72);
+    let q=0.7, b64=c.toDataURL('image/jpeg',q);
+    while(Math.round((b64.length*3)/4)>300*1024 && q>0.35){ q=Math.max(0.35,q-0.1); b64=c.toDataURL('image/jpeg',q); }
     if(callback) callback(b64);
     else if(kind==='barang') fotoBarangB64=b64; else fotoShopeeB64=b64;
   }; img.src=r.result; };
@@ -441,32 +442,34 @@ async function simpanPengajuan(){
   if(!nama){ alert('Nama barang belum diisi, tolong diisi dulu ya'); return; }
   const jumlah = Number(document.getElementById('pJumlah').value||0);
   const estimasiHarga = Number(document.getElementById('pHarga').value||0);
-  const item = { tanggal:today(), namaBarang:nama, jumlah, estimasiHarga, jumlahHarga:jumlah*estimasiHarga, description:document.getElementById('pDesc').value, fotoBarang:fotoBarangB64, fotoShopee:fotoShopeeB64, fotoNota:'', status:'PENGAJUAN' };
-  state.pengajuan.unshift(item); saveState(); renderPengajuan();
-  await postGS({ action:'save_pengajuan', item, customColumns:[] });
+  const itemMeta = { tanggal:today(), namaBarang:nama, jumlah, estimasiHarga, jumlahHarga:jumlah*estimasiHarga, description:document.getElementById('pDesc').value, status:'PENGAJUAN' };
+  state.pengajuan.unshift({ ...itemMeta, fotoBarang:fotoBarangB64, fotoShopee:fotoShopeeB64, fotoNota:'' }); saveState(); renderPengajuan();
+  await postGS({ action:'addPengajuan', item: itemMeta, ...itemMeta, fotoBarangBase64:fotoBarangB64, fotoShopeeBase64:fotoShopeeB64, customColumns:[] });
   fotoBarangB64=''; fotoShopeeB64='';
   showSuccess('PENGAJUAN BERHASIL DIKIRIM', 'Foto 01_Barang dan 02_Shopee tersimpan urut di Drive.');
 }
 function renderPengajuan(){
-  document.getElementById('listPengajuan').innerHTML = state.pengajuan.map((p,i)=>\`
+  document.getElementById('listPengajuan').innerHTML = state.pengajuan.length === 0
+    ? '<div class="card" style="text-align:center;cursor:default"><b>Belum ada data, silakan tambah dulu ya</b></div>'
+    : state.pengajuan.map((p,i)=>\`
     <div class="card" style="margin-bottom:10px;cursor:default">
       <b>\${p.namaBarang}</b> (\${p.status}) - Rp \${(p.jumlahHarga||0).toLocaleString('id-ID')}
       <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
         \${p.status==='PENGAJUAN'?'<button class="btn btnBiru" style="margin:0;flex:1" onclick="ubahStatusPeng('+i+',\\'ACC\\')">ACC</button>':''}
-        \${p.status!=='SELESAI'?'<label class="btn btnKuning" style="margin:0;flex:1;text-align:center">Upload 03_Nota<input type="file" accept="image/*" style="display:none" onchange="uploadNota('+i+',this)"></label>':''}
+        \${p.status==='ACC'?'<label class="btn btnKuning" style="margin:0;flex:1;text-align:center">Upload 03_Nota<input type="file" accept="image/*" style="display:none" onchange="uploadNota('+i+',this)"></label>':''}
       </div>
     </div>
   \`).join('');
 }
 async function ubahStatusPeng(i, st){
   state.pengajuan[i].status = st; saveState(); renderPengajuan();
-  await postGS({ action:'update_pengajuan_status', namaBarang:state.pengajuan[i].namaBarang, tanggal:state.pengajuan[i].tanggal, status:st });
+  await postGS({ action:'updateStatusPengajuan', namaBarang:state.pengajuan[i].namaBarang, tanggal:state.pengajuan[i].tanggal, status:st });
   showSuccess('BERHASIL DISIMPAN', 'Status diubah jadi ' + st);
 }
 function uploadNota(i, inp){
   kompresFoto(inp, 'nota', async (b64)=>{
     state.pengajuan[i].fotoNota = b64; state.pengajuan[i].status = 'SELESAI'; saveState(); renderPengajuan();
-    await postGS({ action:'upload_nota', namaBarang:state.pengajuan[i].namaBarang, tanggal:state.pengajuan[i].tanggal, fotoNota:b64, status:'SELESAI' });
+    await postGS({ action:'uploadNota', namaBarang:state.pengajuan[i].namaBarang, tanggal:state.pengajuan[i].tanggal, fotoNotaBase64:b64, status:'SELESAI' });
     showSuccess('BERHASIL DISIMPAN', '03_Nota terupload urut di Drive dan status SELESAI.');
   });
 }

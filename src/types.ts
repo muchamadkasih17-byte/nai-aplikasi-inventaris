@@ -18,6 +18,7 @@ export interface CustomColumn {
 export interface InventarisItem {
   id: string;
   nomor: number;
+  kelompok?: string;
   inspectionDate: string;
   namaBarang: string;
   stock: number;
@@ -91,6 +92,15 @@ export interface OpnameEntry {
   totalKeseluruhan: number;
 }
 
+export interface HasilCekApiData {
+  items: string[];
+  rooms: Array<{ name: string; values: Record<string, number> }>;
+  totalHasilCek?: Record<string, number>;
+  inventarisAwal?: Record<string, number>;
+  selisih?: Record<string, number>;
+  status?: Record<string, string>;
+}
+
 export interface AppDataState {
   appsScriptUrl: string;
   spreadsheetId: string;
@@ -102,5 +112,6 @@ export interface AppDataState {
   pengajuan: PengajuanItem[];
   opnameItems: OpnameItemDef[];
   opnameEntries: OpnameEntry[];
+  hasilCekData?: HasilCekApiData | null;
   lastSyncedAt: string | null;
 }

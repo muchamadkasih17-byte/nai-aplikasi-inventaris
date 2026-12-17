@@ -1,7 +1,25 @@
-import { AppDataState } from '../types';
-import { DEFAULT_DRIVE_FOLDER_ID, DEFAULT_SPREADSHEET_ID } from '../utils/appsScriptCode';
+import {
+  AppDataState,
+  CustomColumn,
+  HasilCekApiData,
+  InventarisItem,
+  OpnameEntry,
+  OpnameGroup,
+  OpnameItemDef,
+  PengajuanItem,
+  PengajuanStatus,
+  RoomGICheck,
+  RoomItemCheck,
+} from '../types';
+import {
+  DEFAULT_DRIVE_FOLDER_ID,
+  DEFAULT_SPREADSHEET_ID,
+} from '../utils/appsScriptCode';
 
-const STORAGE_KEY = 'nawasena_aset_state_v2';
+export const API_URL =
+  'https://script.google.com/macros/s/AKfycbzLJyuzwZa-w8lDjBmS3S9GrCquc7xE6EgouIyVDbfOOHGsELQCiOc3kV7CUr/exec';
+
+const STORAGE_KEY = 'nawasena_aset_state_v3';
 
 export function todayISO(): string {
   const now = new Date();
@@ -18,236 +36,18 @@ export function formatRupiah(amount: number): string {
 }
 
 export function getInitialState(): AppDataState {
-  const today = todayISO();
   const defaultState: AppDataState = {
-    appsScriptUrl: '[TEMPEL URL WEB APP KAMU DI SINI SETELAH DEPLOY]',
+    appsScriptUrl: API_URL,
     spreadsheetId: DEFAULT_SPREADSHEET_ID,
     driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
-    inventaris: [
-      {
-        id: 'inv-1',
-        nomor: 1,
-        inspectionDate: today,
-        namaBarang: 'Kasur Besar',
-        stock: 14,
-        tanggalMasuk: today,
-        qtyIn: 0,
-        tanggalKeluar: '',
-        qtyOut: 0,
-        baik: 14,
-        kurang: 0,
-        buruk: 0,
-        totalStock: 14,
-        customValues: {},
-      },
-      {
-        id: 'inv-2',
-        nomor: 2,
-        inspectionDate: today,
-        namaBarang: 'Kasur Kecil',
-        stock: 46,
-        tanggalMasuk: today,
-        qtyIn: 0,
-        tanggalKeluar: '',
-        qtyOut: 0,
-        baik: 42,
-        kurang: 4,
-        buruk: 0,
-        totalStock: 46,
-        customValues: {},
-      },
-      {
-        id: 'inv-3',
-        nomor: 3,
-        inspectionDate: today,
-        namaBarang: 'Bantal',
-        stock: 49,
-        tanggalMasuk: today,
-        qtyIn: 0,
-        tanggalKeluar: '',
-        qtyOut: 0,
-        baik: 45,
-        kurang: 4,
-        buruk: 0,
-        totalStock: 49,
-        customValues: {},
-      },
-      {
-        id: 'inv-4',
-        nomor: 4,
-        inspectionDate: today,
-        namaBarang: 'Guling',
-        stock: 6,
-        tanggalMasuk: today,
-        qtyIn: 0,
-        tanggalKeluar: '',
-        qtyOut: 0,
-        baik: 5,
-        kurang: 1,
-        buruk: 0,
-        totalStock: 6,
-        customValues: {},
-      },
-      {
-        id: 'inv-5',
-        nomor: 5,
-        inspectionDate: today,
-        namaBarang: 'Sprei Besar',
-        stock: 20,
-        tanggalMasuk: today,
-        qtyIn: 0,
-        tanggalKeluar: '',
-        qtyOut: 0,
-        baik: 18,
-        kurang: 2,
-        buruk: 0,
-        totalStock: 20,
-        customValues: {},
-      },
-    ],
+    inventaris: [],
     customColumns: [],
-    rooms: [
-      'Kamar 1',
-      'Kamar 2',
-      'Kamar 3',
-      'Rg. Konseling',
-      'Rg. Kesehatan',
-      'Rg. Laktasi',
-      'Gudang',
-    ],
-    roomChecks: [
-      {
-        id: 'gi-seed-1',
-        periode: today,
-        petugas: 'Petugas Awal',
-        kamar: 'Rg. Konseling',
-        tanggal: today,
-        items: [
-          { barang: 'Kasur Besar', jumlahMentah: 2, jumlahPasti: 2, baik: 2, kurang: 0, buruk: 0 },
-          { barang: 'Kasur Kecil', jumlahMentah: 4, jumlahPasti: 4, baik: 4, kurang: 0, buruk: 0 },
-          { barang: 'Bantal', jumlahMentah: 6, jumlahPasti: 6, baik: 6, kurang: 0, buruk: 0 },
-          { barang: 'Guling', jumlahMentah: 1, jumlahPasti: 1, baik: 1, kurang: 0, buruk: 0 },
-          { barang: 'Sprei Besar', jumlahMentah: 3, jumlahPasti: 3, baik: 3, kurang: 0, buruk: 0 },
-        ],
-        bersih: 'Ya',
-        rapi: 'Ya',
-        dilarang: 'Tidak Ada',
-        keteranganKamar: 'Bersih dan rapi',
-      },
-      {
-        id: 'gi-seed-2',
-        periode: today,
-        petugas: 'Petugas Awal',
-        kamar: 'Kamar 1',
-        tanggal: today,
-        items: [
-          { barang: 'Kasur Besar', jumlahMentah: 4, jumlahPasti: 4, baik: 4, kurang: 0, buruk: 0 },
-          { barang: 'Kasur Kecil', jumlahMentah: 10, jumlahPasti: 10, baik: 10, kurang: 0, buruk: 0 },
-          { barang: 'Bantal', jumlahMentah: 15, jumlahPasti: 15, baik: 15, kurang: 0, buruk: 0 },
-          { barang: 'Guling', jumlahMentah: 1, jumlahPasti: 1, baik: 1, kurang: 0, buruk: 0 },
-          { barang: 'Sprei Besar', jumlahMentah: 6, jumlahPasti: 6, baik: 6, kurang: 0, buruk: 0 },
-        ],
-        bersih: 'Ya',
-        rapi: 'Ya',
-        dilarang: 'Tidak Ada',
-        keteranganKamar: 'Lengkap',
-      },
-      {
-        id: 'gi-seed-3',
-        periode: today,
-        petugas: 'Petugas Awal',
-        kamar: 'Kamar 2',
-        tanggal: today,
-        items: [
-          { barang: 'Kasur Besar', jumlahMentah: 3, jumlahPasti: 3, baik: 3, kurang: 0, buruk: 0 },
-          { barang: 'Kasur Kecil', jumlahMentah: 12, jumlahPasti: 12, baik: 12, kurang: 0, buruk: 0 },
-          { barang: 'Bantal', jumlahMentah: 18, jumlahPasti: 18, baik: 18, kurang: 0, buruk: 0 },
-          { barang: 'Guling', jumlahMentah: 0, jumlahPasti: 0, baik: 0, kurang: 0, buruk: 0 },
-          { barang: 'Sprei Besar', jumlahMentah: 5, jumlahPasti: 5, baik: 5, kurang: 0, buruk: 0 },
-        ],
-        bersih: 'Ya',
-        rapi: 'Ya',
-        dilarang: 'Tidak Ada',
-        keteranganKamar: 'Sprei cadangan cukup',
-      },
-    ],
-    pengajuan: [
-      {
-        id: 'peng-1',
-        tanggal: today,
-        namaBarang: 'Sprei Katun Polos',
-        jumlah: 5,
-        estimasiHarga: 50000,
-        jumlahHarga: 250000,
-        description: 'Warna biru muda ukuran single untuk Kamar 1 & 2',
-        fotoBarang: '',
-        fotoShopee: '',
-        fotoNota: '',
-        status: 'PENGAJUAN',
-        customValues: {},
-      },
-    ],
-    opnameItems: [
-      { group: 'RESIDENT', name: 'Sabun Mandi' },
-      { group: 'RESIDENT', name: 'Shampoo' },
-      { group: 'RESIDENT', name: 'Sikat Gigi' },
-      { group: 'RUMAH TANGGA', name: 'Sabun Cuci Baju' },
-      { group: 'RUMAH TANGGA', name: 'Sabun Cuci Piring' },
-      { group: 'RUMAH TANGGA', name: 'Wipol' },
-      { group: 'RUMAH TANGGA', name: 'Sabun Tangan' },
-      { group: 'RUMAH TANGGA', name: 'Pasta Gigi' },
-      { group: 'RUMAH TANGGA', name: 'Antiseptik' },
-    ],
-    opnameEntries: [
-      {
-        id: 'op-1',
-        group: 'RESIDENT',
-        kategori: 'Sabun Mandi',
-        tanggal: today,
-        namaPJ: 'Ibu Sari',
-        keteranganSTP: 'Stock awal bulan',
-        jumlah: 0,
-        stock: 24,
-        totalSebelumnya: 0,
-        totalKeseluruhan: 24,
-      },
-      {
-        id: 'op-2',
-        group: 'RESIDENT',
-        kategori: 'Shampoo',
-        tanggal: today,
-        namaPJ: 'Ibu Sari',
-        keteranganSTP: 'Stock awal bulan',
-        jumlah: 0,
-        stock: 15,
-        totalSebelumnya: 0,
-        totalKeseluruhan: 15,
-      },
-      {
-        id: 'op-3',
-        group: 'RESIDENT',
-        kategori: 'Sikat Gigi',
-        tanggal: today,
-        namaPJ: 'Ibu Sari',
-        keteranganSTP: 'Stock awal bulan',
-        jumlah: 0,
-        stock: 18,
-        totalSebelumnya: 0,
-        totalKeseluruhan: 18,
-      },
-      {
-        id: 'op-4',
-        group: 'RUMAH TANGGA',
-        kategori: 'Sabun Cuci Baju',
-        tanggal: today,
-        namaPJ: 'Pak Budi',
-        keteranganSTP: 'Stock gudang rumah tangga',
-        jumlah: 0,
-        stock: 10,
-        totalSebelumnya: 0,
-        totalKeseluruhan: 10,
-      },
-    ],
+    rooms: [],
+    roomChecks: [],
+    pengajuan: [],
+    opnameItems: [],
+    opnameEntries: [],
+    hasilCekData: null,
     lastSyncedAt: null,
   };
 
@@ -258,16 +58,21 @@ export function getInitialState(): AppDataState {
     return {
       ...defaultState,
       ...parsed,
-      inventaris: parsed.inventaris ?? defaultState.inventaris,
-      customColumns: parsed.customColumns ?? defaultState.customColumns,
-      rooms: parsed.rooms && parsed.rooms.length > 0 ? parsed.rooms : defaultState.rooms,
-      roomChecks: parsed.roomChecks ?? defaultState.roomChecks,
-      pengajuan: parsed.pengajuan ?? defaultState.pengajuan,
-      opnameItems:
-        parsed.opnameItems && parsed.opnameItems.length > 0
-          ? parsed.opnameItems
-          : defaultState.opnameItems,
-      opnameEntries: parsed.opnameEntries ?? defaultState.opnameEntries,
+      appsScriptUrl: isValidAppsScriptUrl(parsed.appsScriptUrl || '')
+        ? parsed.appsScriptUrl!
+        : API_URL,
+      inventaris: Array.isArray(parsed.inventaris) ? parsed.inventaris : [],
+      customColumns: Array.isArray(parsed.customColumns)
+        ? parsed.customColumns
+        : [],
+      rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
+      roomChecks: Array.isArray(parsed.roomChecks) ? parsed.roomChecks : [],
+      pengajuan: Array.isArray(parsed.pengajuan) ? parsed.pengajuan : [],
+      opnameItems: Array.isArray(parsed.opnameItems) ? parsed.opnameItems : [],
+      opnameEntries: Array.isArray(parsed.opnameEntries)
+        ? parsed.opnameEntries
+        : [],
+      hasilCekData: parsed.hasilCekData ?? null,
     };
   } catch {
     return defaultState;
@@ -283,57 +88,680 @@ export function saveLocalState(state: AppDataState): void {
 }
 
 export function isValidAppsScriptUrl(url: string): boolean {
-  return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test((url || '').trim());
+  return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(
+    (url || '').trim()
+  );
+}
+
+function getEffectiveUrl(appsScriptUrl: string): string {
+  const trimmed = (appsScriptUrl || '').trim();
+  return isValidAppsScriptUrl(trimmed) ? trimmed : API_URL;
+}
+
+export async function getFromAppsScript<T = Record<string, unknown>>(
+  appsScriptUrl: string,
+  action: string,
+  params?: Record<string, string | number | undefined>
+): Promise<{ ok: boolean; raw?: T; error?: string }> {
+  const baseUrl = getEffectiveUrl(appsScriptUrl);
+  try {
+    const url = new URL(baseUrl);
+    if (action) {
+      url.searchParams.set('action', action);
+    }
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && String(v) !== '') {
+          url.searchParams.set(k, String(v));
+        }
+      });
+    }
+
+    const res = await fetch(url.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+    });
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: `HTTP ${res.status} dari Apps Script`,
+      };
+    }
+
+    const text = await res.text();
+    const json = JSON.parse(text) as T & { ok?: boolean; error?: string };
+    if (json && typeof json === 'object' && 'ok' in json && json.ok === false) {
+      return {
+        ok: false,
+        error: String(json.error || 'Gagal membaca data dari Spreadsheet.'),
+      };
+    }
+    return { ok: true, raw: json };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Tidak dapat menghubungi Apps Script.',
+    };
+  }
 }
 
 export async function postToAppsScript(
   appsScriptUrl: string,
   payload: Record<string, unknown>
-): Promise<{ synced: boolean; message?: string; data?: Record<string, unknown> }> {
-  if (!isValidAppsScriptUrl(appsScriptUrl)) {
-    return { synced: false, message: 'URL Apps Script belum dipasang (tersimpan di perangkat).' };
+): Promise<{
+  synced: boolean;
+  message?: string;
+  data?: Record<string, unknown>;
+}> {
+  const baseUrl = getEffectiveUrl(appsScriptUrl);
+  if (!isValidAppsScriptUrl(baseUrl)) {
+    return {
+      synced: false,
+      message: 'URL Apps Script belum valid.',
+    };
   }
 
   try {
-    const res = await fetch(appsScriptUrl.trim(), {
+    const res = await fetch(baseUrl, {
       method: 'POST',
+      redirect: 'follow',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8',
       },
       body: JSON.stringify(payload),
     });
 
-    const text = await res.text();
-    const json = JSON.parse(text);
-    if (json && json.ok) {
-      return { synced: true, data: json };
+    if (!res.ok) {
+      return {
+        synced: false,
+        message: `HTTP ${res.status} dari Apps Script.`,
+      };
     }
-    return { synced: false, message: json?.error || 'Respon Spreadsheet gagal.' };
+
+    const text = await res.text();
+    try {
+      const json = JSON.parse(text) as Record<string, unknown>;
+      if (json && json.ok !== false) {
+        return { synced: true, data: json };
+      }
+      return {
+        synced: false,
+        message: String(json?.error || 'Respon Spreadsheet gagal.'),
+      };
+    } catch {
+      return {
+        synced: false,
+        message: 'Respon Apps Script bukan JSON yang valid.',
+      };
+    }
   } catch (err) {
     return {
       synced: false,
-      message: err instanceof Error ? err.message : 'Gagal mengirim ke Google Sheet.',
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengirim ke Google Sheet. Pastikan Apps Script Web App aktif dan akses Siapa saja.',
     };
   }
+}
+
+// --- NORMALIZER UNTUK DATA DARI APPS SCRIPT ---
+
+function pickStr(
+  row: Record<string, unknown>,
+  ...keys: string[]
+): string {
+  for (const k of keys) {
+    const v = row[k];
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      return String(v).trim();
+    }
+  }
+  return '';
+}
+
+function pickNum(
+  row: Record<string, unknown>,
+  ...keys: string[]
+): number {
+  for (const k of keys) {
+    const v = row[k];
+    if (v !== undefined && v !== null && v !== '') {
+      const n = Number(v);
+      if (!Number.isNaN(n)) return n;
+    }
+  }
+  return 0;
+}
+
+function extractArray(raw: unknown, ...keys: string[]): Record<string, unknown>[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    for (const k of keys) {
+      if (Array.isArray(obj[k])) {
+        return (obj[k] as unknown[]).filter(
+          (x): x is Record<string, unknown> => !!x && typeof x === 'object'
+        );
+      }
+    }
+    if (obj.data && typeof obj.data === 'object') {
+      return extractArray(obj.data, ...keys);
+    }
+  }
+  return [];
+}
+
+export function normalizeInventarisList(raw: unknown): InventarisItem[] {
+  const rows = extractArray(raw, 'inventaris', 'items', 'data', 'rows');
+  return rows
+    .map((r, idx) => {
+      const namaBarang = pickStr(r, 'namaBarang', 'Nama Barang', 'nama', 'barang');
+      if (!namaBarang) return null;
+      const baik = pickNum(r, 'baik', 'Baik');
+      const kurang = pickNum(r, 'kurang', 'Kurang');
+      const buruk = pickNum(r, 'buruk', 'Buruk');
+      const totalStock =
+        pickNum(r, 'totalStock', 'Total Stock') || baik + kurang + buruk;
+      const nomor = pickNum(r, 'nomor', 'Nomor', 'no', 'No') || idx + 1;
+      const item: InventarisItem = {
+        id: pickStr(r, 'id') || `inv_${nomor}_${idx}`,
+        nomor,
+        kelompok: pickStr(r, 'kelompok', 'Kelompok', 'group', 'bagian') || undefined,
+        inspectionDate: pickStr(r, 'inspectionDate', 'Inspection Date', 'tanggalCek'),
+        namaBarang,
+        stock: pickNum(r, 'stock', 'Stock'),
+        tanggalMasuk: pickStr(r, 'tanggalMasuk', 'Tanggal Masuk'),
+        qtyIn: pickNum(r, 'qtyIn', 'In', 'in'),
+        tanggalKeluar: pickStr(r, 'tanggalKeluar', 'Tanggal Keluar'),
+        qtyOut: pickNum(r, 'qtyOut', 'Out', 'out'),
+        baik,
+        kurang,
+        buruk,
+        totalStock,
+        customValues:
+          r.customValues && typeof r.customValues === 'object'
+            ? (r.customValues as Record<string, string>)
+            : {},
+      };
+      return item;
+    })
+    .filter((x): x is InventarisItem => x !== null);
+}
+
+export function normalizeRoomChecks(raw: unknown): RoomGICheck[] {
+  const rows = extractArray(raw, 'roomChecks', 'cekKamar', 'data', 'rows');
+  if (rows.length === 0) return [];
+
+  // Cek apakah sudah berbentuk RoomGICheck (punya array items)
+  if (Array.isArray(rows[0].items)) {
+    return rows.map((r, idx) => ({
+      id: pickStr(r, 'id') || `gi_${idx}`,
+      periode: pickStr(r, 'periode', 'Periode', 'tanggal', 'Tanggal Cek') || todayISO(),
+      petugas: pickStr(r, 'petugas', 'Petugas'),
+      kamar: pickStr(r, 'kamar', 'KAMAR', 'Kamar', 'ruangan'),
+      tanggal: pickStr(r, 'tanggal', 'Tanggal Cek', 'periode') || todayISO(),
+      items: (r.items as Record<string, unknown>[]).map((it) => ({
+        barang: pickStr(it, 'barang', 'Barang', 'namaBarang'),
+        jumlahMentah: pickNum(it, 'jumlahMentah', 'Jumlah Mentah'),
+        jumlahPasti: pickNum(it, 'jumlahPasti', 'Jumlah Pasti'),
+        baik: pickNum(it, 'baik', 'Baik'),
+        kurang: pickNum(it, 'kurang', 'Kurang'),
+        buruk: pickNum(it, 'buruk', 'Buruk'),
+      })),
+      bersih: pickStr(r, 'bersih', 'Bersih') === 'Tidak' ? 'Tidak' : 'Ya',
+      rapi: pickStr(r, 'rapi', 'Rapi') === 'Tidak' ? 'Tidak' : 'Ya',
+      dilarang: pickStr(r, 'dilarang', 'Dilarang') === 'Ada' ? 'Ada' : 'Tidak Ada',
+      keteranganKamar: pickStr(r, 'keteranganKamar', 'Keterangan Kamar'),
+    }));
+  }
+
+  // Jika berbentuk baris flat dari sheet "Room GI", kelompokkan berdasarkan kamar + periode + petugas
+  const grouped = new Map<string, RoomGICheck>();
+  rows.forEach((r, idx) => {
+    const kamar = pickStr(r, 'kamar', 'KAMAR', 'Kamar', 'ruangan');
+    const barang = pickStr(r, 'barang', 'Barang', 'namaBarang');
+    if (!kamar || !barang) return;
+    const periode =
+      pickStr(r, 'periode', 'Periode', 'tanggal', 'Tanggal Cek') || todayISO();
+    const petugas = pickStr(r, 'petugas', 'Petugas');
+    const key = `${kamar}__${periode}__${petugas}`;
+
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        id: `gi_${idx}_${kamar}`,
+        periode,
+        petugas,
+        kamar,
+        tanggal: pickStr(r, 'tanggal', 'Tanggal Cek', 'periode') || periode,
+        items: [],
+        bersih: pickStr(r, 'bersih', 'Bersih') === 'Tidak' ? 'Tidak' : 'Ya',
+        rapi: pickStr(r, 'rapi', 'Rapi') === 'Tidak' ? 'Tidak' : 'Ya',
+        dilarang:
+          pickStr(r, 'dilarang', 'Dilarang') === 'Ada' ? 'Ada' : 'Tidak Ada',
+        keteranganKamar: pickStr(r, 'keteranganKamar', 'Keterangan Kamar'),
+      });
+    }
+
+    const entry = grouped.get(key)!;
+    const itemCheck: RoomItemCheck = {
+      barang,
+      jumlahMentah: pickNum(r, 'jumlahMentah', 'Jumlah Mentah'),
+      jumlahPasti: pickNum(r, 'jumlahPasti', 'Jumlah Pasti'),
+      baik: pickNum(r, 'baik', 'Baik'),
+      kurang: pickNum(r, 'kurang', 'Kurang'),
+      buruk: pickNum(r, 'buruk', 'Buruk'),
+    };
+    entry.items.push(itemCheck);
+  });
+
+  return Array.from(grouped.values()).reverse();
+}
+
+export function normalizePengajuanList(raw: unknown): PengajuanItem[] {
+  const rows = extractArray(raw, 'pengajuan', 'data', 'rows');
+  return rows
+    .map((r, idx) => {
+      const namaBarang = pickStr(r, 'namaBarang', 'Nama Barang');
+      if (!namaBarang) return null;
+      const rawStatus = pickStr(r, 'status', 'Status').toUpperCase();
+      const status: PengajuanStatus =
+        rawStatus === 'ACC' || rawStatus === 'SELESAI'
+          ? rawStatus
+          : 'PENGAJUAN';
+      const jumlah = pickNum(r, 'jumlah', 'Jumlah');
+      const estimasiHarga = pickNum(r, 'estimasiHarga', 'Estimasi Harga');
+      const jumlahHarga =
+        pickNum(r, 'jumlahHarga', 'Jumlah Harga') || jumlah * estimasiHarga;
+
+      const item: PengajuanItem = {
+        id: pickStr(r, 'id') || `peng_${idx}`,
+        tanggal: pickStr(r, 'tanggal', 'Tanggal'),
+        namaBarang,
+        jumlah,
+        estimasiHarga,
+        jumlahHarga,
+        description: pickStr(r, 'description', 'Description'),
+        fotoBarang: pickStr(
+          r,
+          'fotoBarang',
+          'fotoBarangUrl',
+          '01_Foto_Barang',
+          '01_Barang'
+        ),
+        fotoShopee: pickStr(
+          r,
+          'fotoShopee',
+          'fotoShopeeUrl',
+          '02_Foto_Shopee',
+          '02_Shopee'
+        ),
+        fotoNota: pickStr(
+          r,
+          'fotoNota',
+          'fotoNotaUrl',
+          '03_Foto_Nota',
+          '03_Nota'
+        ),
+        status,
+        customValues:
+          r.customValues && typeof r.customValues === 'object'
+            ? (r.customValues as Record<string, string>)
+            : {},
+      };
+      return item;
+    })
+    .filter((x): x is PengajuanItem => x !== null);
+}
+
+export function normalizeOpnameEntries(raw: unknown): OpnameEntry[] {
+  const rows = extractArray(raw, 'entries', 'opnameEntries', 'stock', 'data', 'rows');
+  return rows
+    .map((r, idx) => {
+      const kategori = pickStr(r, 'kategori', 'Nama Barang', 'namaBarang', 'name');
+      if (!kategori) return null;
+      const rawGroup = pickStr(r, 'group', 'Kategori', 'kategoriGroup').toUpperCase();
+      const group: OpnameGroup =
+        rawGroup === 'RUMAH TANGGA' ? 'RUMAH TANGGA' : 'RESIDENT';
+
+      const entry: OpnameEntry = {
+        id: pickStr(r, 'id') || `op_${idx}`,
+        group,
+        kategori,
+        tanggal: pickStr(r, 'tanggal', 'Tanggal'),
+        namaPJ: pickStr(r, 'namaPJ', 'Nama PJ'),
+        keteranganSTP: pickStr(r, 'keteranganSTP', 'Keterangan STP'),
+        jumlah: pickNum(r, 'jumlah', 'Jumlah'),
+        stock: pickNum(r, 'stock', 'Stock'),
+        totalSebelumnya: pickNum(r, 'totalSebelumnya'),
+        totalKeseluruhan: pickNum(
+          r,
+          'totalKeseluruhan',
+          'Total Keseluruhan',
+          'sisaStock',
+          'Sisa Stock Terakhir'
+        ),
+      };
+      return entry;
+    })
+    .filter((x): x is OpnameEntry => x !== null);
+}
+
+export function normalizeHasilCek(raw: unknown): HasilCekApiData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const root =
+    'data' in (raw as Record<string, unknown>) &&
+    (raw as Record<string, unknown>).data &&
+    typeof (raw as Record<string, unknown>).data === 'object'
+      ? ((raw as Record<string, unknown>).data as Record<string, unknown>)
+      : (raw as Record<string, unknown>);
+
+  // Format 1: { items: string[], rooms: [{ name, values }], totalHasilCek, inventarisAwal, selisih, status }
+  if (Array.isArray(root.items) && Array.isArray(root.rooms)) {
+    const items = (root.items as unknown[]).map((x) => String(x || '')).filter(Boolean);
+    const rooms = (root.rooms as Record<string, unknown>[]).map((r) => ({
+      name: pickStr(r, 'name', 'ruangan', 'Ruangan'),
+      values: (r.values as Record<string, number>) || {},
+    }));
+    if (items.length === 0 && rooms.length === 0) return null;
+    return {
+      items,
+      rooms,
+      totalHasilCek: root.totalHasilCek as Record<string, number> | undefined,
+      inventarisAwal: root.inventarisAwal as Record<string, number> | undefined,
+      selisih: root.selisih as Record<string, number> | undefined,
+      status: root.status as Record<string, string> | undefined,
+    };
+  }
+
+  // Format 2: { headers: ['Ruangan', 'Kasur Besar', ...], rows: [...] }
+  if (Array.isArray(root.headers) && Array.isArray(root.rows)) {
+    const headers = (root.headers as unknown[]).map((h) => String(h || ''));
+    const items = headers.slice(1).filter(Boolean);
+    const rows = root.rows as unknown[];
+    const rooms: Array<{ name: string; values: Record<string, number> }> = [];
+    const totalHasilCek: Record<string, number> = {};
+    const inventarisAwal: Record<string, number> = {};
+    const selisih: Record<string, number> = {};
+    const status: Record<string, string> = {};
+
+    rows.forEach((row) => {
+      let rowName = '';
+      const getVal = (idx: number, colName: string) =>
+        Array.isArray(row)
+          ? row[idx]
+          : (row as Record<string, unknown>)[colName];
+
+      rowName = String(getVal(0, headers[0] || 'Ruangan') || '').trim();
+      if (!rowName) return;
+
+      if (rowName === 'TOTAL HASIL CEK') {
+        items.forEach((it, idx) => {
+          totalHasilCek[it] = Number(getVal(idx + 1, it) || 0);
+        });
+      } else if (rowName === 'Inventaris Awal') {
+        items.forEach((it, idx) => {
+          inventarisAwal[it] = Number(getVal(idx + 1, it) || 0);
+        });
+      } else if (rowName === 'Selisih') {
+        items.forEach((it, idx) => {
+          selisih[it] = Number(getVal(idx + 1, it) || 0);
+        });
+      } else if (rowName === 'Status') {
+        items.forEach((it, idx) => {
+          status[it] = String(getVal(idx + 1, it) || 'pas');
+        });
+      } else {
+        const values: Record<string, number> = {};
+        items.forEach((it, idx) => {
+          values[it] = Number(getVal(idx + 1, it) || 0);
+        });
+        rooms.push({ name: rowName, values });
+      }
+    });
+
+    if (items.length === 0 && rooms.length === 0) return null;
+    return { items, rooms, totalHasilCek, inventarisAwal, selisih, status };
+  }
+
+  return null;
+}
+
+// --- API FETCHERS PER MENU ---
+
+export async function fetchConfig(appsScriptUrl: string): Promise<{
+  ok: boolean;
+  rooms?: string[];
+  opnameItems?: OpnameItemDef[];
+  customColumns?: CustomColumn[];
+  error?: string;
+}> {
+  const res = await getFromAppsScript<Record<string, unknown>>(
+    appsScriptUrl,
+    'getConfig'
+  );
+  if (!res.ok || !res.raw) return { ok: false, error: res.error };
+
+  const root =
+    res.raw.data && typeof res.raw.data === 'object'
+      ? (res.raw.data as Record<string, unknown>)
+      : res.raw;
+
+  const rooms = Array.isArray(root.rooms)
+    ? (root.rooms as unknown[]).map((r) => String(r || '').trim()).filter(Boolean)
+    : undefined;
+
+  const rawOpname = Array.isArray(root.opnameItems)
+    ? root.opnameItems
+    : Array.isArray(root.jenisStock)
+    ? root.jenisStock
+    : undefined;
+
+  const opnameItems = rawOpname
+    ? (rawOpname as unknown[])
+        .map((it): OpnameItemDef | null => {
+          if (typeof it === 'string') {
+            const parts = it.split(' - ');
+            if (parts.length >= 2) {
+              const g = parts[0].trim().toUpperCase();
+              return {
+                group: g === 'RUMAH TANGGA' ? 'RUMAH TANGGA' : 'RESIDENT',
+                name: parts.slice(1).join(' - ').trim(),
+              };
+            }
+            return { group: 'RESIDENT', name: it.trim() };
+          }
+          if (it && typeof it === 'object') {
+            const obj = it as Record<string, unknown>;
+            const g = pickStr(obj, 'group', 'Kategori').toUpperCase();
+            const name = pickStr(obj, 'name', 'Nama Barang', 'nama');
+            if (!name) return null;
+            return {
+              group: g === 'RUMAH TANGGA' ? 'RUMAH TANGGA' : 'RESIDENT',
+              name,
+            };
+          }
+          return null;
+        })
+        .filter((x): x is OpnameItemDef => x !== null)
+    : undefined;
+
+  const customColumns = Array.isArray(root.customColumns)
+    ? (root.customColumns as CustomColumn[])
+    : undefined;
+
+  return { ok: true, rooms, opnameItems, customColumns };
+}
+
+export async function fetchInventaris(appsScriptUrl: string): Promise<{
+  ok: boolean;
+  items?: InventarisItem[];
+  customColumns?: CustomColumn[];
+  error?: string;
+}> {
+  const res = await getFromAppsScript<Record<string, unknown>>(
+    appsScriptUrl,
+    'getInventaris'
+  );
+  if (!res.ok || !res.raw) return { ok: false, error: res.error };
+
+  const root =
+    res.raw.data && typeof res.raw.data === 'object' && !Array.isArray(res.raw.data)
+      ? (res.raw.data as Record<string, unknown>)
+      : res.raw;
+
+  const items = normalizeInventarisList(res.raw);
+  const customColumns = Array.isArray(root.customColumns)
+    ? (root.customColumns as CustomColumn[])
+    : undefined;
+
+  return { ok: true, items, customColumns };
+}
+
+export async function fetchCekKamar(appsScriptUrl: string): Promise<{
+  ok: boolean;
+  roomChecks?: RoomGICheck[];
+  error?: string;
+}> {
+  const res = await getFromAppsScript<Record<string, unknown>>(
+    appsScriptUrl,
+    'getCekKamar'
+  );
+  if (!res.ok || !res.raw) return { ok: false, error: res.error };
+  return { ok: true, roomChecks: normalizeRoomChecks(res.raw) };
+}
+
+export async function fetchHasilCek(appsScriptUrl: string): Promise<{
+  ok: boolean;
+  hasilCekData?: HasilCekApiData | null;
+  error?: string;
+}> {
+  const res = await getFromAppsScript<Record<string, unknown>>(
+    appsScriptUrl,
+    'getHasilCek'
+  );
+  if (!res.ok || !res.raw) return { ok: false, error: res.error };
+  return { ok: true, hasilCekData: normalizeHasilCek(res.raw) };
+}
+
+export async function fetchPengajuan(appsScriptUrl: string): Promise<{
+  ok: boolean;
+  items?: PengajuanItem[];
+  error?: string;
+}> {
+  const res = await getFromAppsScript<Record<string, unknown>>(
+    appsScriptUrl,
+    'getPengajuan'
+  );
+  if (!res.ok || !res.raw) return { ok: false, error: res.error };
+  return { ok: true, items: normalizePengajuanList(res.raw) };
+}
+
+export async function fetchStock(
+  appsScriptUrl: string,
+  jenis?: string
+): Promise<{
+  ok: boolean;
+  entries?: OpnameEntry[];
+  error?: string;
+}> {
+  const res = await getFromAppsScript<Record<string, unknown>>(
+    appsScriptUrl,
+    'getStock',
+    jenis ? { jenis } : undefined
+  );
+  if (!res.ok || !res.raw) return { ok: false, error: res.error };
+  return { ok: true, entries: normalizeOpnameEntries(res.raw) };
 }
 
 export async function pullFromAppsScript(
   appsScriptUrl: string
 ): Promise<{ ok: boolean; data?: Partial<AppDataState>; error?: string }> {
-  if (!isValidAppsScriptUrl(appsScriptUrl)) {
+  const targetUrl = getEffectiveUrl(appsScriptUrl);
+  if (!isValidAppsScriptUrl(targetUrl)) {
     return { ok: false, error: 'URL Web App Apps Script belum diisi dengan benar.' };
   }
-  try {
-    const res = await fetch(appsScriptUrl.trim(), { method: 'GET' });
-    const json = await res.json();
-    if (json && json.ok && json.data) {
-      return { ok: true, data: json.data };
-    }
-    return { ok: false, error: json?.error || 'Gagal membaca data Spreadsheet.' };
-  } catch (err) {
+
+  // Panggil semua endpoint GET spesifik secara paralel
+  const [cfgRes, invRes, cekRes, hasilRes, pengRes, stockRes] =
+    await Promise.all([
+      fetchConfig(targetUrl),
+      fetchInventaris(targetUrl),
+      fetchCekKamar(targetUrl),
+      fetchHasilCek(targetUrl),
+      fetchPengajuan(targetUrl),
+      fetchStock(targetUrl),
+    ]);
+
+  const anyOk =
+    cfgRes.ok ||
+    invRes.ok ||
+    cekRes.ok ||
+    hasilRes.ok ||
+    pengRes.ok ||
+    stockRes.ok;
+
+  if (anyOk) {
     return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Tidak dapat menghubungi Apps Script.',
+      ok: true,
+      data: {
+        ...(cfgRes.rooms ? { rooms: cfgRes.rooms } : {}),
+        ...(cfgRes.opnameItems ? { opnameItems: cfgRes.opnameItems } : {}),
+        ...(cfgRes.customColumns || invRes.customColumns
+          ? {
+              customColumns:
+                invRes.customColumns ?? cfgRes.customColumns ?? [],
+            }
+          : {}),
+        ...(invRes.ok ? { inventaris: invRes.items ?? [] } : {}),
+        ...(cekRes.ok ? { roomChecks: cekRes.roomChecks ?? [] } : {}),
+        ...(hasilRes.ok ? { hasilCekData: hasilRes.hasilCekData ?? null } : {}),
+        ...(pengRes.ok ? { pengajuan: pengRes.items ?? [] } : {}),
+        ...(stockRes.ok ? { opnameEntries: stockRes.entries ?? [] } : {}),
+      },
     };
   }
+
+  // Fallback jika Apps Script lama hanya mendukung GET tanpa ?action=
+  const fallback = await getFromAppsScript<Record<string, unknown>>(
+    targetUrl,
+    ''
+  );
+  if (fallback.ok && fallback.raw) {
+    const rawData =
+      fallback.raw.data && typeof fallback.raw.data === 'object'
+        ? (fallback.raw.data as Record<string, unknown>)
+        : fallback.raw;
+    return {
+      ok: true,
+      data: {
+        inventaris: normalizeInventarisList(rawData.inventaris ?? []),
+        customColumns: Array.isArray(rawData.customColumns)
+          ? (rawData.customColumns as CustomColumn[])
+          : [],
+        rooms: Array.isArray(rawData.rooms)
+          ? (rawData.rooms as string[])
+          : [],
+        pengajuan: normalizePengajuanList(rawData.pengajuan ?? []),
+        opnameItems: Array.isArray(rawData.opnameItems)
+          ? (rawData.opnameItems as OpnameItemDef[])
+          : [],
+      },
+    };
+  }
+
+  return {
+    ok: false,
+    error:
+      invRes.error ||
+      cfgRes.error ||
+      fallback.error ||
+      'Tidak dapat menghubungi Apps Script.',
+  };
 }

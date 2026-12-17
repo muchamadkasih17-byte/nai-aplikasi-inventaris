@@ -19,6 +19,7 @@ import { compressImageFile } from '../utils/imageCompress';
 interface PengajuanListProps {
   items: PengajuanItem[];
   isAdmin: boolean;
+  backLabel?: string;
   onBack: () => void;
   onAddNew: () => void;
   onAddColumn: () => void;
@@ -30,6 +31,7 @@ interface PengajuanListProps {
 export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
   items,
   isAdmin,
+  backLabel = 'Kembali ke Menu Utama',
   onBack,
   onAddNew,
   onAddColumn,
@@ -39,6 +41,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
 }) => {
   const [filter, setFilter] = useState<'ALL' | PengajuanStatus>('ALL');
   const [search, setSearch] = useState('');
+  const [uploadingNotaId, setUploadingNotaId] = useState<string | null>(null);
 
   const filtered = items
     .filter((item) => (filter === 'ALL' ? true : item.status === filter))
@@ -52,11 +55,14 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setUploadingNotaId(item.id);
     try {
-      const res = await compressImageFile(file, 960, 0.72);
+      const res = await compressImageFile(file, 800, 0.7, 300);
       await onUploadNota(item, res.dataUrl);
     } catch {
       onValidationError('Foto nota gagal diproses. Tolong pilih file gambar (JPG/PNG) yang benar ya.');
+    } finally {
+      setUploadingNotaId(null);
     }
   };
 
@@ -69,7 +75,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
           className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100"
         >
           <ArrowLeft className="h-5 w-5" />
-          <span>Kembali ke Menu Utama</span>
+          <span>{backLabel}</span>
         </button>
 
         <div className="flex flex-wrap gap-3">
@@ -148,7 +154,9 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
       {filtered.length === 0 ? (
         <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center">
           <p className="text-xl font-bold text-slate-800">
-            Belum ada data pengajuan yang cocok.
+            {items.length === 0
+              ? 'Belum ada data, silakan tambah dulu ya'
+              : 'Belum ada data pengajuan yang cocok.'}
           </p>
           <p className="mt-2 text-base text-slate-600">
             Tekan tombol hijau &ldquo;+ BUAT PENGAJUAN BARU&rdquo; di atas untuk mengajukan pembelian barang.
@@ -187,7 +195,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                   </div>
 
                   {/* Rincian Jumlah & Harga */}
-                  <div className="mt-4 grid grid-cols-3 gap-2.5">
+                  <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                     <div className="rounded-2xl bg-amber-50 p-3">
                       <div className="text-xs font-bold text-amber-900">Jumlah</div>
                       <div className="font-num mt-0.5 text-xl font-extrabold text-slate-900">
@@ -308,16 +316,21 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                     </button>
                   )}
 
-                  {item.status !== 'SELESAI' && (
+                  {item.status === 'ACC' && (
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <label className="flex min-h-[52px] cursor-pointer items-center justify-center gap-2 rounded-2xl bg-amber-300 px-4 py-3 text-center text-sm font-extrabold text-slate-950 hover:bg-amber-400">
                         <Receipt className="h-5 w-5 shrink-0" />
                         <span>
-                          {item.fotoNota ? 'Ganti 03_Foto Nota' : 'Upload 03_Foto Nota'}
+                          {uploadingNotaId === item.id
+                            ? 'SEDANG UPLOAD NOTA...'
+                            : item.fotoNota
+                            ? 'Ganti 03_Foto Nota'
+                            : 'Upload 03_Foto Nota'}
                         </span>
                         <input
                           type="file"
                           accept="image/*"
+                          disabled={uploadingNotaId === item.id}
                           onChange={(e) => handleNotaFile(e, item)}
                           className="hidden"
                         />
@@ -366,6 +379,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
 
 interface PengajuanFormProps {
   customColumns: CustomColumn[];
+  backLabel?: string;
   onBack: () => void;
   onSave: (item: PengajuanItem) => Promise<void>;
   onValidationError: (msg: string) => void;
@@ -373,6 +387,7 @@ interface PengajuanFormProps {
 
 export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
   customColumns,
+  backLabel = 'Kembali ke List Pengajuan',
   onBack,
   onSave,
   onValidationError,
@@ -399,7 +414,7 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const res = await compressImageFile(file, 960, 0.72);
+      const res = await compressImageFile(file, 800, 0.7, 300);
       const infoText = `Foto dikompres: ${res.originalSizeKB} KB -> ${res.compressedSizeKB} KB`;
       if (target === 'barang') {
         setFotoBarang(res.dataUrl);
@@ -455,7 +470,7 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
         className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100"
       >
         <ArrowLeft className="h-5 w-5" />
-        <span>Kembali ke List Pengajuan</span>
+        <span>{backLabel}</span>
       </button>
 
       <form

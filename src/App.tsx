@@ -3,7 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BarChart3,
+  BedDouble,
+  Home,
+  Lock,
+  Package,
+  PackageCheck,
+  Settings,
+  ShieldCheck,
+  ShoppingCart,
+} from 'lucide-react';
 import {
   AppDataState,
   CustomColumn,
@@ -16,8 +27,15 @@ import {
   RoomGICheck,
 } from './types';
 import {
+  fetchCekKamar,
+  fetchConfig,
+  fetchHasilCek,
+  fetchInventaris,
+  fetchPengajuan,
+  fetchStock,
   getInitialState,
   postToAppsScript,
+  pullFromAppsScript,
   saveLocalState,
 } from './services/storageService';
 import { FeedbackBanner, FeedbackMessage } from './components/FeedbackBanner';
@@ -37,9 +55,22 @@ import { SettingsScreen } from './components/SettingsScreen';
 import { AddColumnModal, AddRoomModal } from './components/QuickModals';
 import { AdminPasswordModal } from './components/AdminPasswordModal';
 
+const SCREEN_LABELS: Record<MenuScreen, string> = {
+  home: 'Menu Utama',
+  inventaris: 'Inventaris Total',
+  inventaris_form: 'Form Barang',
+  room_gi: 'Cek Kamar',
+  hasil_cek: 'Hasil Pengecekan',
+  pengajuan: 'List Pengajuan',
+  pengajuan_form: 'Buat Pengajuan',
+  opname: 'Stok Opname',
+  settings: 'Pengaturan',
+};
+
 export default function App() {
   const [state, setState] = useState<AppDataState>(() => getInitialState());
-  const [screen, setScreen] = useState<MenuScreen>('home');
+  const [historyStack, setHistoryStack] = useState<MenuScreen[]>(['home']);
+  const screen = historyStack[historyStack.length - 1];
   const [isAdmin, setIsAdmin] = useState(false); // Default: Mode Staff
   const [showAdminModal, setShowAdminModal] = useState(false);
 
@@ -48,20 +79,290 @@ export default function App() {
   const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
   const [showAddColumnModal, setShowAddColumnModal] = useState(false);
   const [showAddRoomModal, setShowAddRoomModal] = useState(false);
+  const [exitConfirmVisible, setExitConfirmVisible] = useState(false);
+
+  const historyStackRef = useRef<MenuScreen[]>(historyStack);
+  const showAdminModalRef = useRef(showAdminModal);
+  const showAddColumnModalRef = useRef(showAddColumnModal);
+  const showAddRoomModalRef = useRef(showAddRoomModal);
+  const exitArmedRef = useRef(false);
+  const exitTimerRef = useRef<number | null>(null);
+
+  historyStackRef.current = historyStack;
+  showAdminModalRef.current = showAdminModal;
+  showAddColumnModalRef.current = showAddColumnModal;
+  showAddRoomModalRef.current = showAddRoomModal;
 
   useEffect(() => {
     saveLocalState(state);
   }, [state]);
+
+  const applyRemoteData = useCallback((remoteData: Partial<AppDataState>) => {
+    setState((prev) => ({
+      ...prev,
+      inventaris:
+        remoteData.inventaris !== undefined
+          ? remoteData.inventaris
+          : prev.inventaris,
+      customColumns:
+        remoteData.customColumns !== undefined
+          ? remoteData.customColumns
+          : prev.customColumns,
+      rooms: remoteData.rooms !== undefined ? remoteData.rooms : prev.rooms,
+      roomChecks:
+        remoteData.roomChecks !== undefined
+          ? remoteData.roomChecks
+          : prev.roomChecks,
+      hasilCekData:
+        remoteData.hasilCekData !== undefined
+          ? remoteData.hasilCekData
+          : prev.hasilCekData,
+      pengajuan:
+        remoteData.pengajuan !== undefined
+          ? remoteData.pengajuan
+          : prev.pengajuan,
+      opnameItems:
+        remoteData.opnameItems !== undefined
+          ? remoteData.opnameItems
+          : prev.opnameItems,
+      opnameEntries:
+        remoteData.opnameEntries !== undefined
+          ? remoteData.opnameEntries
+          : prev.opnameEntries,
+      lastSyncedAt: new Date().toISOString(),
+    }));
+  }, []);
+
+  // Muat semua data asli dari Google Apps Script saat aplikasi dibuka
+  useEffect(() => {
+    let cancelled = false;
+    pullFromAppsScript(state.appsScriptUrl).then((res) => {
+      if (!cancelled && res.ok && res.data) {
+        applyRemoteData(res.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const syncMenuFromApi = useCallback(
+    async (target: MenuScreen) => {
+      const url = state.appsScriptUrl;
+      if (target === 'home') {
+        const res = await pullFromAppsScript(url);
+        if (res.ok && res.data) applyRemoteData(res.data);
+      } else if (target === 'inventaris') {
+        const res = await fetchInventaris(url);
+        if (res.ok) {
+          applyRemoteData({
+            inventaris: res.items ?? [],
+            ...(res.customColumns ? { customColumns: res.customColumns } : {}),
+          });
+        }
+      } else if (target === 'room_gi') {
+        const [cfg, inv, cek] = await Promise.all([
+          fetchConfig(url),
+          fetchInventaris(url),
+          fetchCekKamar(url),
+        ]);
+        applyRemoteData({
+          ...(cfg.ok && cfg.rooms ? { rooms: cfg.rooms } : {}),
+          ...(inv.ok ? { inventaris: inv.items ?? [] } : {}),
+          ...(cek.ok ? { roomChecks: cek.roomChecks ?? [] } : {}),
+        });
+      } else if (target === 'hasil_cek') {
+        const [hasil, cek] = await Promise.all([
+          fetchHasilCek(url),
+          fetchCekKamar(url),
+        ]);
+        applyRemoteData({
+          ...(hasil.ok ? { hasilCekData: hasil.hasilCekData ?? null } : {}),
+          ...(cek.ok ? { roomChecks: cek.roomChecks ?? [] } : {}),
+        });
+      } else if (target === 'pengajuan') {
+        const res = await fetchPengajuan(url);
+        if (res.ok) {
+          applyRemoteData({ pengajuan: res.items ?? [] });
+        }
+      } else if (target === 'opname') {
+        const [cfg, stockRes] = await Promise.all([
+          fetchConfig(url),
+          fetchStock(url),
+        ]);
+        applyRemoteData({
+          ...(cfg.ok && cfg.opnameItems ? { opnameItems: cfg.opnameItems } : {}),
+          ...(stockRes.ok ? { opnameEntries: stockRes.entries ?? [] } : {}),
+        });
+      }
+    },
+    [applyRemoteData, state.appsScriptUrl]
+  );
+
+  const handleSelectStockItem = useCallback(
+    async (group: OpnameGroup, itemName: string) => {
+      const jenis = `${group} - ${itemName.toUpperCase()}`;
+      const res = await fetchStock(state.appsScriptUrl, jenis);
+      if (res.ok && res.entries && res.entries.length > 0) {
+        setState((prev) => {
+          const others = prev.opnameEntries.filter(
+            (e) =>
+              !(
+                e.group === group &&
+                e.kategori.toLowerCase() === itemName.toLowerCase()
+              )
+          );
+          return {
+            ...prev,
+            opnameEntries: [...others, ...res.entries!],
+          };
+        });
+      }
+    },
+    [state.appsScriptUrl]
+  );
+
+  const goBack = useCallback((fromPopState = false) => {
+    // Jika ada modal yang sedang terbuka, tutup modalnya terlebih dahulu
+    if (showAdminModalRef.current) {
+      setShowAdminModal(false);
+      if (fromPopState) {
+        window.history.pushState({ nawasenaSentinel: true }, '');
+      }
+      return;
+    }
+    if (showAddColumnModalRef.current) {
+      setShowAddColumnModal(false);
+      if (fromPopState) {
+        window.history.pushState({ nawasenaSentinel: true }, '');
+      }
+      return;
+    }
+    if (showAddRoomModalRef.current) {
+      setShowAddRoomModal(false);
+      if (fromPopState) {
+        window.history.pushState({ nawasenaSentinel: true }, '');
+      }
+      return;
+    }
+
+    const stack = historyStackRef.current;
+    if (stack.length > 1) {
+      const current = stack[stack.length - 1];
+      const nextStack = stack.slice(0, -1);
+      if (current === 'inventaris_form') {
+        setEditingInventaris(null);
+      }
+      historyStackRef.current = nextStack;
+      setHistoryStack(nextStack);
+      setFeedback(null);
+      exitArmedRef.current = false;
+      setExitConfirmVisible(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      if (fromPopState) {
+        window.history.pushState({ nawasenaSentinel: true }, '');
+      }
+      return;
+    }
+
+    // Sudah di Menu Utama paling awal: butuh pencet Kembali 2x untuk keluar
+    if (!exitArmedRef.current) {
+      exitArmedRef.current = true;
+      setExitConfirmVisible(true);
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+      exitTimerRef.current = window.setTimeout(() => {
+        exitArmedRef.current = false;
+        setExitConfirmVisible(false);
+      }, 2500);
+
+      window.history.pushState({ nawasenaSentinel: true }, '');
+      return;
+    }
+
+    // Pencetan ke-2 di Menu Utama: izinkan keluar
+    exitArmedRef.current = false;
+    setExitConfirmVisible(false);
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+    }
+    if (fromPopState) {
+      window.history.back();
+    }
+  }, []);
+
+  // Pasang sentinel & dengarkan tombol Kembali HP (popstate)
+  useEffect(() => {
+    const currentState = window.history.state as
+      | { nawasenaGuard?: boolean; nawasenaSentinel?: boolean }
+      | null;
+    if (!currentState?.nawasenaGuard && !currentState?.nawasenaSentinel) {
+      window.history.replaceState({ nawasenaGuard: true }, '');
+      window.history.pushState({ nawasenaSentinel: true }, '');
+    } else if (currentState?.nawasenaGuard) {
+      window.history.pushState({ nawasenaSentinel: true }, '');
+    }
+
+    const handlePopState = () => {
+      goBack(true);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    };
+  }, [goBack]);
 
   const navigate = (next: MenuScreen) => {
     if (!isAdmin && (next === 'settings' || next === 'inventaris_form')) {
       setShowAdminModal(true);
       return;
     }
+
     setFeedback(null);
-    setScreen(next);
+    exitArmedRef.current = false;
+    setExitConfirmVisible(false);
+
+    if (next === 'home') {
+      setEditingInventaris(null);
+      const rootStack: MenuScreen[] = ['home'];
+      historyStackRef.current = rootStack;
+      setHistoryStack(rootStack);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      void syncMenuFromApi('home');
+      return;
+    }
+
+    const currentStack = historyStackRef.current;
+    const currentScreen = currentStack[currentStack.length - 1];
+    if (next !== currentScreen) {
+      const nextStack = [...currentStack, next];
+      historyStackRef.current = nextStack;
+      setHistoryStack(nextStack);
+    }
+
+    if (
+      !(window.history.state as { nawasenaSentinel?: boolean } | null)
+        ?.nawasenaSentinel
+    ) {
+      window.history.pushState({ nawasenaSentinel: true }, '');
+    }
+
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    void syncMenuFromApi(next);
   };
+
+  const prevScreen: MenuScreen =
+    historyStack.length > 1
+      ? historyStack[historyStack.length - 2]
+      : 'home';
+  const backButtonLabel = `Kembali ke ${SCREEN_LABELS[prevScreen]}`;
 
   const showFeedback = (
     type: 'success' | 'error',
@@ -87,7 +388,9 @@ export default function App() {
   const handleExitAdmin = () => {
     setIsAdmin(false);
     if (screen === 'settings' || screen === 'inventaris_form') {
-      setScreen('home');
+      const rootStack: MenuScreen[] = ['home'];
+      historyStackRef.current = rootStack;
+      setHistoryStack(rootStack);
     }
     showFeedback(
       'success',
@@ -108,13 +411,21 @@ export default function App() {
     });
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'save_inventaris',
+      action: 'addBarangBaru',
       item,
+      ...item,
       customColumns: state.customColumns,
     });
 
     setEditingInventaris(null);
-    setScreen('inventaris');
+    setHistoryStack((prev) => {
+      const base =
+        prev[prev.length - 1] === 'inventaris_form' ? prev.slice(0, -1) : prev;
+      const nextStack: MenuScreen[] =
+        base[base.length - 1] === 'inventaris' ? base : [...base, 'inventaris'];
+      historyStackRef.current = nextStack;
+      return nextStack;
+    });
     showFeedback(
       'success',
       'BERHASIL DISIMPAN',
@@ -122,6 +433,7 @@ export default function App() {
         ? `Barang "${item.namaBarang}" sudah tersimpan dan masuk ke Google Spreadsheet.`
         : `Barang "${item.namaBarang}" sudah tersimpan di aplikasi.`
     );
+    void syncMenuFromApi('inventaris');
   };
 
   const handleDeleteInventaris = async (item: InventarisItem) => {
@@ -132,7 +444,7 @@ export default function App() {
     }));
 
     await postToAppsScript(state.appsScriptUrl, {
-      action: 'delete_inventaris',
+      action: 'deleteBarang',
       namaBarang: item.namaBarang,
       nomor: item.nomor,
     });
@@ -162,8 +474,10 @@ export default function App() {
     setShowAddColumnModal(false);
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'add_custom_column',
+      action: 'addKolomBaru',
       column: col,
+      label: col.label,
+      target: col.target,
     });
 
     showFeedback(
@@ -192,8 +506,9 @@ export default function App() {
     setShowAddRoomModal(false);
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'add_room',
+      action: 'addRuanganBaru',
       roomName,
+      namaRuangan: roomName,
     });
 
     showFeedback(
@@ -213,8 +528,9 @@ export default function App() {
     }));
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'save_room_gi',
+      action: 'addCekKamar',
       check,
+      ...check,
     });
 
     showFeedback(
@@ -224,13 +540,19 @@ export default function App() {
         ? `Hasil cek ${check.kamar} sudah masuk ke Spreadsheet & Menu Hasil Pengecekan.`
         : `Hasil cek ${check.kamar} sudah tersimpan dan otomatis masuk ke Hasil Pengecekan.`
     );
+    void syncMenuFromApi('hasil_cek');
   };
 
   // --- MENU 4: PENGAJUAN ---
   const handleSavePengajuan = async (item: PengajuanItem) => {
+    const { fotoBarang, fotoShopee, fotoNota, ...metaWithoutPhotos } = item;
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'save_pengajuan',
-      item,
+      action: 'addPengajuan',
+      item: metaWithoutPhotos,
+      ...metaWithoutPhotos,
+      fotoBarangBase64: fotoBarang,
+      fotoShopeeBase64: fotoShopee,
+      fotoNotaBase64: fotoNota,
       customColumns: state.customColumns,
     });
 
@@ -258,14 +580,22 @@ export default function App() {
       pengajuan: [savedItem, ...prev.pengajuan],
     }));
 
-    setScreen('pengajuan');
+    setHistoryStack((prev) => {
+      const base =
+        prev[prev.length - 1] === 'pengajuan_form' ? prev.slice(0, -1) : prev;
+      const nextStack: MenuScreen[] =
+        base[base.length - 1] === 'pengajuan' ? base : [...base, 'pengajuan'];
+      historyStackRef.current = nextStack;
+      return nextStack;
+    });
     showFeedback(
       'success',
       'BERHASIL DISIMPAN',
       syncRes.synced
-        ? `Pengajuan "${item.namaBarang}" & foto 01_Barang / 02_Shopee sudah tersimpan urut di Drive.`
-        : `Pengajuan "${item.namaBarang}" tersimpan. Nanti setelah ACC, unggah Foto Nota (03_Nota) ya.`
+        ? `Pengajuan "${item.namaBarang}" & foto 01_BARANG / 02_SHOPEE sudah tersimpan urut di Drive.`
+        : `Pengajuan "${item.namaBarang}" tersimpan. Nanti setelah ACC, unggah Foto Nota (03_NOTA) ya.`
     );
+    void syncMenuFromApi('pengajuan');
   };
 
   const handleUpdatePengajuanStatus = async (
@@ -280,7 +610,8 @@ export default function App() {
     }));
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'update_pengajuan_status',
+      action: 'updateStatusPengajuan',
+      id: item.id,
       namaBarang: item.namaBarang,
       tanggal: item.tanggal,
       status: nextStatus,
@@ -300,9 +631,11 @@ export default function App() {
     fotoNotaDataUrl: string
   ) => {
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'upload_nota',
+      action: 'uploadNota',
+      id: item.id,
       namaBarang: item.namaBarang,
       tanggal: item.tanggal,
+      fotoNotaBase64: fotoNotaDataUrl,
       fotoNota: fotoNotaDataUrl,
       status: 'SELESAI',
     });
@@ -325,8 +658,8 @@ export default function App() {
       'success',
       'FOTO NOTA BERHASIL DISIMPAN',
       syncRes.synced
-        ? `03_Nota untuk "${item.namaBarang}" sudah tersimpan urut di Drive dan status menjadi SELESAI.`
-        : `03_Nota untuk "${item.namaBarang}" sudah tersimpan dan status menjadi SELESAI.`
+        ? `03_NOTA untuk "${item.namaBarang}" sudah tersimpan urut di Drive dan status menjadi SELESAI.`
+        : `03_NOTA untuk "${item.namaBarang}" sudah tersimpan dan status menjadi SELESAI.`
     );
   };
 
@@ -338,9 +671,10 @@ export default function App() {
     }));
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'add_opname_item',
+      action: 'addJenisStock',
       group,
       name,
+      jenis: `${group} - ${name.toUpperCase()}`,
     });
 
     showFeedback(
@@ -359,8 +693,10 @@ export default function App() {
     }));
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'save_opname',
+      action: 'addStock',
       entry,
+      ...entry,
+      jenis: `${entry.group} - ${entry.kategori.toUpperCase()}`,
     });
 
     showFeedback(
@@ -387,134 +723,223 @@ export default function App() {
   };
 
   const handlePullData = (remoteData: Partial<AppDataState>) => {
-    setState((prev) => ({
-      ...prev,
-      inventaris:
-        remoteData.inventaris && remoteData.inventaris.length > 0
-          ? remoteData.inventaris
-          : prev.inventaris,
-      customColumns: remoteData.customColumns ?? prev.customColumns,
-      rooms:
-        remoteData.rooms && remoteData.rooms.length > 0
-          ? remoteData.rooms
-          : prev.rooms,
-      pengajuan:
-        remoteData.pengajuan && remoteData.pengajuan.length > 0
-          ? remoteData.pengajuan
-          : prev.pengajuan,
-      opnameItems:
-        remoteData.opnameItems && remoteData.opnameItems.length > 0
-          ? remoteData.opnameItems
-          : prev.opnameItems,
-      lastSyncedAt: new Date().toISOString(),
-    }));
+    applyRemoteData(remoteData);
   };
 
   const isMenuActive = (target: MenuScreen[]) => target.includes(screen);
 
+  const sidebarMenus: Array<{
+    label: string;
+    screen: MenuScreen;
+    match: MenuScreen[];
+    icon: typeof Home;
+  }> = [
+    { label: 'Menu Utama', screen: 'home', match: ['home'], icon: Home },
+    {
+      label: '1. Inventaris Total',
+      screen: 'inventaris',
+      match: ['inventaris', 'inventaris_form'],
+      icon: Package,
+    },
+    {
+      label: '2. Cek Kamar / GI',
+      screen: 'room_gi',
+      match: ['room_gi'],
+      icon: BedDouble,
+    },
+    {
+      label: '3. Hasil Pengecekan',
+      screen: 'hasil_cek',
+      match: ['hasil_cek'],
+      icon: BarChart3,
+    },
+    {
+      label: '4. List Pengajuan',
+      screen: 'pengajuan',
+      match: ['pengajuan', 'pengajuan_form'],
+      icon: ShoppingCart,
+    },
+    {
+      label: '5. Stok Opname',
+      screen: 'opname',
+      match: ['opname'],
+      icon: PackageCheck,
+    },
+  ];
+
+  const mobileBottomMenus: Array<{
+    label: string;
+    screen: MenuScreen;
+    match: MenuScreen[];
+    icon: typeof Package;
+  }> = [
+    {
+      label: 'Inventaris',
+      screen: 'inventaris',
+      match: ['inventaris', 'inventaris_form'],
+      icon: Package,
+    },
+    {
+      label: 'Cek Kamar',
+      screen: 'room_gi',
+      match: ['room_gi'],
+      icon: BedDouble,
+    },
+    {
+      label: 'Hasil Cek',
+      screen: 'hasil_cek',
+      match: ['hasil_cek'],
+      icon: BarChart3,
+    },
+    {
+      label: 'Pengajuan',
+      screen: 'pengajuan',
+      match: ['pengajuan', 'pengajuan_form'],
+      icon: ShoppingCart,
+    },
+    {
+      label: 'Opname',
+      screen: 'opname',
+      match: ['opname'],
+      icon: PackageCheck,
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#F6F8FA] text-slate-900">
-      {/* Top Bar: 3 zona bersih */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6">
+    <div className="min-h-screen bg-[#F6F8FA] text-slate-900 md:flex">
+      {/* SIDEBAR LAPTOP (LAYAR BESAR): Tetap di kiri + logo kecil di atas nama */}
+      <aside
+        aria-label="Sidebar Navigasi Laptop"
+        className="hidden md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col md:justify-between md:border-r md:border-slate-200 md:bg-white lg:w-72"
+      >
+        <div className="flex flex-col gap-6 overflow-y-auto p-5">
           <button
             type="button"
             onClick={() => navigate('home')}
-            className="text-left text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 sm:text-xl"
+            className="flex flex-col items-start text-left"
           >
-            Sistem Aset Nawasena
+            <img
+              src="/assets/logo-nawasena.png"
+              alt="Logo Yayasan Nawasena Arsa Indonesia"
+              className="mb-2.5 h-12 w-auto object-contain"
+            />
+            <span className="text-lg font-extrabold tracking-tight text-slate-900">
+              Sistem Aset Nawasena
+            </span>
+            <span className="text-xs font-semibold text-slate-500">
+              Yayasan Nawasena Arsa Indonesia
+            </span>
           </button>
 
-          <nav
-            aria-label="Navigasi Utama"
-            className="hidden items-center gap-6 text-sm font-semibold text-slate-600 md:flex"
-          >
-            <button
-              type="button"
-              onClick={() => navigate('inventaris')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-950 ${
-                isMenuActive(['inventaris', 'inventaris_form'])
-                  ? 'text-blue-700 underline decoration-2 underline-offset-8'
-                  : ''
-              }`}
-            >
-              Inventaris
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('room_gi')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-950 ${
-                isMenuActive(['room_gi'])
-                  ? 'text-blue-700 underline decoration-2 underline-offset-8'
-                  : ''
-              }`}
-            >
-              Cek Kamar
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('hasil_cek')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-950 ${
-                isMenuActive(['hasil_cek'])
-                  ? 'text-blue-700 underline decoration-2 underline-offset-8'
-                  : ''
-              }`}
-            >
-              Hasil Cek
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('pengajuan')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-950 ${
-                isMenuActive(['pengajuan', 'pengajuan_form'])
-                  ? 'text-blue-700 underline decoration-2 underline-offset-8'
-                  : ''
-              }`}
-            >
-              Pengajuan
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('opname')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-slate-950 ${
-                isMenuActive(['opname'])
-                  ? 'text-blue-700 underline decoration-2 underline-offset-8'
-                  : ''
-              }`}
-            >
-              Opname
-            </button>
-          </nav>
+          <nav aria-label="Navigasi Utama Laptop" className="space-y-1.5">
+            {sidebarMenus.map((item) => {
+              const Icon = item.icon;
+              const active = isMenuActive(item.match);
+              return (
+                <button
+                  key={item.screen}
+                  type="button"
+                  onClick={() => navigate(item.screen)}
+                  className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-colors ${
+                    active
+                      ? 'bg-[#1A5276] text-white shadow-sm'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                  }`}
+                >
+                  <Icon className="h-5 w-5 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
 
-          {/* Zone 3: Tombol Ganti Mode Staff / Admin */}
-          <div className="shrink-0">
-            {isAdmin ? (
+            {isAdmin && (
               <button
                 type="button"
-                onClick={handleExitAdmin}
-                className="min-h-[42px] rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                onClick={() => navigate('settings')}
+                className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-colors ${
+                  isMenuActive(['settings'])
+                    ? 'bg-[#1A5276] text-white shadow-sm'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                }`}
               >
-                Mode Admin · Keluar
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowAdminModal(true)}
-                className="min-h-[42px] rounded-xl bg-[#1A5276] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-blue-900 whitespace-nowrap shrink-0"
-              >
-                Mode Staff · Masuk Admin
+                <Settings className="h-5 w-5 shrink-0" />
+                <span className="truncate">Pengaturan Sheet</span>
               </button>
             )}
-          </div>
+          </nav>
         </div>
-      </header>
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-        <FeedbackBanner
-          feedback={feedback}
-          onClose={() => setFeedback(null)}
-        />
+        <div className="border-t border-slate-200 p-4">
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={handleExitAdmin}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-emerald-700"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              <span>Mode Admin · Keluar</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowAdminModal(true)}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1A5276] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-blue-900"
+            >
+              <Lock className="h-4 w-4 shrink-0" />
+              <span>Mode Staff · Masuk Admin</span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* KOLOM KONTEN UTAMA */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* HEADER HP (LAYAR KECIL): Logo kecil di kiri atas + tombol mode di kanan */}
+        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm md:hidden">
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <button
+              type="button"
+              onClick={() => navigate('home')}
+              className="flex min-w-0 items-center gap-2.5 text-left"
+            >
+              <img
+                src="/assets/logo-nawasena.png"
+                alt="Logo Nawasena"
+                className="h-9 w-auto shrink-0 object-contain"
+              />
+              <span className="truncate text-base font-extrabold tracking-tight text-slate-900">
+                Sistem Aset Nawasena
+              </span>
+            </button>
+
+            <div className="shrink-0">
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={handleExitAdmin}
+                  className="min-h-[40px] rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap"
+                >
+                  Admin · Keluar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowAdminModal(true)}
+                  className="min-h-[40px] rounded-xl bg-[#1A5276] px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-blue-900 whitespace-nowrap"
+                >
+                  Mode Admin
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content */}
+        <main className="mx-auto w-full max-w-6xl px-4 pt-5 pb-28 sm:px-6 md:py-8 md:pb-12">
+          <FeedbackBanner
+            feedback={feedback}
+            onClose={() => setFeedback(null)}
+          />
 
         {screen === 'home' && (
           <HomeScreen
@@ -536,8 +961,10 @@ export default function App() {
           <InventarisListScreen
             items={state.inventaris}
             customColumns={state.customColumns}
+            rooms={state.rooms}
             isAdmin={isAdmin}
-            onBack={() => navigate('home')}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
             onAddNew={() => {
               if (!isAdmin) return;
               setEditingInventaris(null);
@@ -562,10 +989,9 @@ export default function App() {
                 : 1
             }
             customColumns={state.customColumns}
-            onBack={() => {
-              setEditingInventaris(null);
-              navigate('inventaris');
-            }}
+            rooms={state.rooms}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
             onSave={handleSaveInventaris}
             onValidationError={(msg) => showFeedback('error', msg)}
           />
@@ -577,7 +1003,8 @@ export default function App() {
             inventaris={state.inventaris}
             roomChecks={state.roomChecks}
             isAdmin={isAdmin}
-            onBack={() => navigate('home')}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
             onAddRoom={() => isAdmin && setShowAddRoomModal(true)}
             onSaveCheck={handleSaveRoomGI}
             onValidationError={(msg) => showFeedback('error', msg)}
@@ -589,7 +1016,9 @@ export default function App() {
             rooms={state.rooms}
             inventaris={state.inventaris}
             roomChecks={state.roomChecks}
-            onBack={() => navigate('home')}
+            hasilCekData={state.hasilCekData}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
           />
         )}
 
@@ -597,7 +1026,8 @@ export default function App() {
           <PengajuanListScreen
             items={state.pengajuan}
             isAdmin={isAdmin}
-            onBack={() => navigate('home')}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
             onAddNew={() => navigate('pengajuan_form')}
             onAddColumn={() => isAdmin && setShowAddColumnModal(true)}
             onUpdateStatus={handleUpdatePengajuanStatus}
@@ -609,7 +1039,8 @@ export default function App() {
         {screen === 'pengajuan_form' && (
           <PengajuanFormScreen
             customColumns={state.customColumns}
-            onBack={() => navigate('pengajuan')}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
             onSave={handleSavePengajuan}
             onValidationError={(msg) => showFeedback('error', msg)}
           />
@@ -619,7 +1050,9 @@ export default function App() {
           <OpnameScreen
             opnameItems={state.opnameItems}
             entries={state.opnameEntries}
-            onBack={() => navigate('home')}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
+            onSelectStockItem={handleSelectStockItem}
             onAddOpnameItem={handleAddOpnameItem}
             onSaveEntry={handleSaveOpname}
             onValidationError={(msg) => showFeedback('error', msg)}
@@ -629,13 +1062,55 @@ export default function App() {
         {screen === 'settings' && isAdmin && (
           <SettingsScreen
             state={state}
-            onBack={() => navigate('home')}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
             onSaveConfig={handleSaveConfig}
             onPullData={handlePullData}
             onShowFeedback={showFeedback}
           />
         )}
-      </main>
+        </main>
+      </div>
+
+      {/* MENU BAWAH HP (LAYAR KECIL): 5 tombol besar di bawah */}
+      <nav
+        aria-label="Navigasi Cepat HP 5 Menu"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-1.5 py-1.5 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.08)] md:hidden"
+      >
+        <div className="grid grid-cols-5 gap-1">
+          {mobileBottomMenus.map((item) => {
+            const Icon = item.icon;
+            const active = isMenuActive(item.match);
+            return (
+              <button
+                key={item.screen}
+                type="button"
+                onClick={() => navigate(item.screen)}
+                className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-center transition-colors ${
+                  active
+                    ? 'bg-[#1A5276] text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="h-5 w-5 shrink-0" strokeWidth={2.25} />
+                <span className="text-[11px] font-extrabold leading-none">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {exitConfirmVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-pop-in fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-slate-700 bg-slate-900 px-5 py-3 text-center text-sm font-bold text-white shadow-xl sm:text-base md:bottom-5"
+        >
+          Tekan Kembali sekali lagi untuk keluar
+        </div>
+      )}
 
       <AdminPasswordModal
         isOpen={showAdminModal}

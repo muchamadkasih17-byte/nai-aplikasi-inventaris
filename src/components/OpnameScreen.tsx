@@ -13,7 +13,9 @@ import { todayISO } from '../services/storageService';
 interface OpnameScreenProps {
   opnameItems: OpnameItemDef[];
   entries: OpnameEntry[];
+  backLabel?: string;
   onBack: () => void;
+  onSelectStockItem?: (group: OpnameGroup, itemName: string) => void;
   onAddOpnameItem: (group: OpnameGroup, name: string) => Promise<void>;
   onSaveEntry: (entry: OpnameEntry) => Promise<void>;
   onValidationError: (msg: string) => void;
@@ -22,7 +24,9 @@ interface OpnameScreenProps {
 export const OpnameScreen: React.FC<OpnameScreenProps> = ({
   opnameItems,
   entries,
+  backLabel = 'Kembali ke Menu Utama',
   onBack,
+  onSelectStockItem,
   onAddOpnameItem,
   onSaveEntry,
   onValidationError,
@@ -41,15 +45,23 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
   );
 
   const [selectedItem, setSelectedItem] = useState(
-    itemsInGroup[0]?.name || 'Sabun Mandi'
+    itemsInGroup[0]?.name || ''
   );
 
   useEffect(() => {
     const allInGroup = opnameItems.filter((it) => it.group === group);
     if (allInGroup.length > 0 && !allInGroup.some((i) => i.name === selectedItem)) {
       setSelectedItem(allInGroup[0].name);
+    } else if (allInGroup.length === 0 && selectedItem !== '') {
+      setSelectedItem('');
     }
   }, [group, opnameItems, selectedItem]);
+
+  useEffect(() => {
+    if (selectedItem && onSelectStockItem) {
+      onSelectStockItem(group, selectedItem);
+    }
+  }, [group, selectedItem, onSelectStockItem]);
 
   const [tanggal, setTanggal] = useState(todayISO());
   const [namaPJ, setNamaPJ] = useState('');
@@ -78,6 +90,10 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedItem) {
+      onValidationError('Belum ada jenis barang opname yang dipilih, silakan tambah dulu ya.');
+      return;
+    }
     if (!namaPJ.trim()) {
       onValidationError('Nama PJ belum diisi, tolong diisi dulu ya.');
       return;
@@ -139,7 +155,7 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
           className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100"
         >
           <ArrowLeft className="h-5 w-5" />
-          <span>Kembali ke Menu Utama</span>
+          <span>{backLabel}</span>
         </button>
 
         <button
@@ -204,36 +220,42 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
         </div>
 
         {/* Pilihan Barang dalam Kategori */}
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          {itemsInGroup.map((it) => {
-            const list = entries.filter(
-              (e) => e.group === group && e.kategori === it.name
-            );
-            const sisa = list.length > 0 ? list[list.length - 1].totalKeseluruhan : 0;
-            const active = selectedItem === it.name;
-            return (
-              <button
-                key={it.name}
-                type="button"
-                onClick={() => setSelectedItem(it.name)}
-                className={`flex min-h-[72px] flex-col items-start justify-between rounded-2xl border-2 p-3.5 text-left transition-colors ${
-                  active
-                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-emerald-400'
-                }`}
-              >
-                <span className="text-sm font-extrabold">{it.name}</span>
-                <span
-                  className={`font-num text-sm font-extrabold ${
-                    active ? 'text-emerald-100' : 'text-emerald-700'
+        {itemsInGroup.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-base font-bold text-slate-700">
+            Belum ada data, silakan tambah dulu ya
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {itemsInGroup.map((it) => {
+              const list = entries.filter(
+                (e) => e.group === group && e.kategori === it.name
+              );
+              const sisa = list.length > 0 ? list[list.length - 1].totalKeseluruhan : 0;
+              const active = selectedItem === it.name;
+              return (
+                <button
+                  key={it.name}
+                  type="button"
+                  onClick={() => setSelectedItem(it.name)}
+                  className={`flex min-h-[72px] flex-col items-start justify-between rounded-2xl border-2 p-3.5 text-left transition-colors ${
+                    active
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-emerald-400'
                   }`}
                 >
-                  Sisa: {sisa}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  <span className="text-sm font-extrabold">{it.name}</span>
+                  <span
+                    className={`font-num text-sm font-extrabold ${
+                      active ? 'text-emerald-100' : 'text-emerald-700'
+                    }`}
+                  >
+                    Sisa: {sisa}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* ANGKA BESAR SISA STOCK HIJAU */}
