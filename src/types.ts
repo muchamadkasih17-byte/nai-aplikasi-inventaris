@@ -7,6 +7,7 @@ export type MenuScreen =
   | 'pengajuan'
   | 'pengajuan_form'
   | 'opname'
+  | 'data_transfer'
   | 'settings';
 
 export interface CustomColumn {

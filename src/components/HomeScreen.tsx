@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   BarChart3,
   BedDouble,
   ClipboardList,
@@ -19,6 +20,7 @@ interface HomeScreenProps {
   state: AppDataState;
   isAdmin: boolean;
   onNavigate: (screen: MenuScreen) => void;
+  onOpenDataTransfer: () => void;
   onRequestAdmin: () => void;
   onQuickAddBarang: () => void;
   onQuickAddKolom: () => void;
@@ -31,6 +33,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   state,
   isAdmin,
   onNavigate,
+  onOpenDataTransfer,
   onRequestAdmin,
   onQuickAddBarang,
   onQuickAddKolom,
@@ -143,32 +146,43 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </p>
           </div>
 
-          {/* Tombol Pasang Link Google Sheet HANYA muncul di Mode Admin */}
-          {isAdmin ? (
+          {/* Tombol Pasang Link Google Sheet (Admin) & Tarik / Data Keluar */}
+          <div className="flex flex-wrap gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate('settings')}
-              className={`inline-flex min-h-[52px] shrink-0 items-center gap-2.5 rounded-2xl px-5 py-3 text-base font-bold transition-colors whitespace-nowrap ${
-                isConnected
-                  ? 'bg-emerald-500 text-white hover:bg-emerald-600'
-                  : 'bg-amber-300 text-slate-950 hover:bg-amber-400'
-              }`}
+              onClick={onOpenDataTransfer}
+              className="inline-flex min-h-[52px] shrink-0 items-center gap-2 rounded-2xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-white/25 whitespace-nowrap sm:text-base"
             >
-              <Settings className="h-5 w-5 shrink-0" />
-              <span>
-                {isConnected ? 'Terhubung ke Google Sheet' : 'Pasang Link Google Sheet'}
-              </span>
+              <ArrowLeftRight className="h-5 w-5 shrink-0" />
+              <span>{isAdmin ? 'Tarik / Data Keluar' : 'Ekspor Data Keluar'}</span>
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onRequestAdmin}
-              className="inline-flex min-h-[52px] shrink-0 items-center gap-2.5 rounded-2xl bg-white/15 px-5 py-3 text-base font-bold text-white transition-colors hover:bg-white/25 whitespace-nowrap"
-            >
-              <Lock className="h-5 w-5 shrink-0" />
-              <span>Masuk Mode Admin</span>
-            </button>
-          )}
+
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className={`inline-flex min-h-[52px] shrink-0 items-center gap-2.5 rounded-2xl px-5 py-3 text-base font-bold transition-colors whitespace-nowrap ${
+                  isConnected
+                    ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                    : 'bg-amber-300 text-slate-950 hover:bg-amber-400'
+                }`}
+              >
+                <Settings className="h-5 w-5 shrink-0" />
+                <span>
+                  {isConnected ? 'Terhubung ke Google Sheet' : 'Pasang Link Google Sheet'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onRequestAdmin}
+                className="inline-flex min-h-[52px] shrink-0 items-center gap-2.5 rounded-2xl bg-white/15 px-5 py-3 text-base font-bold text-white transition-colors hover:bg-white/25 whitespace-nowrap"
+              >
+                <Lock className="h-5 w-5 shrink-0" />
+                <span>Masuk Mode Admin</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 3 Angka Ringkasan */}

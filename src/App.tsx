@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   BarChart3,
   BedDouble,
   Home,
@@ -52,8 +53,10 @@ import {
 } from './components/PengajuanScreen';
 import { OpnameScreen } from './components/OpnameScreen';
 import { SettingsScreen } from './components/SettingsScreen';
+import { DataTransferScreen } from './components/DataTransferScreen';
 import { AddColumnModal, AddRoomModal } from './components/QuickModals';
 import { AdminPasswordModal } from './components/AdminPasswordModal';
+import { ParsedExternalPayload } from './utils/dataTransfer';
 
 const SCREEN_LABELS: Record<MenuScreen, string> = {
   home: 'Menu Utama',
@@ -64,6 +67,7 @@ const SCREEN_LABELS: Record<MenuScreen, string> = {
   pengajuan: 'List Pengajuan',
   pengajuan_form: 'Buat Pengajuan',
   opname: 'Stok Opname',
+  data_transfer: 'Tarik & Data Keluar',
   settings: 'Pengaturan',
 };
 
@@ -133,16 +137,35 @@ export default function App() {
     }));
   }, []);
 
-  // Muat semua data asli dari Google Apps Script saat aplikasi dibuka
+  // Muat semua data asli dari Google Apps Script saat aplikasi dibuka & saat kembali ke tab
   useEffect(() => {
     let cancelled = false;
+    let lastAutoSync = Date.now();
+
     pullFromAppsScript(state.appsScriptUrl).then((res) => {
       if (!cancelled && res.ok && res.data) {
         applyRemoteData(res.data);
       }
     });
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastAutoSync < 15000) return;
+      lastAutoSync = now;
+      pullFromAppsScript(state.appsScriptUrl).then((res) => {
+        if (!cancelled && res.ok && res.data) {
+          applyRemoteData(res.data);
+        }
+      });
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -726,6 +749,126 @@ export default function App() {
     applyRemoteData(remoteData);
   };
 
+  // --- TARIK DATA DARI LUAR (KHUSUS ADMIN) & DATA KELUAR ---
+  const handleApplyImportedData = async (
+    payload: ParsedExternalPayload,
+    replaceMode: 'merge' | 'replace'
+  ) => {
+    if (!isAdmin) {
+      setShowAdminModal(true);
+      return;
+    }
+    setState((prev) => {
+      const mergeInventaris = (): InventarisItem[] => {
+        if (payload.inventaris.length === 0) return prev.inventaris;
+        if (replaceMode === 'replace') return payload.inventaris;
+        const map = new Map(
+          prev.inventaris.map((i) => [i.namaBarang.toLowerCase(), i])
+        );
+        payload.inventaris.forEach((incoming) => {
+          map.set(incoming.namaBarang.toLowerCase(), incoming);
+        });
+        return Array.from(map.values()).map((it, idx) => ({
+          ...it,
+          nomor: it.nomor || idx + 1,
+        }));
+      };
+
+      const mergePengajuan = (): PengajuanItem[] => {
+        if (payload.pengajuan.length === 0) return prev.pengajuan;
+        if (replaceMode === 'replace') return payload.pengajuan;
+        const existingIds = new Set(prev.pengajuan.map((p) => p.id));
+        const fresh = payload.pengajuan.filter((p) => !existingIds.has(p.id));
+        return [...fresh, ...prev.pengajuan];
+      };
+
+      const mergeOpname = (): OpnameEntry[] => {
+        if (payload.opnameEntries.length === 0) return prev.opnameEntries;
+        if (replaceMode === 'replace') return payload.opnameEntries;
+        return [...prev.opnameEntries, ...payload.opnameEntries];
+      };
+
+      const mergeRooms = (): string[] => {
+        if (payload.rooms.length === 0) return prev.rooms;
+        if (replaceMode === 'replace') return payload.rooms;
+        return Array.from(new Set([...prev.rooms, ...payload.rooms]));
+      };
+
+      const mergeRoomChecks = (): RoomGICheck[] => {
+        if (payload.roomChecks.length === 0) return prev.roomChecks;
+        if (replaceMode === 'replace') return payload.roomChecks;
+        return [...payload.roomChecks, ...prev.roomChecks];
+      };
+
+      return {
+        ...prev,
+        inventaris: mergeInventaris(),
+        pengajuan: mergePengajuan(),
+        opnameEntries: mergeOpname(),
+        rooms: mergeRooms(),
+        roomChecks: mergeRoomChecks(),
+        lastSyncedAt: new Date().toISOString(),
+      };
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'importDataBatch',
+      inventaris: payload.inventaris,
+      pengajuan: payload.pengajuan,
+      opnameEntries: payload.opnameEntries,
+      customColumns: state.customColumns,
+    });
+
+    const total =
+      payload.inventaris.length +
+      payload.pengajuan.length +
+      payload.opnameEntries.length +
+      payload.roomChecks.length;
+
+    showFeedback(
+      'success',
+      'DATA BERHASIL DIMASUKKAN',
+      syncRes.synced
+        ? `${total} baris data dari "${payload.sourceLabel}" sudah masuk ke aplikasi & Google Spreadsheet.`
+        : `${total} baris data dari "${payload.sourceLabel}" sudah masuk dan tersimpan di aplikasi.`
+    );
+  };
+
+  const handleRecordBarangKeluar = async (
+    item: InventarisItem,
+    qtyOut: number,
+    tanggalKeluar: string
+  ) => {
+    const updatedItem: InventarisItem = {
+      ...item,
+      stock: Math.max(0, Number(item.stock || 0) - qtyOut),
+      qtyOut: Number(item.qtyOut || 0) + qtyOut,
+      tanggalKeluar,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      inventaris: prev.inventaris.map((i) =>
+        i.id === item.id ? updatedItem : i
+      ),
+    }));
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'addBarangBaru',
+      item: updatedItem,
+      ...updatedItem,
+      customColumns: state.customColumns,
+    });
+
+    showFeedback(
+      'success',
+      'DATA BARANG KELUAR TERSIMPAN',
+      syncRes.synced
+        ? `${qtyOut} unit "${item.namaBarang}" dicatat keluar (${tanggalKeluar}) dan disinkronkan ke Spreadsheet.`
+        : `${qtyOut} unit "${item.namaBarang}" dicatat keluar (${tanggalKeluar}).`
+    );
+  };
+
   const isMenuActive = (target: MenuScreen[]) => target.includes(screen);
 
   const sidebarMenus: Array<{
@@ -852,6 +995,21 @@ export default function App() {
               );
             })}
 
+            <button
+              type="button"
+              onClick={() => navigate('data_transfer')}
+              className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-colors ${
+                isMenuActive(['data_transfer'])
+                  ? 'bg-[#1A5276] text-white shadow-sm'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+              }`}
+            >
+              <ArrowLeftRight className="h-5 w-5 shrink-0" />
+              <span className="truncate">
+                {isAdmin ? 'Tarik & Data Keluar' : 'Ekspor Data Keluar'}
+              </span>
+            </button>
+
             {isAdmin && (
               <button
                 type="button"
@@ -946,6 +1104,7 @@ export default function App() {
             state={state}
             isAdmin={isAdmin}
             onNavigate={navigate}
+            onOpenDataTransfer={() => navigate('data_transfer')}
             onRequestAdmin={() => setShowAdminModal(true)}
             onQuickAddBarang={() => {
               if (!isAdmin) return;
@@ -1056,6 +1215,19 @@ export default function App() {
             onAddOpnameItem={handleAddOpnameItem}
             onSaveEntry={handleSaveOpname}
             onValidationError={(msg) => showFeedback('error', msg)}
+          />
+        )}
+
+        {screen === 'data_transfer' && (
+          <DataTransferScreen
+            state={state}
+            isAdmin={isAdmin}
+            backLabel={backButtonLabel}
+            onBack={() => goBack(false)}
+            onRequestAdmin={() => setShowAdminModal(true)}
+            onApplyImportedData={handleApplyImportedData}
+            onRecordBarangKeluar={handleRecordBarangKeluar}
+            onShowFeedback={showFeedback}
           />
         )}
 
