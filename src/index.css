@@ -4,12 +4,24 @@
   :root {
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Yayasan Nawasena Arsa Indonesia (NAI) Brand Tokens */
+    --nai-plum: #661278;
+    --nai-plum-dark: #4B0A59;
+    --nai-plum-soft: #F7EFFA;
+    --nai-lime: #78B81E;
+    --nai-lime-deep: #588F0D;
+    --nai-lime-soft: #F1F8E5;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #F6F8FA;
-    color: #0F172A;
+    background-color: #F8F7FA;
+    background-image:
+      radial-gradient(circle at 8% 0%, rgba(120, 184, 30, 0.10) 0%, transparent 40%),
+      radial-gradient(circle at 92% 4%, rgba(102, 18, 120, 0.08) 0%, transparent 42%);
+    background-attachment: fixed;
+    color: #14111D;
     font-size: 16px;
     line-height: 1.5;
   }

@@ -24,6 +24,7 @@ import {
   PengajuanItem,
   PengajuanStatus,
   RoomGICheck,
+  StaffFeatureConfig,
 } from './types';
 import {
   AdminAuthConfig,
@@ -39,6 +40,7 @@ import {
   loadDailyOpnameSession,
   loadInventarisDrafts,
   loadPengajuanDrafts,
+  loadStaffFeatureConfig,
   postToAppsScript,
   pullFromAppsScript,
   saveAdminAuthConfig,
@@ -47,6 +49,7 @@ import {
   saveInventarisDrafts,
   saveLocalState,
   savePengajuanDrafts,
+  saveStaffFeatureConfig,
   todayISO,
 } from './services/storageService';
 import { FeedbackBanner, FeedbackMessage } from './components/FeedbackBanner';
@@ -93,7 +96,11 @@ export default function App() {
   const [adminAuth, setAdminAuth] = useState<AdminAuthConfig>(() =>
     loadAdminAuthConfig()
   );
+  const [staffConfig, setStaffConfig] = useState<StaffFeatureConfig>(() =>
+    loadStaffFeatureConfig()
+  );
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showStaffCheckPopup, setShowStaffCheckPopup] = useState(true);
 
   const [editingInventaris, setEditingInventaris] =
     useState<InventarisItem | null>(null);
@@ -107,6 +114,7 @@ export default function App() {
   const [showAddColumnModal, setShowAddColumnModal] = useState(false);
   const [showAddRoomModal, setShowAddRoomModal] = useState(false);
   const [exitConfirmVisible, setExitConfirmVisible] = useState(false);
+  const [navLoadingLabel, setNavLoadingLabel] = useState<string | null>(null);
 
   const historyStackRef = useRef<MenuScreen[]>(historyStack);
   const showAdminModalRef = useRef(showAdminModal);
@@ -114,6 +122,7 @@ export default function App() {
   const showAddRoomModalRef = useRef(showAddRoomModal);
   const exitArmedRef = useRef(false);
   const exitTimerRef = useRef<number | null>(null);
+  const navLoadIdRef = useRef(0);
 
   historyStackRef.current = historyStack;
   showAdminModalRef.current = showAdminModal;
@@ -311,6 +320,8 @@ export default function App() {
       historyStackRef.current = nextStack;
       setHistoryStack(nextStack);
       setFeedback(null);
+      navLoadIdRef.current += 1;
+      setNavLoadingLabel(null);
       exitArmedRef.current = false;
       setExitConfirmVisible(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -374,8 +385,21 @@ export default function App() {
   }, [goBack]);
 
   const navigate = (next: MenuScreen) => {
-    if (!isAdmin && (next === 'inventaris_form' || next === 'data_transfer')) {
-      return;
+    if (!isAdmin) {
+      if (next === 'inventaris_form' || next === 'data_transfer') return;
+      if (next === 'inventaris' && !staffConfig.showInventaris) return;
+      if (next === 'room_gi' && !staffConfig.showRoomGi) return;
+      if (next === 'hasil_cek' && !staffConfig.showHasilCek) return;
+      if (
+        (next === 'pengajuan' || next === 'pengajuan_form') &&
+        !staffConfig.showPengajuan
+      ) {
+        return;
+      }
+      if (next === 'pengajuan_form' && !staffConfig.allowStaffCreatePengajuan) {
+        return;
+      }
+      if (next === 'opname' && !staffConfig.showOpname) return;
     }
 
     setFeedback(null);
@@ -384,6 +408,8 @@ export default function App() {
 
     if (next === 'home') {
       setEditingInventaris(null);
+      navLoadIdRef.current += 1;
+      setNavLoadingLabel(null);
       const rootStack: MenuScreen[] = ['home'];
       historyStackRef.current = rootStack;
       setHistoryStack(rootStack);
@@ -408,7 +434,20 @@ export default function App() {
     }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    void syncMenuFromApi(next);
+
+    const loadId = ++navLoadIdRef.current;
+    setNavLoadingLabel(SCREEN_LABELS[next] || 'Halaman');
+    void Promise.all([
+      new Promise<void>((resolve) => window.setTimeout(resolve, 480)),
+      Promise.race([
+        syncMenuFromApi(next),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1400)),
+      ]),
+    ]).finally(() => {
+      if (navLoadIdRef.current === loadId) {
+        setNavLoadingLabel(null);
+      }
+    });
   };
 
   const prevScreen: MenuScreen =
@@ -433,24 +472,39 @@ export default function App() {
     saveAdminAuthConfig(next);
   };
 
+  const handleUpdateStaffConfig = (next: StaffFeatureConfig) => {
+    setStaffConfig(next);
+    saveStaffFeatureConfig(next);
+  };
+
   const handleEnterAdminSuccess = (adminName?: string) => {
     setIsAdmin(true);
     setShowAdminModal(false);
+    setShowStaffCheckPopup(false);
     const activeName = adminName || adminAuth.activeAdminName || 'Admin';
     showFeedback(
       'success',
       `MODE ADMIN AKTIF (${activeName.toUpperCase()})`,
-      'Sekarang Anda bisa kelola ruangan, tambah/edit barang, tarik data, dan mengatur Google Sheet.'
+      'Sekarang Anda bisa kelola ruangan, tambah/edit barang, tarik data, atur menu staff, dan Google Sheet.'
     );
   };
 
   const handleExitAdmin = () => {
     setIsAdmin(false);
     setFeedback(null);
+    setShowStaffCheckPopup(true);
+    const isCurrentHiddenInStaff =
+      (screen === 'inventaris' && !staffConfig.showInventaris) ||
+      (screen === 'room_gi' && !staffConfig.showRoomGi) ||
+      (screen === 'hasil_cek' && !staffConfig.showHasilCek) ||
+      ((screen === 'pengajuan' || screen === 'pengajuan_form') &&
+        !staffConfig.showPengajuan) ||
+      (screen === 'opname' && !staffConfig.showOpname);
     if (
       screen === 'settings' ||
       screen === 'inventaris_form' ||
-      screen === 'data_transfer'
+      screen === 'data_transfer' ||
+      isCurrentHiddenInStaff
     ) {
       const rootStack: MenuScreen[] = ['home'];
       historyStackRef.current = rootStack;
@@ -884,10 +938,12 @@ export default function App() {
     };
 
     setState((prev) => {
+      const targetDate = (newItem.inspectionDate || '').trim();
       const existsIdx = prev.inventaris.findIndex(
         (x) =>
           (x.kelompok || '').toLowerCase() === roomName.toLowerCase() &&
-          x.namaBarang.toLowerCase() === newItem.namaBarang.toLowerCase()
+          x.namaBarang.toLowerCase() === newItem.namaBarang.toLowerCase() &&
+          (x.inspectionDate || '').trim() === targetDate
       );
       const updated =
         existsIdx >= 0
@@ -993,14 +1049,14 @@ export default function App() {
         : 1;
     const mergedMap = new Map<string, InventarisItem>(
       state.inventaris.map((it) => [
-        `${(it.kelompok || '').trim().toLowerCase()}__${it.namaBarang.trim().toLowerCase()}`,
+        `${(it.kelompok || '').trim().toLowerCase()}__${it.namaBarang.trim().toLowerCase()}__${(it.inspectionDate || '').trim()}`,
         it,
       ])
     );
 
     const promotedItems: InventarisItem[] = [];
     candidateItems.forEach((c, idx) => {
-      const key = `${c.roomName.trim().toLowerCase()}__${c.namaBarang.trim().toLowerCase()}`;
+      const key = `${c.roomName.trim().toLowerCase()}__${c.namaBarang.trim().toLowerCase()}__${c.tanggal.trim()}`;
       const existing = mergedMap.get(key);
       const nextItem: InventarisItem = {
         id: existing?.id || `inv_room_${Date.now()}_${idx}`,
@@ -1018,6 +1074,7 @@ export default function App() {
         buruk: c.buruk,
         totalStock: c.qty,
         customValues: existing?.customValues || {},
+        _overwriteExisting: Boolean(existing),
       };
       mergedMap.set(key, nextItem);
       promotedItems.push(nextItem);
@@ -1049,9 +1106,10 @@ export default function App() {
   // --- MENU 2: ROOM GI ---
   const handleSaveRoomChecksBatch = async (
     checks: RoomGICheck[],
-    alsoSyncToInventaris = false
-  ): Promise<boolean> => {
-    if (checks.length === 0) return false;
+    alsoSyncToInventaris = false,
+    skippedRooms: string[] = []
+  ): Promise<{ ok: boolean; driveFileUrl?: string; driveFileName?: string }> => {
+    if (checks.length === 0) return { ok: false };
 
     const syncedItems: InventarisItem[] = [];
 
@@ -1065,12 +1123,13 @@ export default function App() {
             : 1;
         const map = new Map<string, InventarisItem>(
           prev.inventaris.map((it) => [
-            `${(it.kelompok || '').trim().toLowerCase()}__${it.namaBarang.trim().toLowerCase()}`,
+            `${(it.kelompok || '').trim().toLowerCase()}__${it.namaBarang.trim().toLowerCase()}__${(it.inspectionDate || '').trim()}`,
             it,
           ])
         );
 
         checks.forEach((check) => {
+          const checkDate = (check.tanggal || todayISO()).trim();
           check.items.forEach((it, idx) => {
             const total = Math.max(
               Number(it.jumlahPasti || 0),
@@ -1080,17 +1139,17 @@ export default function App() {
             );
             if (total <= 0) return;
 
-            const key = `${check.kamar.trim().toLowerCase()}__${it.barang.trim().toLowerCase()}`;
+            const key = `${check.kamar.trim().toLowerCase()}__${it.barang.trim().toLowerCase()}__${checkDate}`;
             const existing = map.get(key);
             const itemObj: InventarisItem = {
               id: existing?.id || `inv_gi_${Date.now()}_${syncedItems.length}_${idx}`,
               nomor: existing?.nomor || nextNomor++,
               kelompok: check.kamar,
-              inspectionDate: check.tanggal || todayISO(),
+              inspectionDate: checkDate,
               namaBarang: it.barang,
               stock: total,
               tanggalMasuk:
-                existing?.tanggalMasuk || check.tanggal || todayISO(),
+                existing?.tanggalMasuk || checkDate,
               qtyIn: existing?.qtyIn ?? 0,
               tanggalKeluar: existing?.tanggalKeluar || '',
               qtyOut: existing?.qtyOut ?? 0,
@@ -1099,6 +1158,7 @@ export default function App() {
               buruk: Number(it.buruk || 0),
               totalStock: total,
               customValues: existing?.customValues || {},
+              _overwriteExisting: Boolean(existing),
             };
             map.set(key, itemObj);
             syncedItems.push(itemObj);
@@ -1108,16 +1168,17 @@ export default function App() {
         nextInventaris = Array.from(map.values());
       }
 
-      // Gantikan entri kamar+periode yang sama bila diperbarui hari ini
+      // Gantikan hanya jika kamar + periode + petugas sama persis; beda hari atau beda petugas tetap tersimpan sebagai data baru
       const incomingKeys = new Set(
         checks.map(
-          (c) => `${c.kamar.trim().toLowerCase()}__${c.periode.trim()}`
+          (c) =>
+            `${c.kamar.trim().toLowerCase()}__${c.periode.trim()}__${(c.petugas || '').trim().toLowerCase()}`
         )
       );
       const filteredExisting = prev.roomChecks.filter(
         (old) =>
           !incomingKeys.has(
-            `${old.kamar.trim().toLowerCase()}__${old.periode.trim()}`
+            `${old.kamar.trim().toLowerCase()}__${old.periode.trim()}__${(old.petugas || '').trim().toLowerCase()}`
           )
       );
 
@@ -1128,12 +1189,17 @@ export default function App() {
       };
     });
 
-    // Kirim sekaligus dalam 1 batch jika didukung, atau fallback per kamar via addCekKamar
+    // Kirim sekaligus dalam 1 batch ke Spreadsheet & simpan laporan PDF ke Google Drive
     let allSynced = false;
+    let driveFileUrl: string | undefined;
+    let driveFileName: string | undefined;
+
     const batchRes = await postToAppsScript(state.appsScriptUrl, {
       action: 'importDataBatch',
       rooms: checks.map((c) => c.kamar),
       roomChecks: checks,
+      skippedRooms,
+      saveToDrive: true,
       inventaris:
         isAdmin && alsoSyncToInventaris && syncedItems.length > 0
           ? syncedItems
@@ -1143,6 +1209,12 @@ export default function App() {
 
     if (batchRes.synced) {
       allSynced = true;
+      if (typeof batchRes.data?.driveFileUrl === 'string' && batchRes.data.driveFileUrl) {
+        driveFileUrl = batchRes.data.driveFileUrl;
+      }
+      if (typeof batchRes.data?.driveFileName === 'string' && batchRes.data.driveFileName) {
+        driveFileName = batchRes.data.driveFileName;
+      }
     } else {
       let okCount = 0;
       for (const chk of checks) {
@@ -1152,6 +1224,20 @@ export default function App() {
           ...chk,
         });
         if (res.synced) okCount++;
+      }
+      if (okCount === checks.length) {
+        const driveRes = await postToAppsScript(state.appsScriptUrl, {
+          action: 'saveRoomChecksToDrive',
+          roomChecks: checks,
+          skippedRooms,
+        });
+        if (driveRes.synced && typeof driveRes.data?.driveFileUrl === 'string') {
+          driveFileUrl = driveRes.data.driveFileUrl;
+          driveFileName =
+            typeof driveRes.data?.driveFileName === 'string'
+              ? driveRes.data.driveFileName
+              : undefined;
+        }
       }
       if (isAdmin && alsoSyncToInventaris && syncedItems.length > 0) {
         for (const item of syncedItems) {
@@ -1170,23 +1256,27 @@ export default function App() {
     if (allSynced) {
       showFeedback(
         'success',
-        `${checks.length} KAMAR TERKIRIM KE SPREADSHEET`,
+        driveFileUrl
+          ? `${checks.length} KAMAR TERSIMPAN KE DRIVE & SPREADSHEET`
+          : `${checks.length} KAMAR TERKIRIM KE SPREADSHEET`,
         `Hasil cek (${roomListLabel})${
           isAdmin && alsoSyncToInventaris && syncedItems.length > 0
             ? ` beserta ${syncedItems.length} barang Inventaris Total`
             : ''
-        } sudah masuk ke Google Spreadsheet & Hasil Pengecekan.`
+        } sudah masuk ke Google Spreadsheet${
+          driveFileName ? ` dan Google Drive (${driveFileName})` : ' & Google Drive'
+        }.`
       );
       void syncMenuFromApi('hasil_cek');
     } else {
       showFeedback(
         'error',
-        'GAGAL MENGIRIM SEBAGIAN DATA KE SPREADSHEET',
-        'Data masih tersimpan aman di perangkat. Periksa koneksi internet lalu coba kirim ulang.'
+        'GAGAL MENGIRIM SEBAGIAN DATA',
+        'Data masih tersimpan aman di perangkat. Periksa koneksi internet lalu coba Simpan Final ulang.'
       );
     }
 
-    return allSynced;
+    return { ok: allSynced, driveFileUrl, driveFileName };
   };
 
   // --- MENU 4: PENGAJUAN (SIMPAN DI PERANGKAT DULU, LALU KIRIM BATCH KE SPREADSHEET) ---
@@ -1709,67 +1799,83 @@ export default function App() {
 
   const isMenuActive = (target: MenuScreen[]) => target.includes(screen);
 
-  const sidebarMenus: Array<{
+  const allSidebarMenus: Array<{
     label: string;
     screen: MenuScreen;
     match: MenuScreen[];
     icon: typeof Home;
+    staffVisible: boolean;
   }> = [
-    { label: 'Menu Utama', screen: 'home', match: ['home'], icon: Home },
     {
-      label: '1. Inventaris Total',
+      label: 'Menu Utama',
+      screen: 'home',
+      match: ['home'],
+      icon: Home,
+      staffVisible: true,
+    },
+    {
+      label: 'Inventaris Total',
       screen: 'inventaris',
       match: ['inventaris', 'inventaris_form'],
       icon: Package,
+      staffVisible: staffConfig.showInventaris,
     },
     {
-      label: '2. Cek Kamar / GI',
+      label: 'Cek Kamar / GI',
       screen: 'room_gi',
       match: ['room_gi'],
       icon: BedDouble,
+      staffVisible: staffConfig.showRoomGi,
     },
     {
-      label: '3. Hasil Pengecekan',
+      label: 'Hasil Pengecekan',
       screen: 'hasil_cek',
       match: ['hasil_cek'],
       icon: BarChart3,
+      staffVisible: staffConfig.showHasilCek,
     },
     {
-      label: '4. List Pengajuan',
+      label: 'List Pengajuan',
       screen: 'pengajuan',
       match: ['pengajuan', 'pengajuan_form'],
       icon: ShoppingCart,
+      staffVisible: staffConfig.showPengajuan,
     },
     {
-      label: '5. Stok Opname',
+      label: 'Stok Opname',
       screen: 'opname',
       match: ['opname'],
       icon: PackageCheck,
+      staffVisible: staffConfig.showOpname,
     },
   ];
+  const sidebarMenus = isAdmin
+    ? allSidebarMenus
+    : allSidebarMenus.filter((m) => m.staffVisible);
 
   return (
-    <div className="min-h-screen bg-[#F6F8FA] text-slate-900 md:flex">
-      {/* SIDEBAR LAPTOP (LAYAR BESAR): Tetap di kiri + logo kecil di atas nama */}
+    <div className="min-h-screen text-slate-900 md:flex">
+      {/* SIDEBAR LAPTOP (LAYAR BESAR): Tetap di kiri + identitas warna logo NAI */}
       <aside
         aria-label="Sidebar Navigasi Laptop"
-        className="hidden md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col md:justify-between md:border-r md:border-slate-200 md:bg-white lg:w-72"
+        className="hidden md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col md:justify-between md:border-r md:border-[#661278]/15 md:bg-white/95 md:backdrop-blur-sm lg:w-72"
       >
-        <div className="flex flex-col gap-6 overflow-y-auto p-5">
+        <div className="h-1 w-full shrink-0 bg-gradient-to-r from-[#78B81E] via-[#661278] to-[#78B81E]" />
+        <div className="flex flex-1 flex-col gap-6 overflow-y-auto p-5">
           <button
             type="button"
             onClick={() => navigate('home')}
-            className="flex flex-col items-start text-left"
+            className="flex flex-col items-start rounded-2xl border border-[#661278]/10 bg-gradient-to-br from-[#F7EFFA]/80 to-[#F1F8E5]/70 p-3.5 text-left transition-colors hover:border-[#661278]/30"
           >
             <img
               src="/assets/logo-nawasena.png"
               alt="Logo Yayasan Nawasena Arsa Indonesia"
               className="mb-2.5 h-12 w-auto object-contain"
             />
-            <span className="text-lg font-extrabold tracking-tight text-slate-900">
+            <span className="text-base font-extrabold tracking-tight text-[#4B0A59]">
               Sistem Aset Nawasena
             </span>
-            <span className="text-xs font-semibold text-slate-500">
+            <span className="text-xs font-semibold text-[#588F0D]">
               Yayasan Nawasena Arsa Indonesia
             </span>
           </button>
@@ -1783,13 +1889,17 @@ export default function App() {
                   key={item.screen}
                   type="button"
                   onClick={() => navigate(item.screen)}
-                  className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-colors ${
+                  className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-all duration-150 ${
                     active
-                      ? 'bg-[#1A5276] text-white shadow-sm'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                      ? 'bg-gradient-to-r from-[#661278] to-[#4B0A59] text-white shadow-[0_6px_16px_-6px_rgba(102,18,120,0.48)]'
+                      : 'text-slate-700 hover:bg-[#F7EFFA] hover:text-[#4B0A59]'
                   }`}
                 >
-                  <Icon className="h-5 w-5 shrink-0" />
+                  <Icon
+                    className={`h-5 w-5 shrink-0 ${
+                      active ? 'text-[#B8DF7E]' : 'text-[#661278]/75'
+                    }`}
+                  />
                   <span className="truncate">{item.label}</span>
                 </button>
               );
@@ -1799,13 +1909,19 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigate('data_transfer')}
-                className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-colors ${
+                className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition-all duration-150 ${
                   isMenuActive(['data_transfer'])
-                    ? 'bg-[#1A5276] text-white shadow-sm'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                    ? 'bg-gradient-to-r from-[#588F0D] to-[#3F6C07] text-white shadow-[0_6px_16px_-6px_rgba(88,143,13,0.45)]'
+                    : 'text-slate-700 hover:bg-[#F1F8E5] hover:text-[#3F6C07]'
                 }`}
               >
-                <ArrowLeftRight className="h-5 w-5 shrink-0" />
+                <ArrowLeftRight
+                  className={`h-5 w-5 shrink-0 ${
+                    isMenuActive(['data_transfer'])
+                      ? 'text-white'
+                      : 'text-[#588F0D]'
+                  }`}
+                />
                 <span className="truncate">Tarik &amp; Data Keluar</span>
               </button>
             )}
@@ -1817,7 +1933,8 @@ export default function App() {
       {/* KOLOM KONTEN UTAMA */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* HEADER ATAS (HP & LAPTOP): Menu Pengaturan & Mode Staff/Admin hanya ada di atas */}
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <header className="sticky top-0 z-30 border-b border-[#661278]/15 bg-white/95 backdrop-blur-md">
+          <div className="h-1 w-full bg-gradient-to-r from-[#78B81E] via-[#661278] to-[#78B81E]" />
           <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <button
               type="button"
@@ -1829,19 +1946,19 @@ export default function App() {
                 alt="Logo Nawasena"
                 className="h-9 w-auto shrink-0 object-contain"
               />
-              <span className="truncate text-base font-extrabold tracking-tight text-slate-900">
+              <span className="truncate text-base font-extrabold tracking-tight text-[#4B0A59]">
                 Sistem Aset Nawasena
               </span>
             </button>
 
             <div className="hidden min-w-0 items-center gap-2 md:flex">
-              <span className="truncate text-sm font-extrabold text-slate-900">
+              <span className="truncate text-sm font-extrabold text-[#4B0A59]">
                 {SCREEN_LABELS[screen]}
               </span>
-              <span className="text-slate-300" aria-hidden="true">
+              <span className="text-[#78B81E]" aria-hidden="true">
                 ·
               </span>
-              <span className="truncate text-xs font-semibold text-slate-500">
+              <span className="truncate text-xs font-semibold text-slate-600">
                 Yayasan Nawasena Arsa Indonesia
               </span>
             </div>
@@ -1853,8 +1970,8 @@ export default function App() {
                 aria-label="Buka Pengaturan"
                 className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
                   isMenuActive(['settings'])
-                    ? 'bg-[#5E217A] text-white'
-                    : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                    ? 'bg-[#661278] text-white shadow-sm'
+                    : 'border border-[#661278]/25 bg-white text-[#4B0A59] hover:bg-[#F7EFFA]'
                 }`}
               >
                 <Settings className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
@@ -1866,12 +1983,12 @@ export default function App() {
                   type="button"
                   onClick={handleExitAdmin}
                   title="Klik untuk kembali ke Mode Staff"
-                  className="min-h-[40px] rounded-xl bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-red-700 whitespace-nowrap sm:text-sm"
+                  className="min-h-[40px] rounded-xl bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-sm transition-colors hover:bg-red-700 whitespace-nowrap sm:text-sm"
                 >
                   Mode Admin
                 </button>
               ) : (
-                <span className="inline-flex min-h-[40px] items-center rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white whitespace-nowrap sm:text-sm">
+                <span className="inline-flex min-h-[40px] items-center rounded-xl bg-[#588F0D] px-3 py-1.5 text-xs font-extrabold text-white shadow-sm whitespace-nowrap sm:text-sm">
                   Mode Staff
                 </span>
               )}
@@ -1890,6 +2007,9 @@ export default function App() {
           <HomeScreen
             state={state}
             isAdmin={isAdmin}
+            staffConfig={staffConfig}
+            showStaffCheckPopup={showStaffCheckPopup}
+            onDismissStaffCheckPopup={() => setShowStaffCheckPopup(false)}
             draftCounts={{
               inventaris: inventarisDrafts.length,
               cekKamar: Object.keys(loadDailyCekSession().drafts).length,
@@ -1920,6 +2040,9 @@ export default function App() {
               Boolean(state.hasilCekData?.rooms?.length)
             }
             isAdmin={isAdmin}
+            showSummary={staffConfig.showInventarisSummary}
+            showDiagram={staffConfig.showInventarisDiagram}
+            showStockCols={staffConfig.showInventarisStockCols}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onSyncSheet={isAdmin ? () => handleSyncFromSheet(true) : undefined}
@@ -1964,6 +2087,9 @@ export default function App() {
             inventaris={state.inventaris}
             roomChecks={state.roomChecks}
             isAdmin={isAdmin}
+            showRoomItemQty={staffConfig.showRoomItemQty}
+            allowStaffAddRoomItem={staffConfig.allowStaffAddRoomItem}
+            showConditionChecks={staffConfig.showRoomConditionChecks}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onAddRoom={() => {
@@ -1989,6 +2115,8 @@ export default function App() {
             roomChecks={state.roomChecks}
             hasilCekData={state.hasilCekData}
             isAdmin={isAdmin}
+            showDiagram={staffConfig.showHasilCekDiagram}
+            showNeraca={staffConfig.showHasilCekNeraca}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onPromoteRoomsToInventaris={handlePromoteRoomsToInventaris}
@@ -2000,6 +2128,9 @@ export default function App() {
             items={state.pengajuan}
             draftItems={pengajuanDrafts}
             isAdmin={isAdmin}
+            allowCreate={staffConfig.allowStaffCreatePengajuan}
+            allowStatusChange={staffConfig.allowStaffAccOrNota}
+            showHarga={staffConfig.showPengajuanHarga}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onAddNew={() => navigate('pengajuan_form')}
@@ -2027,6 +2158,8 @@ export default function App() {
             opnameItems={state.opnameItems}
             entries={state.opnameEntries}
             isAdmin={isAdmin}
+            showStokAwal={staffConfig.showOpnameStokAwal}
+            showOpnameRekap={staffConfig.showOpnameRekap}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onSelectStockItem={handleSelectStockItem}
@@ -2060,11 +2193,13 @@ export default function App() {
             state={state}
             isAdmin={isAdmin}
             adminAuth={adminAuth}
+            staffConfig={staffConfig}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onRequestAdmin={() => setShowAdminModal(true)}
             onExitAdmin={handleExitAdmin}
             onUpdateAdminAuth={handleUpdateAdminAuth}
+            onUpdateStaffConfig={handleUpdateStaffConfig}
             onSaveConfig={handleSaveConfig}
             onPullData={handlePullData}
             onApplyImportedData={handleApplyImportedData}
@@ -2084,6 +2219,33 @@ export default function App() {
         )}
         </main>
       </div>
+
+      {navLoadingLabel && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#280530]/40 p-4 backdrop-blur-[3px]"
+        >
+          <div className="animate-pop-in flex flex-col items-center rounded-3xl border border-[#661278]/20 bg-white/95 px-8 py-6 shadow-2xl">
+            <div className="relative flex h-24 w-24 items-center justify-center">
+              <div className="absolute inset-0 animate-spin rounded-full border-4 border-[#E4F3CE] border-t-[#78B81E] border-r-[#661278]" />
+              <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-white p-1.5 shadow-sm ring-1 ring-[#661278]/15">
+                <img
+                  src="/assets/logo-nawasena.png"
+                  alt="Logo NAI"
+                  className="h-full w-full object-contain"
+                />
+              </div>
+            </div>
+            <p className="mt-4 text-sm font-extrabold tracking-tight text-[#4B0A59]">
+              Memuat {navLoadingLabel}...
+            </p>
+            <p className="mt-1 text-xs font-semibold text-[#588F0D]">
+              Nawasena Arsa Indonesia
+            </p>
+          </div>
+        </div>
+      )}
 
       {exitConfirmVisible && (
         <div

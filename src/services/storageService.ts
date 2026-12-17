@@ -10,6 +10,7 @@ import {
   PengajuanStatus,
   RoomGICheck,
   RoomItemCheck,
+  StaffFeatureConfig,
 } from '../types';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
@@ -187,6 +188,7 @@ export interface DailyOpnameSession {
   drafts: Record<string, OpnameEntry>; // key = `${group}__${kategori}`
   skippedKeys: string[];
   sentKeys: string[];
+  checkedKeys?: string[];
 }
 
 export function loadDailyOpnameSession(): DailyOpnameSession {
@@ -198,6 +200,7 @@ export function loadDailyOpnameSession(): DailyOpnameSession {
     drafts: {},
     skippedKeys: [],
     sentKeys: [],
+    checkedKeys: [],
   };
   try {
     const raw = localStorage.getItem(DAILY_OPNAME_SESSION_KEY);
@@ -224,6 +227,7 @@ export function loadDailyOpnameSession(): DailyOpnameSession {
         ? parsed.skippedKeys
         : [],
       sentKeys: Array.isArray(parsed.sentKeys) ? parsed.sentKeys : [],
+      checkedKeys: Array.isArray(parsed.checkedKeys) ? parsed.checkedKeys : [],
     };
   } catch {
     return empty;
@@ -336,6 +340,70 @@ export function loadAdminAuthConfig(): AdminAuthConfig {
 export function saveAdminAuthConfig(config: AdminAuthConfig): void {
   try {
     localStorage.setItem(ADMIN_AUTH_KEY, JSON.stringify(config));
+  } catch {
+    // Abaikan jika penyimpanan browser penuh
+  }
+}
+
+const STAFF_FEATURE_CONFIG_KEY = 'nawasena_staff_feature_config_v1';
+
+export const DEFAULT_STAFF_FEATURE_CONFIG: StaffFeatureConfig = {
+  showInventaris: true,
+  showRoomGi: true,
+  showHasilCek: true,
+  showPengajuan: true,
+  showOpname: true,
+  showDashboardSearch: true,
+  showInventarisSummary: true,
+  showInventarisDiagram: true,
+  showInventarisStockCols: true,
+  showRoomItemQty: true,
+  allowStaffAddRoomItem: true,
+  showRoomConditionChecks: true,
+  showHasilCekDiagram: true,
+  showHasilCekNeraca: true,
+  allowStaffCreatePengajuan: true,
+  allowStaffAccOrNota: true,
+  showPengajuanHarga: true,
+  showOpnameStokAwal: true,
+  showOpnameRekap: true,
+};
+
+export function loadStaffFeatureConfig(): StaffFeatureConfig {
+  try {
+    const raw = localStorage.getItem(STAFF_FEATURE_CONFIG_KEY);
+    if (!raw) return { ...DEFAULT_STAFF_FEATURE_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<StaffFeatureConfig>;
+    const pickBool = (val: unknown) => (typeof val === 'boolean' ? val : true);
+    return {
+      showInventaris: pickBool(parsed.showInventaris),
+      showRoomGi: pickBool(parsed.showRoomGi),
+      showHasilCek: pickBool(parsed.showHasilCek),
+      showPengajuan: pickBool(parsed.showPengajuan),
+      showOpname: pickBool(parsed.showOpname),
+      showDashboardSearch: pickBool(parsed.showDashboardSearch),
+      showInventarisSummary: pickBool(parsed.showInventarisSummary),
+      showInventarisDiagram: pickBool(parsed.showInventarisDiagram),
+      showInventarisStockCols: pickBool(parsed.showInventarisStockCols),
+      showRoomItemQty: pickBool(parsed.showRoomItemQty),
+      allowStaffAddRoomItem: pickBool(parsed.allowStaffAddRoomItem),
+      showRoomConditionChecks: pickBool(parsed.showRoomConditionChecks),
+      showHasilCekDiagram: pickBool(parsed.showHasilCekDiagram),
+      showHasilCekNeraca: pickBool(parsed.showHasilCekNeraca),
+      allowStaffCreatePengajuan: pickBool(parsed.allowStaffCreatePengajuan),
+      allowStaffAccOrNota: pickBool(parsed.allowStaffAccOrNota),
+      showPengajuanHarga: pickBool(parsed.showPengajuanHarga),
+      showOpnameStokAwal: pickBool(parsed.showOpnameStokAwal),
+      showOpnameRekap: pickBool(parsed.showOpnameRekap),
+    };
+  } catch {
+    return { ...DEFAULT_STAFF_FEATURE_CONFIG };
+  }
+}
+
+export function saveStaffFeatureConfig(config: StaffFeatureConfig): void {
+  try {
+    localStorage.setItem(STAFF_FEATURE_CONFIG_KEY, JSON.stringify(config));
   } catch {
     // Abaikan jika penyimpanan browser penuh
   }
@@ -612,7 +680,14 @@ export function normalizeRoomChecks(raw: unknown): RoomGICheck[] {
       kurang: pickNum(r, 'kurang', 'Kurang'),
       buruk: pickNum(r, 'buruk', 'Buruk'),
     };
-    entry.items.push(itemCheck);
+    const existingItemIdx = entry.items.findIndex(
+      (it) => it.barang.trim().toLowerCase() === barang.trim().toLowerCase()
+    );
+    if (existingItemIdx >= 0) {
+      entry.items[existingItemIdx] = itemCheck;
+    } else {
+      entry.items.push(itemCheck);
+    }
   });
 
   return Array.from(grouped.values()).reverse();

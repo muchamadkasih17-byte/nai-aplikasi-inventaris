@@ -15,6 +15,8 @@ interface HasilCekScreenProps {
   roomChecks: RoomGICheck[];
   hasilCekData?: HasilCekApiData | null;
   isAdmin?: boolean;
+  showDiagram?: boolean;
+  showNeraca?: boolean;
   backLabel?: string;
   onBack: () => void;
   onPromoteRoomsToInventaris?: () => Promise<void>;
@@ -47,6 +49,8 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
   roomChecks,
   hasilCekData,
   isAdmin = false,
+  showDiagram = true,
+  showNeraca = true,
   backLabel = 'Kembali ke Menu Utama',
   onBack,
   onPromoteRoomsToInventaris,
@@ -144,11 +148,12 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
         return Number(apiRoom.values[itemName] || 0);
       }
     }
-    const invInRoom = inventaris.find(
+    const matchingRoomInv = inventaris.filter(
       (i) =>
         (i.kelompok || '').toLowerCase() === room.toLowerCase() &&
         i.namaBarang.toLowerCase() === itemName.toLowerCase()
     );
+    const invInRoom = matchingRoomInv[matchingRoomInv.length - 1];
     return invInRoom
       ? Number(invInRoom.totalStock || invInRoom.stock || 0)
       : 0;
@@ -175,7 +180,18 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
       (i) => i.namaBarang.toLowerCase() === itemName.toLowerCase()
     );
     if (found.length > 0) {
-      return found.reduce(
+      const latestPerGroup = new Map<string, InventarisItem>();
+      found.forEach((it) => {
+        const grpKey = (it.kelompok || '__umum__').trim().toLowerCase();
+        const existing = latestPerGroup.get(grpKey);
+        if (
+          !existing ||
+          (it.inspectionDate || '') >= (existing.inspectionDate || '')
+        ) {
+          latestPerGroup.set(grpKey, it);
+        }
+      });
+      return Array.from(latestPerGroup.values()).reduce(
         (s, i) => s + Number(i.totalStock || i.stock || 0),
         0
       );
@@ -314,7 +330,7 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
       </div>
 
       {/* SECTION 1: DIAGRAM & PEMBACAAN DATA MASING-MASING RUANGAN */}
-      {roomAnalytics.length > 0 && (
+      {(isAdmin || showDiagram) && roomAnalytics.length > 0 && (
         <section className="space-y-4">
           <RoomDiagramWidget
             title="Diagram & Pembacaan Data per Ruangan"
@@ -331,26 +347,26 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
           <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-300">
             <table className="w-full border-collapse text-center text-xs sm:text-sm">
               <thead>
-                <tr className="bg-[#1A5276] font-bold text-white">
-                  <th className="sticky top-0 left-0 z-30 border border-[#0F3D5E] bg-[#1A5276] px-2.5 py-2 text-left whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.28)]">
+                <tr className="bg-[#661278] font-bold text-white">
+                  <th className="sticky top-0 left-0 z-30 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 text-left whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.28)]">
                     Ruangan
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Jenis
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Total Unit
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Baik
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Kurang
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Buruk
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2.5 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Cek Terakhir
                   </th>
                 </tr>
@@ -483,6 +499,7 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
       )}
 
       {/* SECTION 2: TABEL MATRIKS NERACA INVENTARIS (HP & LAPTOP SAMA-SAMA TABEL RINGKAS, TANPA KARTU) */}
+      {(isAdmin || showNeraca) && (
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
           <div className="flex items-start gap-2.5">
@@ -521,7 +538,7 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
                 <div className="text-[11px] font-bold text-blue-900 sm:text-xs">
                   Inventaris Awal
                 </div>
-                <div className="font-num text-lg font-extrabold text-[#1A5276] sm:text-2xl">
+                <div className="font-num text-lg font-extrabold text-[#661278] sm:text-2xl">
                   {grandInvAwal}
                 </div>
               </div>
@@ -556,14 +573,14 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
             <div className="mt-4 max-h-[65vh] overflow-auto rounded-xl border border-slate-300">
               <table className="w-full border-collapse text-center text-xs sm:text-sm md:text-base">
                 <thead>
-                  <tr className="bg-[#1A5276] text-white">
-                    <th className="sticky top-0 left-0 z-30 border border-slate-300 bg-[#1A5276] px-2.5 py-2 text-left font-extrabold whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.28)] md:px-4 md:py-3">
+                  <tr className="bg-[#661278] text-white">
+                    <th className="sticky top-0 left-0 z-30 border border-slate-300 bg-[#661278] px-2.5 py-2 text-left font-extrabold whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.28)] md:px-4 md:py-3">
                       Ruangan
                     </th>
                     {filteredItems.map((item) => (
                       <th
                         key={item}
-                        className="sticky top-0 z-20 border border-slate-300 bg-[#1A5276] px-2.5 py-2 font-extrabold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-4 md:py-3"
+                        className="sticky top-0 z-20 border border-slate-300 bg-[#661278] px-2.5 py-2 font-extrabold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-4 md:py-3"
                       >
                         {item}
                       </th>
@@ -687,6 +704,13 @@ export const HasilCekScreen: React.FC<HasilCekScreenProps> = ({
           </>
         )}
       </section>
+      )}
+
+      {!isAdmin && !showDiagram && !showNeraca && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm font-bold text-slate-600">
+          Tampilan detail Hasil Cek sedang disembunyikan oleh Admin untuk Mode Staff. Data pengecekan kamar Anda tetap tersimpan normal ke Spreadsheet.
+        </div>
+      )}
     </div>
   );
 };

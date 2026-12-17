@@ -25,7 +25,7 @@ type InventarisFilter = 'Semua' | 'Baik' | 'Kurang' | 'Buruk' | 'Stock Habis';
 const DEFAULT_GROUP = 'Pelayanan Residen/Klien';
 
 const GROUP_HEADER_STYLES = [
-  'bg-[#D6EAF8] text-[#154360] border-[#85C1E9]',
+  'bg-[#D6EAF8] text-[#4B0A59] border-[#85C1E9]',
   'bg-[#D5F5E3] text-[#145A32] border-[#82E0AA]',
   'bg-[#FCF3CF] text-[#7D6608] border-[#F7DC6F]',
   'bg-[#EBDEF0] text-[#4A235A] border-[#C39BD3]',
@@ -39,6 +39,9 @@ interface InventarisListProps {
   rooms?: string[];
   hasRoomSourceData?: boolean;
   isAdmin: boolean;
+  showSummary?: boolean;
+  showDiagram?: boolean;
+  showStockCols?: boolean;
   backLabel?: string;
   onBack: () => void;
   onSyncSheet?: () => Promise<boolean>;
@@ -58,6 +61,9 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   rooms = [],
   hasRoomSourceData = false,
   isAdmin,
+  showSummary = true,
+  showDiagram = true,
+  showStockCols = true,
   backLabel = 'Kembali ke Menu Utama',
   onBack,
   onSyncSheet,
@@ -235,8 +241,13 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
     return entries;
   }, [filtered, rooms]);
 
+  const canShowSummary = isAdmin || showSummary;
+  const canShowDiagram = isAdmin || showDiagram;
+  const canShowStockCols = isAdmin || showStockCols;
+
   // Jumlah total kolom untuk colspan baris judul kelompok
-  const totalTableCols = 11 + invColumns.length + (isAdmin ? 1 : 0);
+  const totalTableCols =
+    6 + (canShowStockCols ? 5 : 0) + invColumns.length + (isAdmin ? 1 : 0);
 
   return (
     <div className="space-y-4">
@@ -257,7 +268,7 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
               type="button"
               disabled={syncing}
               onClick={handleSync}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1A5276] px-3 py-2 text-xs font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 sm:min-h-[50px] sm:px-4 sm:text-sm"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#661278] px-3 py-2 text-xs font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 sm:min-h-[50px] sm:px-4 sm:text-sm"
             >
               <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
               <span>{syncing ? 'SINKRON...' : 'Sinkronkan Sheet'}</span>
@@ -316,32 +327,34 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 lg:min-w-[330px]">
-            <div className="rounded-xl border border-blue-200 bg-[#AED6F1]/50 px-2.5 py-1.5 text-center">
-              <div className="text-[11px] font-bold text-slate-700 sm:text-xs">
-                Total Barang
+          {canShowSummary && (
+            <div className="grid grid-cols-3 gap-2 lg:min-w-[330px]">
+              <div className="rounded-xl border border-blue-200 bg-[#AED6F1]/50 px-2.5 py-1.5 text-center">
+                <div className="text-[11px] font-bold text-slate-700 sm:text-xs">
+                  Total Barang
+                </div>
+                <div className="font-num text-lg font-extrabold text-[#661278] sm:text-2xl">
+                  {summary.totalBarang}
+                </div>
               </div>
-              <div className="font-num text-lg font-extrabold text-[#1A5276] sm:text-2xl">
-                {summary.totalBarang}
+              <div className="rounded-xl border border-emerald-300 bg-[#58D68D]/35 px-2.5 py-1.5 text-center">
+                <div className="text-[11px] font-bold text-emerald-950 sm:text-xs">
+                  Total Baik
+                </div>
+                <div className="font-num text-lg font-extrabold text-[#1E8449] sm:text-2xl">
+                  {summary.totalBaik}
+                </div>
+              </div>
+              <div className="rounded-xl border border-rose-300 bg-[#FADBD8] px-2.5 py-1.5 text-center">
+                <div className="text-[11px] font-bold text-rose-950 sm:text-xs">
+                  Total Buruk
+                </div>
+                <div className="font-num text-lg font-extrabold text-[#C0392B] sm:text-2xl">
+                  {summary.totalBuruk}
+                </div>
               </div>
             </div>
-            <div className="rounded-xl border border-emerald-300 bg-[#58D68D]/35 px-2.5 py-1.5 text-center">
-              <div className="text-[11px] font-bold text-emerald-950 sm:text-xs">
-                Total Baik
-              </div>
-              <div className="font-num text-lg font-extrabold text-[#1E8449] sm:text-2xl">
-                {summary.totalBaik}
-              </div>
-            </div>
-            <div className="rounded-xl border border-rose-300 bg-[#FADBD8] px-2.5 py-1.5 text-center">
-              <div className="text-[11px] font-bold text-rose-950 sm:text-xs">
-                Total Buruk
-              </div>
-              <div className="font-num text-lg font-extrabold text-[#C0392B] sm:text-2xl">
-                {summary.totalBuruk}
-              </div>
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Search Box & Filter Cepat */}
@@ -353,7 +366,7 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama barang atau ruangan..."
               aria-label="Cari di Inventaris"
-              className="min-h-[42px] w-full rounded-xl border-2 border-[#1A5276] bg-slate-50 px-3 text-xs font-semibold text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-none sm:min-h-[46px] sm:text-sm"
+              className="min-h-[42px] w-full rounded-xl border-2 border-[#661278] bg-slate-50 px-3 text-xs font-semibold text-slate-900 placeholder:text-slate-500 focus:bg-white focus:outline-none sm:min-h-[46px] sm:text-sm"
             />
           </div>
 
@@ -375,7 +388,7 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
                   onClick={() => setStatusFilter(f.key)}
                   className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors whitespace-nowrap sm:min-h-[40px] sm:px-3 ${
                     active
-                      ? 'border-[#1A5276] bg-[#1A5276] text-white'
+                      ? 'border-[#661278] bg-[#661278] text-white'
                       : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
                   }`}
                 >
@@ -388,7 +401,7 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
       </section>
 
       {/* DIAGRAM INVENTARIS PER RUANGAN (PILIH BATANG / KURVA / LINGKARAN / MENDATAR) */}
-      {roomChartSeries.length > 0 && (
+      {canShowDiagram && roomChartSeries.length > 0 && (
         <div className="space-y-2">
           <RoomDiagramWidget
             title="Diagram Inventaris per Ruangan"
@@ -400,12 +413,12 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
             }
           />
           {selectedRoomFilter && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1A5276]/30 bg-[#EBF5FB] px-3.5 py-2 text-xs font-bold text-[#1A5276]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#661278]/30 bg-[#F7EFFA] px-3.5 py-2 text-xs font-bold text-[#661278]">
               <span>Menampilkan tabel khusus ruangan: {selectedRoomFilter}</span>
               <button
                 type="button"
                 onClick={() => setSelectedRoomFilter('')}
-                className="rounded-lg bg-white px-2.5 py-1 text-xs font-extrabold text-[#1A5276] shadow-xs hover:bg-slate-50"
+                className="rounded-lg bg-white px-2.5 py-1 text-xs font-extrabold text-[#661278] shadow-xs hover:bg-slate-50"
               >
                 Tampilkan Semua Ruangan
               </button>
@@ -515,54 +528,58 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
           <div className="max-h-[60vh] overflow-auto rounded-xl border border-slate-300 bg-white shadow-sm sm:max-h-[68vh] sm:rounded-2xl">
             <table className="w-full min-w-[780px] border-collapse text-xs sm:text-sm md:min-w-[980px] md:text-base">
               <thead>
-                <tr className="bg-[#1A5276] text-center font-bold text-white">
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
+                <tr className="bg-[#661278] text-center font-bold text-white">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
                     Inspection Date
                   </th>
-                  <th className="sticky top-0 left-0 z-30 min-w-[110px] max-w-[140px] border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[3px_2px_6px_-2px_rgba(15,23,42,0.28)] md:min-w-[130px] md:max-w-[180px] md:px-3 md:py-3">
+                  <th className="sticky top-0 left-0 z-30 min-w-[110px] max-w-[140px] border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[3px_2px_6px_-2px_rgba(15,23,42,0.28)] md:min-w-[130px] md:max-w-[180px] md:px-3 md:py-3">
                     Nama Barang
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
-                    Stock
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
-                    Tgl Masuk
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
-                    In
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
-                    Tgl Keluar
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
-                    Out
-                  </th>
+                  {canShowStockCols && (
+                    <>
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
+                        Stock
+                      </th>
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
+                        Tgl Masuk
+                      </th>
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
+                        In
+                      </th>
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
+                        Tgl Keluar
+                      </th>
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
+                        Out
+                      </th>
+                    </>
+                  )}
                   {invColumns.map((col) => (
                     <th
                       key={col.id}
-                      className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3"
+                      className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3"
                     >
                       {col.label}
                     </th>
                   ))}
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
                     Baik
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
                     Kurang
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:px-3 md:py-3">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:px-3 md:py-3">
                     Buruk
                   </th>
                   <th
-                    className={`sticky top-0 z-30 w-[56px] min-w-[56px] border border-[#0F3D5E] bg-[#1A5276] px-1.5 py-2 text-center font-bold whitespace-nowrap shadow-[-3px_2px_6px_-2px_rgba(15,23,42,0.28)] md:w-[86px] md:min-w-[86px] md:px-3 md:py-3 ${
+                    className={`sticky top-0 z-30 w-[56px] min-w-[56px] border border-[#4B0A59] bg-[#661278] px-1.5 py-2 text-center font-bold whitespace-nowrap shadow-[-3px_2px_6px_-2px_rgba(15,23,42,0.28)] md:w-[86px] md:min-w-[86px] md:px-3 md:py-3 ${
                       isAdmin ? 'right-[76px] md:right-[184px]' : 'right-0'
                     }`}
                   >
                     Total
                   </th>
                   {isAdmin && (
-                    <th className="sticky top-0 right-0 z-30 w-[76px] min-w-[76px] border border-[#0F3D5E] bg-[#1A5276] px-1.5 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E] md:w-[184px] md:min-w-[184px] md:px-2 md:py-3">
+                    <th className="sticky top-0 right-0 z-30 w-[76px] min-w-[76px] border border-[#4B0A59] bg-[#661278] px-1.5 py-2 text-center font-bold whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59] md:w-[184px] md:min-w-[184px] md:px-2 md:py-3">
                       Aksi
                     </th>
                   )}
@@ -634,44 +651,48 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
                               </div>
                             </td>
 
-                            {/* 3. Stock (#FAD7A0, jika 0 = Merah "HABIS") */}
-                            <td
-                              className={`font-num border border-slate-300 px-2 py-2 text-center whitespace-nowrap md:px-3 md:py-3 ${
-                                isStockHabis
-                                  ? 'bg-[#DC2626] font-extrabold text-white'
-                                  : 'bg-[#FAD7A0] font-bold text-slate-950'
-                              }`}
-                            >
-                              {isStockHabis ? 'HABIS' : item.stock}
-                            </td>
+                            {canShowStockCols && (
+                              <>
+                                {/* 3. Stock (#FAD7A0, jika 0 = Merah "HABIS") */}
+                                <td
+                                  className={`font-num border border-slate-300 px-2 py-2 text-center whitespace-nowrap md:px-3 md:py-3 ${
+                                    isStockHabis
+                                      ? 'bg-[#DC2626] font-extrabold text-white'
+                                      : 'bg-[#FAD7A0] font-bold text-slate-950'
+                                  }`}
+                                >
+                                  {isStockHabis ? 'HABIS' : item.stock}
+                                </td>
 
-                            {/* 4. Tanggal Masuk */}
-                            <td
-                              className={`border border-slate-300 px-2 py-2 text-center font-medium text-slate-800 whitespace-nowrap md:px-3 md:py-3 ${baseRowBg}`}
-                            >
-                              {item.tanggalMasuk || '-'}
-                            </td>
+                                {/* 4. Tanggal Masuk */}
+                                <td
+                                  className={`border border-slate-300 px-2 py-2 text-center font-medium text-slate-800 whitespace-nowrap md:px-3 md:py-3 ${baseRowBg}`}
+                                >
+                                  {item.tanggalMasuk || '-'}
+                                </td>
 
-                            {/* 5. In */}
-                            <td
-                              className={`font-num border border-slate-300 px-2 py-2 text-center font-semibold text-slate-900 whitespace-nowrap md:px-3 md:py-3 ${baseRowBg}`}
-                            >
-                              {item.qtyIn}
-                            </td>
+                                {/* 5. In */}
+                                <td
+                                  className={`font-num border border-slate-300 px-2 py-2 text-center font-semibold text-slate-900 whitespace-nowrap md:px-3 md:py-3 ${baseRowBg}`}
+                                >
+                                  {item.qtyIn}
+                                </td>
 
-                            {/* 6. Tanggal Keluar */}
-                            <td
-                              className={`border border-slate-300 px-2 py-2 text-center font-medium text-slate-800 whitespace-nowrap md:px-3 md:py-3 ${baseRowBg}`}
-                            >
-                              {item.tanggalKeluar || '-'}
-                            </td>
+                                {/* 6. Tanggal Keluar */}
+                                <td
+                                  className={`border border-slate-300 px-2 py-2 text-center font-medium text-slate-800 whitespace-nowrap md:px-3 md:py-3 ${baseRowBg}`}
+                                >
+                                  {item.tanggalKeluar || '-'}
+                                </td>
 
-                            {/* 7. Out */}
-                            <td
-                              className={`font-num border border-slate-300 px-2 py-2 text-center font-semibold text-slate-900 whitespace-nowrap md:px-3 md:py-3 ${baseRowBg}`}
-                            >
-                              {item.qtyOut}
-                            </td>
+                                {/* 7. Out */}
+                                <td
+                                  className={`font-num border border-slate-300 px-2 py-2 text-center font-semibold text-slate-900 whitespace-nowrap md:px-3 md:py-3 ${baseRowBg}`}
+                                >
+                                  {item.qtyOut}
+                                </td>
+                              </>
+                            )}
 
                             {/* Kolom Tambahan Dinamis */}
                             {invColumns.map((col) => (
@@ -897,9 +918,12 @@ export const InventarisFormScreen: React.FC<InventarisFormProps> = ({
     }
 
     setSaving(true);
+    const isSameDateEdit =
+      Boolean(initialItem) &&
+      (initialItem?.inspectionDate || '') === (inspectionDate || '');
     const payload: InventarisItem = {
-      id: initialItem?.id ?? `inv-${Date.now()}`,
-      nomor: initialItem?.nomor ?? nextNomor,
+      id: isSameDateEdit && initialItem ? initialItem.id : `inv-${Date.now()}`,
+      nomor: isSameDateEdit && initialItem ? initialItem.nomor : nextNomor,
       kelompok: kelompok.trim() || DEFAULT_GROUP,
       inspectionDate,
       namaBarang: namaBarang.trim(),
@@ -913,6 +937,7 @@ export const InventarisFormScreen: React.FC<InventarisFormProps> = ({
       buruk: Number(buruk || 0),
       totalStock,
       customValues,
+      _overwriteExisting: isSameDateEdit,
     };
     await onSave(payload);
     setSaving(false);
@@ -1161,7 +1186,7 @@ export const InventarisFormScreen: React.FC<InventarisFormProps> = ({
         <button
           type="submit"
           disabled={saving}
-          className="flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl bg-[#1A5276] px-6 py-4 text-lg font-extrabold text-white transition-colors hover:bg-blue-900 disabled:opacity-60 sm:text-xl"
+          className="flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl bg-[#661278] px-6 py-4 text-lg font-extrabold text-white transition-colors hover:bg-[#4B0A59] disabled:opacity-60 sm:text-xl"
         >
           <HardDrive className="h-6 w-6" />
           <span>{saving ? 'MENYIMPAN...' : 'SIMPAN DI PERANGKAT'}</span>

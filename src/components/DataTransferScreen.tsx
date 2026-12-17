@@ -11,7 +11,6 @@ import {
   Download,
   FileSpreadsheet,
   FileUp,
-  Layers,
   Link2,
   PackageMinus,
   Plus,
@@ -119,6 +118,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
     useState<ParsedExternalPayload | null>(null);
   const [alsoRegisterRoomItemsToInventaris, setAlsoRegisterRoomItemsToInventaris] =
     useState(true);
+  const [showManualMapping, setShowManualMapping] = useState(false);
 
   const [quickRoomName, setQuickRoomName] = useState(
     state.rooms[0] || 'Kamar 1'
@@ -146,9 +146,6 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   const [keluarQty, setKeluarQty] = useState<number>(1);
   const [keluarTanggal, setKeluarTanggal] = useState(todayISO());
   const [savingKeluar, setSavingKeluar] = useState(false);
-
-  const uploadStep =
-    mappedSheets.length > 0 || directBackupPayload ? 2 : 1;
 
   const loadWorkbookIntoMatcher = (
     label: string,
@@ -614,7 +611,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
               type="button"
               disabled={syncingMain}
               onClick={handleSyncMain}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1A5276] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 sm:min-h-[48px] sm:text-sm"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#661278] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 sm:min-h-[48px] sm:text-sm"
             >
               <RefreshCw
                 className={`h-4 w-4 ${syncingMain ? 'animate-spin' : ''}`}
@@ -664,7 +661,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
               onClick={() => setActiveTab('tarik')}
               className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
                 effectiveTab === 'tarik'
-                  ? 'border-[#1A5276] bg-[#1A5276] text-white'
+                  ? 'border-[#661278] bg-[#661278] text-white'
                   : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
               }`}
             >
@@ -688,44 +685,46 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
         )}
       </section>
 
-      {/* TAB 1: UPLOAD / TARIK DATA ALUR PENDAFTARAN BERSIH (KHUSUS ADMIN) */}
+      {/* TAB 1: UPLOAD / TARIK DATA SUPER PRAKTIS (KHUSUS ADMIN) */}
       {isAdmin && effectiveTab === 'tarik' && (
         <div className="space-y-4">
-          {/* Indikator 3 Langkah */}
+          {/* Aksi Cepat 1-Klik */}
           <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-            <div className="grid grid-cols-3 gap-2 border-b border-slate-100 pb-3 text-center text-[11px] font-extrabold sm:text-xs">
-              <div
-                className={`rounded-lg px-2 py-1.5 ${
-                  uploadStep === 1
-                    ? 'bg-[#1A5276] text-white'
-                    : 'bg-emerald-100 text-emerald-900'
-                }`}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={syncingMain}
+                onClick={handleSyncMain}
+                className="flex min-h-[62px] items-center justify-center gap-2.5 rounded-2xl bg-[#661278] px-4 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#4B0A59] disabled:opacity-60 sm:text-base"
               >
-                1. Pilih File / Link
-              </div>
-              <div
-                className={`rounded-lg px-2 py-1.5 ${
-                  uploadStep === 2
-                    ? 'bg-[#1A5276] text-white'
-                    : 'bg-slate-100 text-slate-500'
-                }`}
-              >
-                2. Cocokkan Kolom
-              </div>
-              <div
-                className={`rounded-lg px-2 py-1.5 ${
-                  computedPayload
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-100 text-slate-500'
-                }`}
-              >
-                3. Pratinjau &amp; Simpan
-              </div>
+                <RefreshCw
+                  className={`h-5 w-5 shrink-0 ${syncingMain ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {syncingMain
+                    ? 'MENARIK DATA...'
+                    : '1. Tarik Data Terbaru dari Sheet'}
+                </span>
+              </button>
+
+              <label className="flex min-h-[62px] cursor-pointer items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-emerald-500 bg-emerald-50 px-4 py-3 text-center text-sm font-extrabold text-emerald-950 hover:bg-emerald-100 sm:text-base">
+                <FileUp className="h-5 w-5 shrink-0 text-emerald-700" />
+                <span>2. Unggah Excel / CSV / JSON</span>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv,.tsv,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/json"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
+              </label>
             </div>
 
-            {/* Template Unduhan & Jenis Data */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
+            {/* Jenis Data & Unduh Template */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-xs font-bold text-slate-500">
+                  Target Upload:
+                </span>
                 {(
                   [
                     { id: 'inventaris', label: 'Inventaris Total' },
@@ -739,7 +738,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => setTargetHint(opt.id)}
-                    className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                    className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors ${
                       targetHint === opt.id
                         ? 'border-blue-600 bg-blue-600 text-white'
                         : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -759,7 +758,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                       state.customColumns
                     )
                   }
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-emerald-200"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-950 hover:bg-emerald-200"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Template Excel (.xlsx)</span>
@@ -772,27 +771,13 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                       state.rooms
                     )
                   }
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-800 hover:bg-slate-100"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>CSV</span>
                 </button>
               </div>
             </div>
-
-            {/* Area Unggah File */}
-            <label className="flex min-h-[56px] cursor-pointer items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-emerald-500 bg-emerald-50/70 px-4 py-3 text-center text-xs font-extrabold text-emerald-950 hover:bg-emerald-100 sm:text-sm">
-              <FileUp className="h-5 w-5 shrink-0 text-emerald-700" />
-              <span>
-                UNGGAH FILE EXCEL (.XLSX / .XLS), CSV, ATAU JSON
-              </span>
-              <input
-                type="file"
-                accept=".xlsx,.xls,.csv,.tsv,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/json"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
 
             {/* Tarik dari Link */}
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -810,7 +795,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                 type="button"
                 disabled={pulling}
                 onClick={() => handlePullUrl(externalUrl)}
-                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1A5276] px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 sm:text-sm"
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#661278] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 sm:text-sm"
               >
                 <RefreshCw
                   className={`h-4 w-4 ${pulling ? 'animate-spin' : ''}`}
@@ -820,16 +805,23 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
             </div>
           </section>
 
-          {/* LANGKAH 2 & 3: PENCOCOKAN SHEET & KOLOM + PRATINJAU */}
+          {/* LANGKAH 2: SIAP SIMPAN INSTAN + PENCOCOKAN KOLOM OPSIONAL */}
           {(mappedSheets.length > 0 || directBackupPayload) && (
-            <section className="animate-pop-in space-y-4 rounded-2xl border-2 border-blue-500 bg-white p-4 sm:rounded-3xl sm:p-5">
+            <section className="animate-pop-in space-y-4 rounded-2xl border-2 border-emerald-500 bg-white p-4 sm:rounded-3xl sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-                <div className="flex items-center gap-2 text-sm font-extrabold text-[#1A5276] sm:text-base">
-                  <Layers className="h-5 w-5" />
-                  <span>Cocokkan Sheet &amp; Kolom ({sourceLabel})</span>
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-900 sm:text-base">
+                    <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                    <span>Data Terbaca &amp; Siap Disimpan ({sourceLabel})</span>
+                  </div>
+                  {computedPayload && (
+                    <p className="mt-0.5 text-xs font-bold text-slate-600">
+                      Otomatis dicocokkan: {renderPreviewCount(computedPayload)}
+                    </p>
+                  )}
                 </div>
 
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => setReplaceMode('merge')}
@@ -852,10 +844,24 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                   >
                     Ganti Daftar
                   </button>
+                  {mappedSheets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowManualMapping((v) => !v)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                    >
+                      <Columns3 className="h-3.5 w-3.5" />
+                      <span>
+                        {showManualMapping
+                          ? 'Sembunyikan Kolom'
+                          : 'Sesuaikan Kolom (Opsional)'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {mappedSheets.length > 0 && activeSheet && (
+              {showManualMapping && mappedSheets.length > 0 && activeSheet && (
                 <>
                   {/* Sheet selector */}
                   <div className="flex flex-wrap gap-2">
@@ -866,7 +872,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                           key={`${sh.sheetName}-${idx}`}
                           className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
                             active
-                              ? 'border-[#1A5276] bg-blue-50'
+                              ? 'border-[#661278] bg-blue-50'
                               : 'border-slate-200 bg-slate-50'
                           }`}
                         >
@@ -964,17 +970,17 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                   <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-200">
                     <table className="w-full border-collapse text-xs sm:text-sm">
                       <thead>
-                        <tr className="bg-[#1A5276] text-left text-white">
-                          <th className="sticky top-0 z-20 bg-[#1A5276] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#0F3D5E]">
+                        <tr className="bg-[#661278] text-left text-white">
+                          <th className="sticky top-0 z-20 bg-[#661278] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#4B0A59]">
                             <span className="inline-flex items-center gap-1.5">
                               <Columns3 className="h-3.5 w-3.5" />
                               <span>Kolom Aplikasi</span>
                             </span>
                           </th>
-                          <th className="sticky top-0 z-20 bg-[#1A5276] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#0F3D5E]">
+                          <th className="sticky top-0 z-20 bg-[#661278] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#4B0A59]">
                             Kolom File Masuk
                           </th>
-                          <th className="sticky top-0 z-20 hidden bg-[#1A5276] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#0F3D5E] sm:table-cell">
+                          <th className="sticky top-0 z-20 hidden bg-[#661278] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#4B0A59] sm:table-cell">
                             Contoh Isi
                           </th>
                         </tr>
@@ -1055,7 +1061,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                             <th className="py-1 pr-2">Nama Barang</th>
                             <th className="py-1 pr-2 text-right">Stock</th>
                             <th className="py-1 pr-2 text-right">Baik</th>
-                            <th className="py-1 text-right">Krg/Brk</th>
+                            <th className="py-1 text-right">Sdg/Brk</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1120,7 +1126,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
           {/* INPUT CEPAT BARANG KE RUANGAN & INVENTARIS TOTAL */}
           <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
             <div className="flex items-center gap-2">
-              <BedDouble className="h-5 w-5 text-[#1A5276]" />
+              <BedDouble className="h-5 w-5 text-[#661278]" />
               <h2 className="text-sm font-extrabold text-slate-900 sm:text-lg">
                 Input Barang per Ruangan (Template Spreadsheet)
               </h2>
@@ -1165,35 +1171,35 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
               <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-300">
                 <table className="w-full min-w-[680px] border-collapse text-xs">
                   <thead>
-                    <tr className="bg-[#1A5276] text-center font-bold text-white">
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                    <tr className="bg-[#661278] text-center font-bold text-white">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Tgl Cek
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Nama Barang *
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Stock
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         In
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Out
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Baik
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Kurang
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Buruk
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Total
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                         Hapus
                       </th>
                     </tr>
@@ -1501,7 +1507,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                         <button
                           type="button"
                           onClick={row.action}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1A5276] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-blue-900"
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#661278] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#4B0A59]"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>Unduh</span>

@@ -32,6 +32,7 @@ export interface InventarisItem {
   buruk: number;
   totalStock: number;
   customValues?: Record<string, string>;
+  _overwriteExisting?: boolean;
 }
 
 export interface RoomItemCheck {
@@ -101,6 +102,35 @@ export interface HasilCekApiData {
   inventarisAwal?: Record<string, number>;
   selisih?: Record<string, number>;
   status?: Record<string, string>;
+}
+
+export interface StaffFeatureConfig {
+  // 5 Kartu Menu Dashboard Staff
+  showInventaris: boolean;
+  showRoomGi: boolean;
+  showHasilCek: boolean;
+  showPengajuan: boolean;
+  showOpname: boolean;
+  // Fitur Dashboard & Pencarian
+  showDashboardSearch: boolean;
+  // Sub-fitur di dalam Menu 1: Inventaris Total
+  showInventarisSummary: boolean;
+  showInventarisDiagram: boolean;
+  showInventarisStockCols: boolean;
+  // Sub-fitur di dalam Menu 2: Cek Kamar / GI
+  showRoomItemQty: boolean;
+  allowStaffAddRoomItem: boolean;
+  showRoomConditionChecks: boolean;
+  // Sub-fitur di dalam Menu 3: Hasil Cek
+  showHasilCekDiagram: boolean;
+  showHasilCekNeraca: boolean;
+  // Sub-fitur di dalam Menu 4: Pengajuan
+  allowStaffCreatePengajuan: boolean;
+  allowStaffAccOrNota: boolean;
+  showPengajuanHarga: boolean;
+  // Sub-fitur di dalam Menu 5: Stok Opname
+  showOpnameStokAwal: boolean;
+  showOpnameRekap: boolean;
 }
 
 export interface AppDataState {

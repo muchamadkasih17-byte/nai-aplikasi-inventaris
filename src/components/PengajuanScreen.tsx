@@ -17,8 +17,6 @@ import {
 import { CustomColumn, PengajuanItem, PengajuanStatus } from '../types';
 import {
   formatRupiah,
-  loadSharedDailyOperator,
-  saveSharedDailyOperator,
   todayISO,
 } from '../services/storageService';
 import { compressImageFile } from '../utils/imageCompress';
@@ -27,6 +25,9 @@ interface PengajuanListProps {
   items: PengajuanItem[];
   draftItems?: PengajuanItem[];
   isAdmin: boolean;
+  allowCreate?: boolean;
+  allowStatusChange?: boolean;
+  showHarga?: boolean;
   backLabel?: string;
   onBack: () => void;
   onAddNew: () => void;
@@ -42,6 +43,9 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
   items,
   draftItems = [],
   isAdmin,
+  allowCreate = true,
+  allowStatusChange = true,
+  showHarga = true,
   backLabel = 'Kembali ke Menu Utama',
   onBack,
   onAddNew,
@@ -111,14 +115,16 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onAddNew}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 sm:min-h-[50px] sm:px-5 sm:text-sm"
-          >
-            <Plus className="h-4 w-4" strokeWidth={2.5} />
-            <span>+ Pengajuan Baru</span>
-          </button>
+          {(isAdmin || allowCreate) && (
+            <button
+              type="button"
+              onClick={onAddNew}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 sm:min-h-[50px] sm:px-5 sm:text-sm"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2.5} />
+              <span>+ Pengajuan Baru</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -246,14 +252,14 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
           <div className="max-h-[65vh] overflow-auto rounded-xl border border-slate-300 bg-white md:hidden">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="bg-[#1A5276] font-bold text-white">
-                  <th className="sticky top-0 z-20 bg-[#1A5276] px-2.5 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                <tr className="bg-[#661278] font-bold text-white">
+                  <th className="sticky top-0 z-20 bg-[#661278] px-2.5 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                     Barang &amp; Tgl
                   </th>
-                  <th className="sticky top-0 z-20 bg-[#1A5276] px-2 py-2 text-right shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 bg-[#661278] px-2 py-2 text-right shadow-[inset_0_-2px_0_#4B0A59]">
                     Qty / Total
                   </th>
-                  <th className="sticky top-0 z-20 bg-[#1A5276] px-2.5 py-2 shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 bg-[#661278] px-2.5 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
                     Status &amp; Aksi
                   </th>
                 </tr>
@@ -324,9 +330,11 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                         <div className="font-extrabold text-slate-900">
                           {item.jumlah} pcs
                         </div>
-                        <div className="text-[11px] font-bold text-emerald-700">
-                          {formatRupiah(item.jumlahHarga)}
-                        </div>
+                        {(isAdmin || showHarga) && (
+                          <div className="text-[11px] font-bold text-emerald-700">
+                            {formatRupiah(item.jumlahHarga)}
+                          </div>
+                        )}
                       </td>
                       <td className="px-2.5 py-2 align-top">
                         <div className="flex flex-col items-start gap-1.5">
@@ -336,7 +344,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                             {item.status}
                           </span>
 
-                          {item.status === 'PENGAJUAN' && (
+                          {(isAdmin || allowStatusChange) && item.status === 'PENGAJUAN' && (
                             <button
                               type="button"
                               onClick={() => onUpdateStatus(item, 'ACC')}
@@ -347,7 +355,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                             </button>
                           )}
 
-                          {item.status === 'ACC' && (
+                          {(isAdmin || allowStatusChange) && item.status === 'ACC' && (
                             <div className="flex flex-wrap gap-1">
                               <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-amber-300 px-2 py-1 text-[11px] font-extrabold text-slate-950">
                                 <Receipt className="h-3 w-3" />
@@ -389,29 +397,33 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
           <div className="hidden max-h-[66vh] overflow-auto rounded-2xl border border-slate-300 bg-white md:block">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="bg-[#1A5276] font-bold text-white">
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                <tr className="bg-[#661278] font-bold text-white">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Tanggal
                   </th>
-                  <th className="sticky top-0 left-0 z-30 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.3)]">
+                  <th className="sticky top-0 left-0 z-30 border border-[#4B0A59] bg-[#661278] px-3 py-3 whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.3)]">
                     Nama Barang
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Jumlah
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Est. Harga
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Jumlah Harga
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  {(isAdmin || showHarga) && (
+                    <>
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                        Est. Harga
+                      </th>
+                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-3 py-3 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                        Jumlah Harga
+                      </th>
+                    </>
+                  )}
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Keterangan
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Foto (01/02/03)
                   </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
+                  <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-3 py-3 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
                     Status &amp; Aksi
                   </th>
                 </tr>
@@ -437,12 +449,16 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                       <td className="font-num border border-slate-200 px-3 py-2.5 text-right font-bold text-slate-900 whitespace-nowrap">
                         {item.jumlah} pcs
                       </td>
-                      <td className="font-num border border-slate-200 px-3 py-2.5 text-right text-slate-700 whitespace-nowrap">
-                        {formatRupiah(item.estimasiHarga)}
-                      </td>
-                      <td className="font-num border border-slate-200 bg-emerald-50/60 px-3 py-2.5 text-right font-extrabold text-emerald-800 whitespace-nowrap">
-                        {formatRupiah(item.jumlahHarga)}
-                      </td>
+                      {(isAdmin || showHarga) && (
+                        <>
+                          <td className="font-num border border-slate-200 px-3 py-2.5 text-right text-slate-700 whitespace-nowrap">
+                            {formatRupiah(item.estimasiHarga)}
+                          </td>
+                          <td className="font-num border border-slate-200 bg-emerald-50/60 px-3 py-2.5 text-right font-extrabold text-emerald-800 whitespace-nowrap">
+                            {formatRupiah(item.jumlahHarga)}
+                          </td>
+                        </>
+                      )}
                       <td className="max-w-[220px] border border-slate-200 px-3 py-2.5 text-xs text-slate-700">
                         {item.description || '-'}
                       </td>
@@ -490,7 +506,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                           >
                             {item.status}
                           </span>
-                          {item.status === 'PENGAJUAN' && (
+                          {(isAdmin || allowStatusChange) && item.status === 'PENGAJUAN' && (
                             <button
                               type="button"
                               onClick={() => onUpdateStatus(item, 'ACC')}
@@ -500,7 +516,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                               <span>ACC</span>
                             </button>
                           )}
-                          {item.status === 'ACC' && (
+                          {(isAdmin || allowStatusChange) && item.status === 'ACC' && (
                             <>
                               <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-extrabold text-slate-950 hover:bg-amber-400">
                                 <Receipt className="h-3.5 w-3.5" />
@@ -529,7 +545,7 @@ export const PengajuanListScreen: React.FC<PengajuanListProps> = ({
                               </button>
                             </>
                           )}
-                          {item.status === 'SELESAI' && !item.fotoNota && (
+                          {(isAdmin || allowStatusChange) && item.status === 'SELESAI' && !item.fotoNota && (
                             <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-amber-200 px-2.5 py-1 text-xs font-extrabold text-slate-900 hover:bg-amber-300">
                               <Receipt className="h-3.5 w-3.5" />
                               <span>Susulkan Nota</span>
@@ -571,10 +587,9 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
   onValidationError,
 }) => {
   const pengColumns = customColumns.filter((c) => c.target === 'pengajuan');
-  const sharedOp = loadSharedDailyOperator();
 
-  const [tanggal, setTanggal] = useState(sharedOp.tanggal || todayISO());
-  const [petugas, setPetugas] = useState(sharedOp.petugas || '');
+  const [tanggal, setTanggal] = useState(todayISO());
+  const [petugas, setPetugas] = useState('');
   const [namaBarang, setNamaBarang] = useState('');
   const [jumlah, setJumlah] = useState<number>(1);
   const [estimasiHarga, setEstimasiHarga] = useState<number>(0);
@@ -585,16 +600,6 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
   const [fotoShopeeInfo, setFotoShopeeInfo] = useState('');
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-
-  const handleDateChange = (nextDate: string) => {
-    setTanggal(nextDate);
-    saveSharedDailyOperator({ tanggal: nextDate, petugas });
-  };
-
-  const handlePetugasChange = (nextPetugas: string) => {
-    setPetugas(nextPetugas);
-    saveSharedDailyOperator({ tanggal, petugas: nextPetugas });
-  };
 
   const jumlahHarga = Number(jumlah || 0) * Number(estimasiHarga || 0);
 
@@ -621,6 +626,10 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!petugas.trim()) {
+      onValidationError('Nama petugas belum diisi, silakan tulis nama Anda sendiri ya.');
+      return;
+    }
     if (!namaBarang.trim()) {
       onValidationError('Nama barang belum diisi, tolong diisi dulu ya.');
       return;
@@ -682,7 +691,7 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
               Buat Pengajuan Beli Baru
             </h1>
             <p className="text-base text-slate-600">
-              Tanggal &amp; petugas diisi 1x untuk hari ini. Pengajuan disimpan di perangkat terlebih dahulu.
+              Tulis tanggal dan nama petugas sendiri untuk pengajuan ini. Data disimpan di perangkat terlebih dahulu.
             </p>
           </div>
         </div>
@@ -690,25 +699,25 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
         <div className="grid grid-cols-1 gap-4 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-4 sm:grid-cols-2">
           <div>
             <label className="block text-sm font-bold text-slate-800">
-              Tanggal Pengajuan (1x/Hari)
+              Tanggal Pengajuan
             </label>
             <input
               type="date"
               value={tanggal}
-              onChange={(e) => handleDateChange(e.target.value)}
+              onChange={(e) => setTanggal(e.target.value)}
               className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none sm:text-base"
             />
           </div>
 
           <div>
             <label className="block text-sm font-bold text-slate-800">
-              Nama Petugas (1x/Hari)
+              Nama Petugas *
             </label>
             <input
               type="text"
               value={petugas}
-              onChange={(e) => handlePetugasChange(e.target.value)}
-              placeholder="Otomatis sama untuk semua kartu hari ini"
+              onChange={(e) => setPetugas(e.target.value)}
+              placeholder="Tulis nama petugas sendiri..."
               className="mt-1.5 min-h-[48px] w-full rounded-xl border border-blue-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none sm:text-base"
             />
           </div>
@@ -861,7 +870,7 @@ export const PengajuanFormScreen: React.FC<PengajuanFormProps> = ({
         <button
           type="submit"
           disabled={saving}
-          className="flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl bg-[#1A5276] px-6 py-4 text-lg font-extrabold text-white transition-colors hover:bg-blue-900 disabled:opacity-60 sm:text-xl"
+          className="flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl bg-[#661278] px-6 py-4 text-lg font-extrabold text-white transition-colors hover:bg-[#4B0A59] disabled:opacity-60 sm:text-xl"
         >
           <HardDrive className="h-6 w-6" />
           <span>{saving ? 'MENYIMPAN...' : 'SIMPAN DI PERANGKAT'}</span>

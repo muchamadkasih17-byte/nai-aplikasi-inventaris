@@ -22,14 +22,21 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sliders,
   Trash2,
   Users,
   Wifi,
 } from 'lucide-react';
-import { AppDataState, InventarisItem, MenuScreen } from '../types';
+import {
+  AppDataState,
+  InventarisItem,
+  MenuScreen,
+  StaffFeatureConfig,
+} from '../types';
 import { buildAppsScriptCode } from '../utils/appsScriptCode';
 import {
   AdminAuthConfig,
+  DEFAULT_STAFF_FEATURE_CONFIG,
   isValidAppsScriptUrl,
   postToAppsScript,
   pullFromAppsScript,
@@ -50,17 +57,24 @@ import {
   SheetMappingConfig,
 } from '../utils/dataTransfer';
 
-export type AdminSettingsTab = 'spreadsheet' | 'tarik' | 'input' | 'kode';
+export type AdminSettingsTab =
+  | 'spreadsheet'
+  | 'tarik'
+  | 'input'
+  | 'staff_view'
+  | 'kode';
 
 interface SettingsScreenProps {
   state: AppDataState;
   isAdmin: boolean;
   adminAuth: AdminAuthConfig;
+  staffConfig: StaffFeatureConfig;
   backLabel?: string;
   onBack: () => void;
   onRequestAdmin: () => void;
   onExitAdmin: () => void;
   onUpdateAdminAuth: (next: AdminAuthConfig) => void;
+  onUpdateStaffConfig: (next: StaffFeatureConfig) => void;
   onSaveConfig: (url: string, spreadsheetId: string, driveFolderId: string) => void;
   onPullData: (remoteData: Partial<AppDataState>) => void;
   onApplyImportedData: (
@@ -91,11 +105,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   state,
   isAdmin,
   adminAuth,
+  staffConfig,
   backLabel = 'Kembali ke Dashboard',
   onBack,
   onRequestAdmin,
   onExitAdmin,
   onUpdateAdminAuth,
+  onUpdateStaffConfig,
   onSaveConfig,
   onPullData,
   onApplyImportedData,
@@ -153,6 +169,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [directBackupPayload, setDirectBackupPayload] =
     useState<ParsedExternalPayload | null>(null);
+  const [showColMatcher, setShowColMatcher] = useState(false);
 
   // --- TAB 3: INPUT DATA CEPAT ADMIN ---
   const [inputRoom, setInputRoom] = useState(
@@ -647,14 +664,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={onRequestAdmin}
             className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
           >
-            <Users className="h-4 w-4 shrink-0 text-[#1A5276]" />
+            <Users className="h-4 w-4 shrink-0 text-[#661278]" />
             <span>Ganti Personel ({adminAuth.activeAdminName})</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenDataTransfer}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-[#1A5276] bg-white px-4 py-2.5 text-sm font-bold text-[#1A5276] hover:bg-blue-50 whitespace-nowrap"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-[#661278] bg-white px-4 py-2.5 text-sm font-bold text-[#661278] hover:bg-blue-50 whitespace-nowrap"
           >
             <ArrowLeftRight className="h-4 w-4 shrink-0" />
             <span>Tarik & Ekspor Lengkap</span>
@@ -712,11 +729,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         </div>
 
-        {/* 4 Tab Navigasi Admin */}
+        {/* 5 Tab Navigasi Admin */}
         <div
           role="tablist"
           aria-label="Menu Pengaturan Admin"
-          className="mt-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1.5 sm:grid-cols-4"
+          className="mt-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1.5 sm:grid-cols-3 lg:grid-cols-5"
         >
           <button
             type="button"
@@ -725,7 +742,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={() => setActiveTab('spreadsheet')}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
               activeTab === 'spreadsheet'
-                ? 'bg-[#1A5276] text-white shadow-sm'
+                ? 'bg-[#661278] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
             }`}
           >
@@ -740,12 +757,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={() => setActiveTab('tarik')}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
               activeTab === 'tarik'
-                ? 'bg-[#1A5276] text-white shadow-sm'
+                ? 'bg-[#661278] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
             }`}
           >
             <ArrowDownToLine className="h-4 w-4 shrink-0" />
-            <span>Tarik Data</span>
+            <span>Tarik &amp; Upload</span>
           </button>
 
           <button
@@ -755,7 +772,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={() => setActiveTab('input')}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
               activeTab === 'input'
-                ? 'bg-[#1A5276] text-white shadow-sm'
+                ? 'bg-[#661278] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
             }`}
           >
@@ -766,11 +783,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'staff_view'}
+            onClick={() => setActiveTab('staff_view')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
+              activeTab === 'staff_view'
+                ? 'bg-emerald-700 text-white shadow-sm'
+                : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
+            }`}
+          >
+            <Sliders className="h-4 w-4 shrink-0" />
+            <span>Menu &amp; Fitur Staff</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'kode'}
             onClick={() => setActiveTab('kode')}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
               activeTab === 'kode'
-                ? 'bg-[#5E217A] text-white shadow-sm'
+                ? 'bg-[#661278] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
             }`}
           >
@@ -801,7 +833,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://script.google.com/macros/s/.../exec"
-                  className="mt-1.5 min-h-[50px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 font-num text-sm text-slate-900 focus:border-[#1A5276] focus:outline-none sm:text-base"
+                  className="mt-1.5 min-h-[50px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 font-num text-sm text-slate-900 focus:border-[#661278] focus:outline-none sm:text-base"
                 />
               </div>
 
@@ -814,7 +846,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="text"
                     value={spreadsheetId}
                     onChange={(e) => setSpreadsheetId(e.target.value)}
-                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#661278] focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -826,7 +858,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="text"
                     value={driveFolderId}
                     onChange={(e) => setDriveFolderId(e.target.value)}
-                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#661278] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -844,7 +876,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="button"
                   onClick={handleTest}
                   disabled={testing}
-                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 whitespace-nowrap sm:text-base"
+                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#661278] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 whitespace-nowrap sm:text-base"
                 >
                   <Wifi className="h-5 w-5" />
                   <span>{testing ? 'Mengetes...' : 'Tes Koneksi Sheet'}</span>
@@ -1025,7 +1057,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {/* Keamanan, Personel & Pemulihan Password Admin */}
           <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
             <div className="flex items-center gap-2.5">
-              <KeyRound className="h-5 w-5 text-[#1A5276]" />
+              <KeyRound className="h-5 w-5 text-[#661278]" />
               <h2 className="text-lg font-extrabold text-slate-900">
                 Keamanan, Personel &amp; Pemulihan Password Admin
               </h2>
@@ -1046,7 +1078,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="text"
                   value={secPassword}
                   onChange={(e) => setSecPassword(e.target.value)}
-                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1058,7 +1090,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="text"
                   value={secRecoveryCode}
                   onChange={(e) => setSecRecoveryCode(e.target.value)}
-                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1070,7 +1102,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="text"
                   value={secQuestion}
                   onChange={(e) => setSecQuestion(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1082,14 +1114,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="text"
                   value={secAnswer}
                   onChange={(e) => setSecAnswer(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#1A5276] focus:bg-white focus:outline-none"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
                 />
               </div>
 
               <div className="md:col-span-2">
                 <button
                   type="submit"
-                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#1A5276] px-5 py-2 text-sm font-extrabold text-white hover:bg-blue-900"
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#661278] px-5 py-2 text-sm font-extrabold text-white hover:bg-[#4B0A59]"
                 >
                   <Save className="h-4 w-4" />
                   <span>Simpan Pengaturan Keamanan Admin</span>
@@ -1160,7 +1192,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadSingleHtml}
-                className="inline-flex min-h-[50px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-blue-900 whitespace-nowrap"
+                className="inline-flex min-h-[50px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#661278] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#4B0A59] whitespace-nowrap"
               >
                 <Download className="h-5 w-5" />
                 <span>Unduh File HTML</span>
@@ -1193,7 +1225,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 onClick={handlePullMain}
                 disabled={pullingMain}
-                className="inline-flex min-h-[52px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 whitespace-nowrap sm:text-base"
+                className="inline-flex min-h-[52px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#661278] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 whitespace-nowrap sm:text-base"
               >
                 <RefreshCw
                   className={`h-5 w-5 ${pullingMain ? 'animate-spin' : ''}`}
@@ -1232,7 +1264,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {/* Via Link */}
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                 <label className="flex items-center gap-2 text-sm font-extrabold text-slate-800">
-                  <Link2 className="h-4 w-4 text-[#1A5276]" />
+                  <Link2 className="h-4 w-4 text-[#661278]" />
                   <span>Tarik dari Link Google Sheets / CSV / JSON</span>
                 </label>
                 <input
@@ -1240,7 +1272,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   value={externalUrl}
                   onChange={(e) => setExternalUrl(e.target.value)}
                   placeholder="https://docs.google.com/spreadsheets/d/..."
-                  className="mt-2 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#1A5276] focus:outline-none"
+                  className="mt-2 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#661278] focus:outline-none"
                 />
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <select
@@ -1260,7 +1292,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="button"
                     onClick={handlePullExternal}
                     disabled={pullingExt}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1A5276] px-4 py-2 text-sm font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 whitespace-nowrap"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#661278] px-4 py-2 text-sm font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 whitespace-nowrap"
                   >
                     <ArrowDownToLine className="h-4 w-4" />
                     <span>{pullingExt ? 'Menarik...' : 'Tarik Link'}</span>
@@ -1302,39 +1334,55 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
             </div>
 
-            {/* Preview & Column Matcher jika ada file/link yang ditarik */}
+            {/* Preview Instan 1-Klik & Column Matcher Opsional */}
             {(mappedSheets.length > 0 || directBackupPayload) && (
-              <div className="mt-5 rounded-2xl border-2 border-[#1A5276]/30 bg-blue-50/40 p-4">
+              <div className="mt-5 rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-extrabold text-slate-900">
-                      Sumber Terbaca: {sourceLabel}
+                    <div className="text-sm font-extrabold text-emerald-950">
+                      Siap Disimpan: {sourceLabel}
                     </div>
-                    <div className="font-num text-xs font-semibold text-slate-600">
-                      Siap disimpan: {totalSummaryCount} baris data (Inventaris:{' '}
+                    <div className="font-num text-xs font-semibold text-emerald-900">
+                      {totalSummaryCount} baris otomatis dicocokkan (Inventaris:{' '}
                       {computedPayload?.inventaris.length || 0} · Kamar:{' '}
                       {computedPayload?.roomChecks.length || 0} · Pengajuan:{' '}
                       {computedPayload?.pengajuan.length || 0} · Opname:{' '}
                       {computedPayload?.opnameEntries.length || 0})
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleApplyExternalPayload}
-                    disabled={savingImport}
-                    className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <Save className="h-4 w-4" />
-                    <span>
-                      {savingImport
-                        ? 'Menyimpan...'
-                        : 'Simpan & Sinkronkan ke Sheet'}
-                    </span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleApplyExternalPayload}
+                      disabled={savingImport}
+                      className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <Save className="h-4 w-4" />
+                      <span>
+                        {savingImport
+                          ? 'Menyimpan...'
+                          : 'Simpan & Sinkronkan Sekarang'}
+                      </span>
+                    </button>
+                    {mappedSheets.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowColMatcher((v) => !v)}
+                        className="inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        <Columns3 className="h-4 w-4" />
+                        <span>
+                          {showColMatcher
+                            ? 'Tutup Pengaturan Kolom'
+                            : 'Ubah Pencocokan Kolom (Opsional)'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {mappedSheets.length > 0 && currentSheet && (
-                  <div className="mt-4 space-y-3">
+                {showColMatcher && mappedSheets.length > 0 && currentSheet && (
+                  <div className="mt-2 space-y-3 border-t border-emerald-200 pt-3">
                     <div className="flex flex-wrap items-center gap-2">
                       {mappedSheets.map((s, idx) => (
                         <button
@@ -1343,7 +1391,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           onClick={() => setActiveSheetIdx(idx)}
                           className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-extrabold whitespace-nowrap ${
                             idx === activeSheetIdx
-                              ? 'bg-[#1A5276] text-white'
+                              ? 'bg-[#661278] text-white'
                               : 'border border-slate-300 bg-white text-slate-700'
                           }`}
                         >
@@ -1382,7 +1430,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                       <table className="w-full border-collapse text-left text-xs">
                         <thead>
-                          <tr className="bg-[#1A5276] text-white">
+                          <tr className="bg-[#661278] text-white">
                             <th className="px-3 py-2 font-bold">Kolom di Aplikasi</th>
                             <th className="px-3 py-2 font-bold">
                               Cocokkan dengan Kolom File
@@ -1597,7 +1645,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="checkbox"
                   checked={alsoToInventaris}
                   onChange={(e) => setAlsoToInventaris(e.target.checked)}
-                  className="h-4 w-4 accent-[#1A5276]"
+                  className="h-4 w-4 accent-[#661278]"
                 />
                 <span>
                   Sekaligus masukkan ke Inventaris Total (Menu 1) & Google Spreadsheet
@@ -1628,7 +1676,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenInventarisForm}
-                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-[#1A5276] px-4 py-3 text-sm font-extrabold text-white hover:bg-blue-900"
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-[#661278] px-4 py-3 text-sm font-extrabold text-white hover:bg-[#4B0A59]"
               >
                 <Plus className="h-4 w-4 shrink-0" />
                 <span>Form Inventaris Lengkap</span>
@@ -1754,7 +1802,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 value={codeSearch}
                 onChange={(e) => setCodeSearch(e.target.value)}
                 placeholder="Cari fungsi atau kata di Code.gs (contoh: doGet, doPost, addCekKamar)..."
-                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-xs font-semibold text-slate-800 focus:border-[#5E217A] focus:outline-none sm:text-sm"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-xs font-semibold text-slate-800 focus:border-[#661278] focus:outline-none sm:text-sm"
               />
             </div>
             {['doGet', 'doPost', 'INVENTARIS', 'CEK KAMAR', 'importDataBatch'].map(
@@ -1765,7 +1813,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   onClick={() => setCodeSearch(codeSearch === chip ? '' : chip)}
                   className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
                     codeSearch === chip
-                      ? 'border-[#5E217A] bg-[#5E217A] text-white'
+                      ? 'border-[#661278] bg-[#661278] text-white'
                       : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
@@ -1779,6 +1827,258 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             {filteredCodeLines}
           </pre>
         </section>
+      )}
+
+      {/* ==================== TAB 5: KONTROL MENU & FITUR MODE STAFF ==================== */}
+      {activeTab === 'staff_view' && (
+        <div className="space-y-5">
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+            <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900 sm:text-xl">
+                  Atur Tampilan Kartu &amp; Fitur di Mode Staff
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Sembunyikan kartu menu atau fitur tertentu saat Mode Staff aktif.{' '}
+                  <strong className="text-slate-900">
+                    Fungsi &amp; sinkronisasi Google Spreadsheet tetap berjalan normal untuk semua data yang diinput Staff.
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateStaffConfig(DEFAULT_STAFF_FEATURE_CONFIG);
+                  onShowFeedback(
+                    'success',
+                    'PENGATURAN STAFF DIRESET',
+                    'Semua kartu menu dan fitur Mode Staff ditampilkan kembali.'
+                  );
+                }}
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+              >
+                Aktifkan Semua Default
+              </button>
+            </div>
+
+            {/* 1. Kartu Menu yang Ditampilkan di Dashboard Staff */}
+            <div className="mt-5">
+              <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                1. Kartu Menu di Dashboard &amp; Navigasi Staff
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Jika dimatikan, Staff tidak melihat kartu tersebut (contoh: Hasil Cek disembunyikan di Staff, namun hasil cek kamar Staff tetap terhitung otomatis di Spreadsheet &amp; Mode Admin).
+              </p>
+
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {(
+                  [
+                    {
+                      key: 'showInventaris',
+                      label: 'Kartu Inventaris Total',
+                      desc: 'Daftar aset keseluruhan yayasan & stok gudang.',
+                    },
+                    {
+                      key: 'showRoomGi',
+                      label: 'Kartu Cek Kamar / GI',
+                      desc: 'Pengecekan kondisi barang di tiap kamar/ruangan.',
+                    },
+                    {
+                      key: 'showHasilCek',
+                      label: 'Kartu Hasil Pengecekan',
+                      desc: 'Rekap hasil cek rumah & neraca ruangan (tetap tersinkron di Spreadsheet meski disembunyikan).',
+                    },
+                    {
+                      key: 'showPengajuan',
+                      label: 'Kartu Pengajuan Barang',
+                      desc: 'Pengajuan pembelian/kebutuhan barang baru.',
+                    },
+                    {
+                      key: 'showOpname',
+                      label: 'Kartu Stok Opname',
+                      desc: 'Catat pemakaian harian & cek stok akhir gudang.',
+                    },
+                    {
+                      key: 'showDashboardSearch',
+                      label: 'Kotak Pencarian Dashboard Staff',
+                      desc: 'Kolom cari cepat menu/barang di halaman depan Mode Staff.',
+                    },
+                  ] as Array<{
+                    key: keyof StaffFeatureConfig;
+                    label: string;
+                    desc: string;
+                  }>
+                ).map((item) => {
+                  const enabled = staffConfig[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() =>
+                        onUpdateStaffConfig({
+                          ...staffConfig,
+                          [item.key]: !enabled,
+                        })
+                      }
+                      className={`flex items-center justify-between gap-3 rounded-2xl border-2 p-3.5 text-left transition-all ${
+                        enabled
+                          ? 'border-emerald-500 bg-emerald-50/70'
+                          : 'border-slate-200 bg-slate-50 opacity-80'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold text-slate-900">
+                          {item.label}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-600">
+                          {item.desc}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-extrabold ${
+                          enabled
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-400 text-white'
+                        }`}
+                      >
+                        {enabled ? 'TAMPIL' : 'SEMBUNYI'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Sub-Fitur di Dalam Setiap Menu Kartu */}
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                2. Fitur di Dalam Menu Kartu (Tampil / Sembunyi di Mode Staff)
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Sembunyikan bagian atau kolom tertentu di dalam setiap menu tanpa mengganggu fungsi penyimpanan data ke Google Spreadsheet.
+              </p>
+
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {(
+                  [
+                    {
+                      key: 'showRoomItemQty',
+                      label: '[Cek Kamar] Tampilkan Jumlah Barang di Kamar',
+                      desc: 'Sembunyikan kolom Jumlah Total & Jumlah Hari Sebelumnya dari Staff (hitungan jumlah tetap masuk ke Spreadsheet).',
+                      highlight: true,
+                    },
+                    {
+                      key: 'allowStaffAddRoomItem',
+                      label: '[Cek Kamar] Tambah Jenis Barang Baru',
+                      desc: 'Tombol tambah jenis barang baru yang ditemukan di dalam kamar.',
+                    },
+                    {
+                      key: 'showRoomConditionChecks',
+                      label: '[Cek Kamar] Pertanyaan Bersih / Rapi / Dilarang',
+                      desc: 'Pilihan cek kebersihan, kerapian, barang dilarang, & catatan kamar.',
+                    },
+                    {
+                      key: 'showInventarisSummary',
+                      label: '[Inventaris] Kotak Ringkasan Total/Baik/Buruk',
+                      desc: '3 angka ringkasan di bagian atas menu Inventaris Total.',
+                    },
+                    {
+                      key: 'showInventarisDiagram',
+                      label: '[Inventaris] Diagram Inventaris per Ruangan',
+                      desc: 'Grafik batang/kurva/lingkaran di menu Inventaris Total.',
+                    },
+                    {
+                      key: 'showInventarisStockCols',
+                      label: '[Inventaris] Kolom Stock / Masuk / Keluar',
+                      desc: 'Tampilkan kolom Stock, Tgl Masuk, In, Tgl Keluar, & Out di tabel Staff.',
+                    },
+                    {
+                      key: 'showHasilCekDiagram',
+                      label: '[Hasil Cek] Diagram & Pembacaan per Ruangan',
+                      desc: 'Grafik & rincian barang per ruangan di bagian atas Hasil Cek.',
+                    },
+                    {
+                      key: 'showHasilCekNeraca',
+                      label: '[Hasil Cek] Tabel Neraca Inventaris & Selisih',
+                      desc: 'Matriks Neraca perbandingan Inventaris Awal vs Hasil Cek.',
+                    },
+                    {
+                      key: 'allowStaffCreatePengajuan',
+                      label: '[Pengajuan] Tombol + Pengajuan Baru',
+                      desc: 'Izin bagi Staff untuk mengajukan pembelian barang baru.',
+                    },
+                    {
+                      key: 'allowStaffAccOrNota',
+                      label: '[Pengajuan] Tombol ACC, Nota & Selesai',
+                      desc: 'Tombol ubah status ACC, upload Foto Nota, dan tandai Selesai.',
+                    },
+                    {
+                      key: 'showPengajuanHarga',
+                      label: '[Pengajuan] Tampilkan Estimasi & Total Harga',
+                      desc: 'Tampilkan nominal harga di daftar pengajuan Mode Staff.',
+                    },
+                    {
+                      key: 'showOpnameStokAwal',
+                      label: '[Stok Opname] Tampilkan Angka Stok Awal & Akhir',
+                      desc: 'Jika disembunyikan, Staff tetap bisa input Pemakaian namun angka sisa gudang tidak ditampilkan.',
+                    },
+                    {
+                      key: 'showOpnameRekap',
+                      label: '[Stok Opname] Tampilkan Tabel Rekap & Ceklist',
+                      desc: 'Tabel rekap harian di bawah opname Staff (tombol Simpan Final tetap aktif).',
+                    },
+                  ] as Array<{
+                    key: keyof StaffFeatureConfig;
+                    label: string;
+                    desc: string;
+                    highlight?: boolean;
+                  }>
+                ).map((feat) => {
+                  const enabled = staffConfig[feat.key];
+                  return (
+                    <button
+                      key={feat.key}
+                      type="button"
+                      onClick={() =>
+                        onUpdateStaffConfig({
+                          ...staffConfig,
+                          [feat.key]: !enabled,
+                        })
+                      }
+                      className={`flex items-center justify-between gap-3 rounded-2xl border-2 p-3.5 text-left transition-all ${
+                        feat.highlight
+                          ? enabled
+                            ? 'border-blue-600 bg-blue-50/70 sm:col-span-2'
+                            : 'border-amber-400 bg-amber-50/60 sm:col-span-2'
+                          : enabled
+                            ? 'border-emerald-500 bg-emerald-50/60'
+                            : 'border-slate-200 bg-slate-50 opacity-80'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold text-slate-900">
+                          {feat.label}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-600">
+                          {feat.desc}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-extrabold ${
+                          enabled
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-rose-600 text-white'
+                        }`}
+                      >
+                        {enabled ? 'TAMPIL' : 'SEMBUNYI'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );

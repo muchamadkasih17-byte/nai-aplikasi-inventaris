@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -29,6 +29,8 @@ interface OpnameScreenProps {
   opnameItems: OpnameItemDef[];
   entries: OpnameEntry[];
   isAdmin: boolean;
+  showStokAwal?: boolean;
+  showOpnameRekap?: boolean;
   backLabel?: string;
   onBack: () => void;
   onSelectStockItem?: (group: OpnameGroup, itemName: string) => void;
@@ -55,6 +57,8 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
   opnameItems,
   entries,
   isAdmin,
+  showStokAwal = true,
+  showOpnameRekap = true,
   backLabel = 'Kembali ke Menu Utama',
   onBack,
   onSelectStockItem,
@@ -69,8 +73,20 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
     loadDailyOpnameSession()
   );
 
+  // Alur Simpel Mode Staff: 'pick' -> 'form' -> 'rekap' (berulang)
+  const [staffStep, setStaffStep] = useState<'pick' | 'form' | 'rekap'>('pick');
+  const pjInputRef = useRef<HTMLInputElement | null>(null);
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const rekapRef = useRef<HTMLElement | null>(null);
+
   const tanggal = session.tanggal;
   const namaPJ = session.namaPJ;
+  const hasNamaPJ = namaPJ.trim().length > 0;
+  const checkedKeys = useMemo(
+    () => session.checkedKeys || [],
+    [session.checkedKeys]
+  );
 
   const setTanggal = (nextTanggal: string) => {
     saveSharedDailyOperator({ tanggal: nextTanggal, petugas: session.namaPJ });
@@ -114,18 +130,7 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
     return Array.from(map.values());
   }, [opnameItems, entries]);
 
-  const [group, setGroup] = useState<OpnameGroup>(() => {
-    const initial = loadDailyOpnameSession();
-    const firstPending = allOpnameItems.find((it) => {
-      const k = makeItemKey(it.group, it.name);
-      return (
-        !initial.drafts[k] &&
-        !initial.skippedKeys.includes(k) &&
-        !initial.sentKeys.includes(k)
-      );
-    });
-    return firstPending?.group || 'RESIDENT';
-  });
+  const [group, setGroup] = useState<OpnameGroup>('RESIDENT');
   const [search, setSearch] = useState('');
 
   const itemsInGroup = useMemo(
@@ -138,19 +143,9 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
     [allOpnameItems, group, search]
   );
 
-  const [selectedItem, setSelectedItem] = useState(() => {
-    const initial = loadDailyOpnameSession();
-    const firstPending = allOpnameItems.find((it) => {
-      const k = makeItemKey(it.group, it.name);
-      return (
-        !initial.drafts[k] &&
-        !initial.skippedKeys.includes(k) &&
-        !initial.sentKeys.includes(k)
-      );
-    });
-    if (firstPending) return firstPending.name;
-    return allOpnameItems.find((it) => it.group === 'RESIDENT')?.name || '';
-  });
+  const [selectedItem, setSelectedItem] = useState(
+    () => allOpnameItems.find((it) => it.group === 'RESIDENT')?.name || ''
+  );
 
   useEffect(() => {
     const allInGroup = allOpnameItems.filter((it) => it.group === group);
@@ -183,7 +178,6 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
     [entries, group, selectedItem]
   );
 
-  // Total dasar dari Spreadsheet (sebelum draft hari ini)
   const baseTotal = useMemo(() => {
     if (itemEntries.length === 0) return 0;
     return itemEntries[itemEntries.length - 1].totalKeseluruhan;
@@ -228,7 +222,6 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
     effectiveStokAwal - Number(jumlah || 0) + effectiveStockMasuk
   );
 
-  // Progres harian seluruh item opname
   const progress = useMemo(() => {
     const draftedItems = allOpnameItems.filter((it) =>
       Boolean(session.drafts[makeItemKey(it.group, it.name)])
@@ -254,9 +247,6 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
       );
     });
     const draftEntries = Object.values(session.drafts);
-    const allHandled =
-      allOpnameItems.length > 0 && remainingItems.length === 0;
-    const readyToSend = allHandled && draftEntries.length > 0;
 
     return {
       draftedItems,
@@ -264,21 +254,62 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
       sentItems,
       remainingItems,
       draftEntries,
-      allHandled,
-      readyToSend,
     };
   }, [allOpnameItems, session]);
 
-  const handleSaveItemToDevice = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedItem) {
+  const handleSelectGroup = (nextGroup: OpnameGroup) => {
+    if (!isAdmin && !hasNamaPJ) {
       onValidationError(
-        'Belum ada jenis barang yang dipilih.'
+        'Nama PJ wajib diisi terlebih dahulu sebelum memilih RESIDENT atau RT.'
       );
+      pjInputRef.current?.focus();
       return;
     }
+    setGroup(nextGroup);
+    if (!isAdmin) {
+      setStaffStep('pick');
+    }
+  };
+
+  const handlePickItem = (itemName: string) => {
+    if (!isAdmin && !hasNamaPJ) {
+      onValidationError(
+        'Nama PJ wajib diisi terlebih dahulu sebelum memilih barang.'
+      );
+      pjInputRef.current?.focus();
+      return;
+    }
+    setSelectedItem(itemName);
+    if (!isAdmin) {
+      setStaffStep('form');
+      window.setTimeout(() => {
+        formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
+
+  const handleToggleChecklist = (key: string) => {
+    setSession((prev) => {
+      const current = prev.checkedKeys || [];
+      const exists = current.includes(key);
+      return {
+        ...prev,
+        checkedKeys: exists
+          ? current.filter((k) => k !== key)
+          : [...current, key],
+      };
+    });
+  };
+
+  const handleSaveItemToDevice = (e: React.FormEvent) => {
+    e.preventDefault();
     if (!namaPJ.trim()) {
-      onValidationError('Nama PJ belum diisi, tolong diisi dulu ya.');
+      onValidationError('Nama PJ wajib diisi terlebih dahulu ya.');
+      pjInputRef.current?.focus();
+      return;
+    }
+    if (!selectedItem) {
+      onValidationError('Belum ada jenis barang yang dipilih.');
       return;
     }
     const adminEditedStokAwal = isAdmin && effectiveStokAwal !== baseTotal;
@@ -291,7 +322,7 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
       onValidationError(
         isAdmin
           ? 'Isi Jumlah Keluar, Stock Masuk, penyesuaian Stok Awal, atau keterangan cek harian.'
-          : 'Isi angka Pemakaian Harian / Keluar atau keterangan hasil cek terlebih dahulu.'
+          : 'Isi Pemakaian / Jumlah Pakai atau Keterangan buat apa terlebih dahulu.'
       );
       return;
     }
@@ -314,13 +345,30 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
     const nextDrafts = { ...session.drafts, [key]: entry };
     const nextSkipped = session.skippedKeys.filter((k) => k !== key);
     const nextSent = session.sentKeys.filter((k) => k !== key);
+    const nextChecked = checkedKeys.includes(key)
+      ? checkedKeys
+      : [...checkedKeys, key];
 
     setSession((prev) => ({
       ...prev,
       drafts: nextDrafts,
       skippedKeys: nextSkipped,
       sentKeys: nextSent,
+      checkedKeys: nextChecked,
     }));
+
+    if (!isAdmin) {
+      setStaffStep('rekap');
+      onShowFeedback?.(
+        'success',
+        `${selectedItem} MASUK REKAP`,
+        `Pemakaian: ${entry.jumlah} · Stok Akhir: ${predictedTotal}. Silakan ceklist lalu pilih Lanjut Pilih Barang atau Simpan Final.`
+      );
+      window.setTimeout(() => {
+        rekapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+      return;
+    }
 
     const nextPending = allOpnameItems.find((it) => {
       const k = makeItemKey(it.group, it.name);
@@ -338,13 +386,15 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
       onShowFeedback?.(
         'success',
         `${selectedItem} DISIMPAN DI PERANGKAT`,
-        `Stok Akhir: ${predictedTotal}. Lanjut ke ${nextPending.name} (${nextPending.group}).`
+        `Stok Akhir: ${predictedTotal}. Lanjut ke ${nextPending.name} (${
+          nextPending.group === 'RUMAH TANGGA' ? 'RT' : nextPending.group
+        }).`
       );
     } else {
       onShowFeedback?.(
         'success',
         `${selectedItem} DISIMPAN DI PERANGKAT`,
-        'Semua barang sudah dicatat/dilewati! Silakan kirim ke Google Spreadsheet.'
+        'Siap dikirim ke Google Spreadsheet.'
       );
     }
   };
@@ -389,31 +439,40 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
         'success',
         `${selectedItem} DILEWATI`,
         nextPending
-          ? `Lanjut ke ${nextPending.name} (${nextPending.group}).`
-          : 'Semua barang sudah selesai dicatat/dilewati! Siap kirim ke Spreadsheet.'
+          ? `Lanjut ke ${nextPending.name}.`
+          : 'Semua barang sudah ditangani!'
       );
     }
   };
 
   const handleUploadAllToSpreadsheet = async () => {
     if (!namaPJ.trim()) {
-      onValidationError('Nama PJ belum diisi, tolong diisi dulu ya.');
-      return;
-    }
-    if (progress.remainingItems.length > 0) {
-      onValidationError(
-        `Masih ada ${progress.remainingItems.length} barang yang belum dicatat atau dilewati.`
-      );
+      onValidationError('Nama PJ wajib diisi dulu sebelum Simpan Final.');
+      pjInputRef.current?.focus();
       return;
     }
     if (progress.draftEntries.length === 0) {
       onValidationError(
-        'Minimal 1 barang harus disimpan di perangkat sebelum dikirim ke Spreadsheet.'
+        'Minimal 1 barang harus dicatat terlebih dahulu sebelum Simpan Final.'
       );
       return;
     }
 
-    const normalizedEntries = progress.draftEntries.map((entry) => ({
+    const activeCheckedEntries =
+      !isAdmin && showOpnameRekap
+        ? progress.draftEntries.filter((e) =>
+            checkedKeys.includes(makeItemKey(e.group, e.kategori))
+          )
+        : progress.draftEntries;
+
+    if (!isAdmin && showOpnameRekap && activeCheckedEntries.length === 0) {
+      onValidationError(
+        'Centang ceklist minimal 1 barang di Rekap Stok sebelum menekan Simpan Final.'
+      );
+      return;
+    }
+
+    const normalizedEntries = activeCheckedEntries.map((entry) => ({
       ...entry,
       tanggal: tanggal || todayISO(),
       namaPJ: namaPJ.trim(),
@@ -429,12 +488,23 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
           ...prev.sentKeys,
           ...normalizedEntries.map((e) => makeItemKey(e.group, e.kategori)),
         ]);
+        const sentKeySet = new Set(
+          normalizedEntries.map((e) => makeItemKey(e.group, e.kategori))
+        );
+        const remainingDrafts: Record<string, OpnameEntry> = {};
+        Object.entries(prev.drafts).forEach(([k, v]) => {
+          if (!sentKeySet.has(k)) remainingDrafts[k] = v;
+        });
         return {
           ...prev,
-          drafts: {},
+          drafts: remainingDrafts,
           sentKeys: Array.from(sentSet),
+          checkedKeys: (prev.checkedKeys || []).filter((k) => !sentKeySet.has(k)),
         };
       });
+      if (!isAdmin) {
+        setStaffStep('pick');
+      }
     }
   };
 
@@ -444,7 +514,11 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
       drafts: {},
       skippedKeys: [],
       sentKeys: [],
+      checkedKeys: [],
     }));
+    if (!isAdmin) {
+      setStaffStep('pick');
+    }
     onShowFeedback?.(
       'success',
       'PROGRES CATATAN HARIAN DIRESET',
@@ -457,9 +531,7 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
     if (!isAdmin) return;
     const cleaned = newItemName.trim();
     if (!cleaned) {
-      onValidationError(
-        'Nama barang baru belum diisi, tolong diisi dulu ya.'
-      );
+      onValidationError('Nama barang baru belum diisi, tolong diisi dulu ya.');
       return;
     }
     if (
@@ -515,8 +587,11 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
         )}
       </div>
 
-      {/* Tanggal & Nama PJ (1x/hari) + Pilih Kategori & Barang */}
-      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6">
+      {/* LANGKAH 1 & 2: TANGGAL HARI INI, NAMA PJ WAJIB, PILIH RESIDENT / RT & PILIH BARANG */}
+      <section
+        ref={pickerRef}
+        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6"
+      >
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
             <h1 className="text-lg font-extrabold text-slate-900 sm:text-2xl">
@@ -524,27 +599,29 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
             </h1>
             <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
               {isAdmin
-                ? 'Mode Admin: dapat menambah/mengubah jenis barang dan menyesuaikan Stok Awal, Masuk, serta Keluar untuk menghitung Stok Akhir.'
-                : 'Mode Staff: Stok Awal gudang terkunci otomatis; silakan isi pemakaian harian / hasil cek untuk menghitung Stok Akhir.'}
+                ? 'Mode Admin: atur Stok Awal, Masuk, Keluar, dan tambah/ubah jenis barang gudang.'
+                : 'Alur Staff: Pilih Tanggal → Ketik Nama PJ → Pilih RESIDENT / RT → Pilih Barang → Isi Pemakaian → Lihat Rekap & Ceklist → Simpan Final.'}
             </p>
           </div>
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari di Stok Gudang..."
-              className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-xs font-medium focus:border-blue-600 focus:bg-white focus:outline-none sm:text-sm"
-            />
-          </div>
+          {(isAdmin || hasNamaPJ) && (
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari barang gudang..."
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-xs font-medium focus:border-blue-600 focus:bg-white focus:outline-none sm:text-sm"
+              />
+            </div>
+          )}
         </div>
 
-        {/* Input Tanggal & Nama PJ 1x per hari */}
+        {/* Input Tanggal Pengambilan & Nama PJ (Wajib sebelum pilih RESIDENT / RT) */}
         <div className="grid grid-cols-1 gap-3 rounded-xl border border-blue-200/80 bg-blue-50/40 p-3 sm:grid-cols-2">
           <div>
             <label className="block text-xs font-bold text-slate-700 sm:text-sm">
-              Tanggal Catatan (1x/Hari)
+              1. Tanggal Pengambilan
             </label>
             <input
               type="date"
@@ -555,51 +632,82 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
           </div>
           <div>
             <label className="block text-xs font-bold text-slate-700 sm:text-sm">
-              Nama PJ / Petugas (1x/Hari) *
+              2. Nama PJ / Pengambil (Wajib diisi dulu) *
             </label>
             <input
+              ref={pjInputRef}
               type="text"
               value={namaPJ}
               onChange={(e) => setNamaPJ(e.target.value)}
-              placeholder="Isi 1x untuk hari ini..."
-              className="mt-1 min-h-[44px] w-full rounded-xl border border-blue-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none sm:text-sm"
+              placeholder="Ketik Nama PJ sebelum pilih RESIDENT / RT..."
+              className={`mt-1 min-h-[44px] w-full rounded-xl border-2 bg-white px-3 text-xs font-semibold text-slate-900 focus:outline-none sm:text-sm ${
+                !isAdmin && !hasNamaPJ
+                  ? 'border-amber-400 focus:border-blue-600'
+                  : 'border-blue-300 focus:border-blue-600'
+              }`}
             />
           </div>
         </div>
 
-        {/* Baris Progres Harian */}
-        {allOpnameItems.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-700">
-            <span>
-              Progres Hari Ini:{' '}
-              <span className="font-num text-[#1A5276]">
-                {progress.draftedItems.length +
-                  progress.skippedItems.length +
-                  progress.sentItems.length}
-                /{allOpnameItems.length}
-              </span>{' '}
-              barang ·{' '}
-              <span className="font-num text-emerald-700">
-                {progress.draftedItems.length} di perangkat
-              </span>{' '}
-              ·{' '}
-              <span className="font-num text-amber-700">
-                {progress.skippedItems.length} dilewati
-              </span>
-              {progress.sentItems.length > 0 && (
-                <>
-                  {' '}
-                  ·{' '}
-                  <span className="font-num text-blue-700">
-                    {progress.sentItems.length} terkirim
-                  </span>
-                </>
-              )}
-            </span>
+        {!isAdmin && !hasNamaPJ && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-amber-950 sm:text-sm">
+            Isi <strong>Nama PJ</strong> di atas terlebih dahulu untuk membuka pilihan <strong>RESIDENT</strong> atau <strong>RT</strong>.
+          </div>
+        )}
 
-            {(progress.draftedItems.length > 0 ||
-              progress.skippedItems.length > 0 ||
-              progress.sentItems.length > 0) && (
+        {/* Pilihan Kategori: RESIDENT atau RT */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => handleSelectGroup('RESIDENT')}
+            className={`min-h-[56px] rounded-2xl border-2 px-4 py-2.5 text-left transition-colors ${
+              !isAdmin && !hasNamaPJ
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
+                : group === 'RESIDENT'
+                ? 'border-[#661278] bg-[#661278] text-white'
+                : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+            }`}
+          >
+            <div className="text-sm font-extrabold sm:text-base">RESIDENT</div>
+            <div className="text-xs opacity-85">Kebutuhan Anak</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectGroup('RUMAH TANGGA')}
+            className={`min-h-[56px] rounded-2xl border-2 px-4 py-2.5 text-left transition-colors ${
+              !isAdmin && !hasNamaPJ
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
+                : group === 'RUMAH TANGGA'
+                ? 'border-teal-700 bg-teal-700 text-white'
+                : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+            }`}
+          >
+            <div className="text-sm font-extrabold sm:text-base">RT</div>
+            <div className="text-xs opacity-85">Rumah Tangga</div>
+          </button>
+        </div>
+
+        {/* Progres Ringkas */}
+        {(isAdmin || hasNamaPJ) &&
+          (progress.draftEntries.length > 0 || progress.sentItems.length > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-700">
+              <span>
+                Tercatat Hari Ini:{' '}
+                <span className="font-num text-emerald-700">
+                  {progress.draftEntries.length} barang di perangkat
+                </span>
+                {progress.sentItems.length > 0 && (
+                  <>
+                    {' '}
+                    ·{' '}
+                    <span className="font-num text-blue-700">
+                      {progress.sentItems.length} terkirim
+                    </span>
+                  </>
+                )}
+              </span>
+
               <button
                 type="button"
                 onClick={handleResetDailyProgress}
@@ -608,659 +716,692 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset Hari Ini</span>
               </button>
-            )}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <button
-            type="button"
-            onClick={() => setGroup('RESIDENT')}
-            className={`min-h-[56px] rounded-2xl border-2 px-4 py-2.5 text-left transition-colors ${
-              group === 'RESIDENT'
-                ? 'border-[#1A5276] bg-[#1A5276] text-white'
-                : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
-            }`}
-          >
-            <div className="text-sm font-extrabold sm:text-base">
-              KEBUTUHAN RESIDENT
-            </div>
-            <div className="text-xs opacity-85">
-              Untuk anak (Sabun Mandi, Shampoo, Sikat Gigi)
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setGroup('RUMAH TANGGA')}
-            className={`min-h-[56px] rounded-2xl border-2 px-4 py-2.5 text-left transition-colors ${
-              group === 'RUMAH TANGGA'
-                ? 'border-teal-700 bg-teal-700 text-white'
-                : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
-            }`}
-          >
-            <div className="text-sm font-extrabold sm:text-base">
-              KEBUTUHAN RUMAH TANGGA
-            </div>
-            <div className="text-xs opacity-85">
-              Barang habis pakai (Sabun Cuci, Wipol, Antiseptik, dll)
-            </div>
-          </button>
-        </div>
-
-        {/* Pilihan Barang dalam Kategori */}
-        {itemsInGroup.length === 0 ? (
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-base font-bold text-slate-700">
-            Belum ada data, silakan tambah dulu ya
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {itemsInGroup.map((it) => {
-              const key = makeItemKey(group, it.name);
-              const draft = session.drafts[key];
-              const isSkipped = !draft && session.skippedKeys.includes(key);
-              const isSent =
-                !draft && !isSkipped && session.sentKeys.includes(key);
-              const list = entries.filter(
-                (e) =>
-                  e.group === group &&
-                  e.kategori.toLowerCase() === it.name.toLowerCase()
-              );
-              const stokAkhir = draft
-                ? draft.totalKeseluruhan
-                : list.length > 0
-                ? list[list.length - 1].totalKeseluruhan
-                : 0;
-              const active = selectedItem === it.name;
-
-              return (
-                <button
-                  key={it.name}
-                  type="button"
-                  onClick={() => setSelectedItem(it.name)}
-                  className={`flex min-h-[68px] flex-col items-start justify-between rounded-2xl border-2 p-3 text-left transition-colors ${
-                    active
-                      ? 'border-emerald-600 bg-emerald-600 text-white'
-                      : draft
-                      ? 'border-emerald-400 bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
-                      : isSent
-                      ? 'border-blue-300 bg-blue-50 text-blue-950 hover:bg-blue-100'
-                      : isSkipped
-                      ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
-                      : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-emerald-400'
-                  }`}
-                >
-                  <div className="flex w-full items-start justify-between gap-1">
-                    <span className="text-xs font-extrabold sm:text-sm">
-                      {it.name}
-                    </span>
-                    {draft && <Check className="h-4 w-4 shrink-0" />}
-                    {isSkipped && <SkipForward className="h-3.5 w-3.5 shrink-0" />}
-                    {isSent && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
-                  </div>
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span
-                      className={`font-num text-xs font-extrabold sm:text-sm ${
-                        active ? 'text-emerald-100' : 'text-emerald-700'
-                      }`}
-                    >
-                      Stok Akhir: {stokAkhir}
-                    </span>
-                    {draft && (
-                      <span className="text-[10px] font-bold opacity-85">
-                        Di Perangkat
-                      </span>
-                    )}
-                    {isSkipped && (
-                      <span className="text-[10px] font-bold opacity-85">
-                        Lewat
-                      </span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* ANGKA BESAR STOK AKHIR DI GUDANG */}
-      <section
-        className={`rounded-2xl border-2 p-5 text-center sm:rounded-3xl sm:p-7 ${
-          currentTotal <= 0
-            ? 'border-rose-300 bg-rose-600 text-white'
-            : 'border-emerald-700 bg-emerald-600 text-white'
-        }`}
-      >
-        <div className="inline-flex items-center gap-2 text-sm font-bold opacity-95 sm:text-base">
-          <PackageCheck className="h-5 w-5 sm:h-6 sm:w-6" />
-          <span>
-            STOK AKHIR DI GUDANG — {selectedItem ? selectedItem.toUpperCase() : '-'} (
-            {group})
-          </span>
-        </div>
-        <div className="font-num mt-1.5 text-5xl font-extrabold tracking-tight sm:text-6xl">
-          {currentTotal}
-        </div>
-        {(isSelectedDrafted || isSelectedSkipped || isSelectedSent) && (
-          <div className="mt-1 text-xs font-bold opacity-90">
-            {isSelectedDrafted
-              ? 'Status: Tersimpan di Perangkat (siap dikirim ke Spreadsheet)'
-              : isSelectedSkipped
-              ? 'Status: Dilewati hari ini'
-              : 'Status: Sudah terkirim ke Spreadsheet hari ini'}
-          </div>
-        )}
-      </section>
-
-      {/* FORM INPUT CATATAN HARIAN: ADMIN vs STAFF */}
-      <form
-        onSubmit={handleSaveItemToDevice}
-        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-extrabold text-slate-900 sm:text-xl">
-            Catat Harian: {selectedItem || '-'}
-          </h2>
-
-          {/* Admin-only Rename / Delete Item Category */}
-          {isAdmin && selectedItem && (onRenameOpnameItem || onDeleteOpnameItem) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {renamingItem ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={renameDraft}
-                    onChange={(e) => setRenameDraft(e.target.value)}
-                    placeholder="Nama baru..."
-                    className="min-h-[34px] rounded-lg border border-blue-400 px-2.5 text-xs font-bold"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const clean = renameDraft.trim();
-                      if (clean && clean !== selectedItem && onRenameOpnameItem) {
-                        await onRenameOpnameItem(group, selectedItem, clean);
-                        setSelectedItem(clean);
-                      }
-                      setRenamingItem(false);
-                    }}
-                    className="min-h-[34px] rounded-lg bg-emerald-600 px-2.5 text-xs font-extrabold text-white"
-                  >
-                    Simpan
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRenamingItem(false)}
-                    className="min-h-[34px] rounded-lg bg-slate-200 px-2 text-xs font-bold text-slate-700"
-                  >
-                    Batal
-                  </button>
-                </div>
-              ) : confirmDeleteItem ? (
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-rose-800">
-                    Hapus "{selectedItem}"?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (onDeleteOpnameItem) {
-                        await onDeleteOpnameItem(group, selectedItem);
-                      }
-                      setConfirmDeleteItem(false);
-                    }}
-                    className="min-h-[32px] rounded-lg bg-rose-600 px-2.5 text-xs font-extrabold text-white"
-                  >
-                    Ya
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteItem(false)}
-                    className="min-h-[32px] rounded-lg bg-slate-200 px-2 text-xs font-bold text-slate-700"
-                  >
-                    Batal
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {onRenameOpnameItem && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRenameDraft(selectedItem);
-                        setRenamingItem(true);
-                        setConfirmDeleteItem(false);
-                      }}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                    >
-                      <Edit2 className="h-3.5 w-3.5" />
-                      <span>Ubah Barang</span>
-                    </button>
-                  )}
-                  {onDeleteOpnameItem && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmDeleteItem(true);
-                        setRenamingItem(false);
-                      }}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Hapus Barang</span>
-                    </button>
-                  )}
-                </>
-              )}
             </div>
           )}
-        </div>
 
-        <div>
-          <label className="block text-xs font-bold text-slate-800 sm:text-sm">
-            Keterangan STP / Hasil Cek Harian
-          </label>
-          <input
-            type="text"
-            value={keteranganSTP}
-            onChange={(e) => setKeteranganSTP(e.target.value)}
-            placeholder="Keterangan pemakaian harian atau catatan gudang..."
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium focus:border-blue-600 focus:outline-none sm:text-base"
-          />
-        </div>
-
-        <div className={`grid gap-3 ${isAdmin ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
-          {/* Stok Awal: Admin bisa edit, Staf dikunci */}
-          <div>
-            <label className="flex items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm">
-              {!isAdmin && <Lock className="h-3.5 w-3.5 text-slate-500" />}
-              <span>
-                Stok Awal Gudang {isAdmin ? '(Edit Admin)' : '(Terkunci)'}
-              </span>
-            </label>
-            {isAdmin ? (
-              <input
-                type="number"
-                min={0}
-                value={stokAwalInput}
-                onChange={(e) =>
-                  setStokAwalInput(Math.max(0, Number(e.target.value)))
-                }
-                className="font-num mt-1.5 min-h-[50px] w-full rounded-xl border-2 border-blue-300 bg-blue-50 px-3 text-xl font-extrabold text-[#1A5276] focus:border-blue-600 focus:bg-white focus:outline-none sm:text-2xl"
-              />
-            ) : (
-              <div className="font-num mt-1.5 flex min-h-[50px] w-full items-center rounded-xl border border-slate-300 bg-slate-100 px-3 text-xl font-extrabold text-slate-700 sm:text-2xl">
-                {baseTotal}
+        {/* Daftar Pilih Barang */}
+        {(isAdmin || (hasNamaPJ && staffStep === 'pick')) && (
+          <>
+            {itemsInGroup.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-base font-bold text-slate-700">
+                Belum ada barang di kategori {group === 'RUMAH TANGGA' ? 'RT' : 'RESIDENT'}.
               </div>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-orange-900 sm:text-sm">
-              Pemakaian Harian / Keluar
-            </label>
-            <input
-              type="number"
-              min={0}
-              value={jumlah}
-              onChange={(e) => setJumlah(Math.max(0, Number(e.target.value)))}
-              className="font-num mt-1.5 min-h-[50px] w-full rounded-xl border-2 border-orange-300 bg-orange-50 px-3 text-xl font-extrabold text-orange-950 focus:border-orange-500 focus:bg-white focus:outline-none sm:text-2xl"
-            />
-          </div>
-
-          {isAdmin && (
-            <div>
-              <label className="block text-xs font-bold text-emerald-900 sm:text-sm">
-                Stock Masuk / Tambah (Admin)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={stock}
-                onChange={(e) => setStock(Math.max(0, Number(e.target.value)))}
-                className="font-num mt-1.5 min-h-[50px] w-full rounded-xl border-2 border-emerald-300 bg-emerald-50 px-3 text-xl font-extrabold text-emerald-950 focus:border-emerald-600 focus:bg-white focus:outline-none sm:text-2xl"
-              />
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-col justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 sm:flex-row sm:items-center">
-          <div>
-            <div className="text-xs font-bold text-emerald-950 sm:text-sm">
-              {isAdmin
-                ? 'Rumus: Stok Akhir = Stok Awal - Keluar + Masuk'
-                : 'Rumus: Stok Akhir = Stok Awal - Pemakaian Harian'}
-            </div>
-            <div className="font-num text-xs font-semibold text-emerald-800 sm:text-sm">
-              {effectiveStokAwal} - {jumlah || 0}
-              {isAdmin ? ` + ${effectiveStockMasuk}` : ''}
-            </div>
-          </div>
-          <div className="text-right">
-            <div className="text-[11px] font-bold text-emerald-900">
-              Stok Akhir
-            </div>
-            <div className="font-num text-3xl font-extrabold text-emerald-700 sm:text-4xl">
-              {predictedTotal}
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto]">
-          <button
-            type="submit"
-            disabled={!selectedItem}
-            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#1A5276] px-5 py-3 text-sm font-extrabold text-white transition-colors hover:bg-blue-900 disabled:opacity-60 sm:rounded-2xl sm:text-base"
-          >
-            <HardDrive className="h-5 w-5 shrink-0" />
-            <span>
-              {isSelectedDrafted
-                ? `PERBARUI DI PERANGKAT (${selectedItem})`
-                : `SIMPAN DI PERANGKAT (${selectedItem || 'BARANG'})`}
-            </span>
-          </button>
-
-          {selectedItem && (
-            <button
-              type="button"
-              onClick={handleToggleSkipItem}
-              className={`flex min-h-[52px] items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-xs font-extrabold transition-colors sm:rounded-2xl sm:text-sm ${
-                isSelectedSkipped
-                  ? 'border-amber-500 bg-amber-100 text-amber-950 hover:bg-amber-200'
-                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <SkipForward className="h-4 w-4 shrink-0" />
-              <span>
-                {isSelectedSkipped
-                  ? `Batal Lewati (${selectedItem})`
-                  : `Lewati ${selectedItem}`}
-              </span>
-            </button>
-          )}
-        </div>
-      </form>
-
-      {/* REKAP OTOMATIS STOK AKHIR SEMUA KATEGORI BARANG */}
-      {allOpnameItems.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-          <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
-            Rekap Stok Akhir Gudang (Kolom Otomatis)
-          </h3>
-          <p className="mt-0.5 text-xs text-slate-600">
-            Setiap jenis barang baru yang ditambahkan otomatis muncul sebagai kolom pada tabel rekap di bawah ini.
-          </p>
-          <div className="mt-2.5 max-h-[42vh] overflow-auto rounded-xl border border-slate-300">
-            <table className="w-full border-collapse text-center text-xs sm:text-sm">
-              <thead>
-                <tr className="bg-[#1A5276] font-bold text-white">
-                  <th className="sticky top-0 left-0 z-30 border border-[#0F3D5E] bg-[#1A5276] px-2.5 py-2 text-left whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.28)]">
-                    Keterangan
-                  </th>
-                  {allOpnameItems.map((it) => (
-                    <th
-                      key={makeItemKey(it.group, it.name)}
-                      className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2.5 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]"
-                    >
-                      {it.name}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="bg-white">
-                  <td className="sticky left-0 z-10 border border-slate-200 bg-slate-100 px-2.5 py-2 text-left font-bold text-slate-800 whitespace-nowrap">
-                    Kategori
-                  </td>
-                  {allOpnameItems.map((it) => (
-                    <td
-                      key={`grp-${makeItemKey(it.group, it.name)}`}
-                      className="border border-slate-200 px-2.5 py-2 text-[11px] font-bold text-slate-600 whitespace-nowrap"
-                    >
-                      {it.group}
-                    </td>
-                  ))}
-                </tr>
-                <tr className="bg-emerald-50/70 font-extrabold">
-                  <td className="sticky left-0 z-10 border border-slate-200 bg-[#1E8449] px-2.5 py-2 text-left text-white whitespace-nowrap">
-                    Stok Akhir
-                  </td>
-                  {allOpnameItems.map((it) => {
-                    const k = makeItemKey(it.group, it.name);
-                    const draft = session.drafts[k];
+            ) : (
+              <div>
+                <div className="mb-2 text-xs font-extrabold text-slate-700 sm:text-sm">
+                  3. Pilih Barang ({group === 'RUMAH TANGGA' ? 'RT' : 'RESIDENT'}):
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {itemsInGroup.map((it) => {
+                    const key = makeItemKey(group, it.name);
+                    const draft = session.drafts[key];
+                    const isSkipped = !draft && session.skippedKeys.includes(key);
+                    const isSent =
+                      !draft && !isSkipped && session.sentKeys.includes(key);
                     const list = entries.filter(
                       (e) =>
-                        e.group === it.group &&
+                        e.group === group &&
                         e.kategori.toLowerCase() === it.name.toLowerCase()
                     );
-                    const akhir = draft
+                    const stokAkhir = draft
                       ? draft.totalKeseluruhan
                       : list.length > 0
                       ? list[list.length - 1].totalKeseluruhan
                       : 0;
+                    const active = selectedItem === it.name;
+
                     return (
-                      <td
-                        key={`akhir-${k}`}
-                        className={`font-num border border-slate-200 px-2.5 py-2 font-extrabold whitespace-nowrap ${
-                          akhir <= 0 ? 'text-rose-700 bg-rose-50' : 'text-emerald-900'
+                      <button
+                        key={it.name}
+                        type="button"
+                        onClick={() => handlePickItem(it.name)}
+                        className={`flex min-h-[68px] flex-col items-start justify-between rounded-2xl border-2 p-3 text-left transition-colors ${
+                          active
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : draft
+                            ? 'border-emerald-400 bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
+                            : isSent
+                            ? 'border-blue-300 bg-blue-50 text-blue-950 hover:bg-blue-100'
+                            : isSkipped
+                            ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
+                            : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-emerald-400'
                         }`}
                       >
-                        {akhir}
-                      </td>
+                        <div className="flex w-full items-start justify-between gap-1">
+                          <span className="text-xs font-extrabold sm:text-sm">
+                            {it.name}
+                          </span>
+                          {draft && <Check className="h-4 w-4 shrink-0" />}
+                          {isSkipped && (
+                            <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          {isSent && (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                        </div>
+                        <div className="flex w-full items-center justify-between gap-1">
+                          {(isAdmin || showStokAwal) ? (
+                            <span
+                              className={`font-num text-xs font-extrabold sm:text-sm ${
+                                active ? 'text-emerald-100' : 'text-emerald-700'
+                              }`}
+                            >
+                              Stok Akhir: {stokAkhir}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-bold opacity-80">
+                              Pilih barang
+                            </span>
+                          )}
+                          {draft && (
+                            <span className="text-[10px] font-bold opacity-85">
+                              Sudah Dicek
+                            </span>
+                          )}
+                        </div>
+                      </button>
                     );
                   })}
-                </tr>
-              </tbody>
-            </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Jika Staff di step form/rekap, tampilkan tombol cepat kembali ke Pilih Barang */}
+        {!isAdmin && hasNamaPJ && staffStep !== 'pick' && (
+          <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+            <span className="text-xs font-bold text-slate-600">
+              Barang aktif: <strong className="text-slate-900">{selectedItem || '-'}</strong> ({group === 'RUMAH TANGGA' ? 'RT' : 'RESIDENT'})
+            </span>
+            <button
+              type="button"
+              onClick={() => setStaffStep('pick')}
+              className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-extrabold text-slate-800 hover:bg-slate-100"
+            >
+              Ganti / Pilih Barang Lain
+            </button>
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
-      {/* PANEL KIRIM KE SPREADSHEET SETELAH SEMUA BARANG SELESAI */}
-      {allOpnameItems.length > 0 && (
-        <section
-          className={`space-y-3 rounded-2xl border-2 p-4 sm:rounded-3xl sm:p-5 ${
-            progress.readyToSend
-              ? 'border-emerald-500 bg-emerald-50/70'
-              : 'border-slate-200 bg-white'
-          }`}
-        >
-          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900 sm:text-lg">
-                Kirim Hasil Catatan Harian ke Google Spreadsheet
-              </h2>
-              <p className="text-xs text-slate-600 sm:text-sm">
-                Data dikirim sekaligus ke Spreadsheet setelah seluruh barang dicatat atau dilewati.
-              </p>
-            </div>
-            <div className="font-num text-xs font-extrabold text-slate-700">
-              {tanggal} · PJ: {namaPJ.trim() || '(Belum diisi)'}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-            <div className="rounded-xl border border-emerald-200 bg-white p-2.5">
-              <div className="font-bold text-emerald-900">
-                Siap Dikirim ({progress.draftedItems.length})
-              </div>
-              <div className="mt-0.5 text-slate-700">
-                {progress.draftedItems.length > 0
-                  ? progress.draftedItems.map((i) => i.name).join(', ')
-                  : 'Belum ada barang disimpan di perangkat'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-amber-200 bg-white p-2.5">
-              <div className="font-bold text-amber-900">
-                Dilewati ({progress.skippedItems.length})
-              </div>
-              <div className="mt-0.5 text-slate-700">
-                {progress.skippedItems.length > 0
-                  ? progress.skippedItems.map((i) => i.name).join(', ')
-                  : 'Tidak ada barang dilewati'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-2.5">
-              <div className="font-bold text-slate-800">
-                Belum Dicatat ({progress.remainingItems.length})
-              </div>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {progress.remainingItems.length === 0 ? (
-                  <span className="font-semibold text-emerald-700">
-                    Semua barang sudah ditangani ✓
-                  </span>
-                ) : (
-                  progress.remainingItems.map((it) => (
-                    <button
-                      key={makeItemKey(it.group, it.name)}
-                      type="button"
-                      onClick={() => {
-                        setGroup(it.group);
-                        setSelectedItem(it.name);
-                      }}
-                      className="rounded-md border border-blue-300 bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-[#1A5276] hover:bg-blue-100"
-                    >
-                      {it.name}
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={uploadingBatch || !progress.readyToSend}
-            onClick={handleUploadAllToSpreadsheet}
-            className={`flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-extrabold transition-colors sm:rounded-2xl sm:text-base ${
-              progress.readyToSend
-                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                : 'cursor-not-allowed bg-slate-200 text-slate-500'
+      {/* FORM INPUT CATATAN HARIAN (Admin selalu tampil; Staff tampil saat step 'form') */}
+      {(isAdmin || (hasNamaPJ && staffStep === 'form')) && selectedItem && (
+        <>
+          {(isAdmin || showStokAwal) && (
+          <section
+            className={`rounded-2xl border-2 p-5 text-center sm:rounded-3xl sm:p-6 ${
+              currentTotal <= 0
+                ? 'border-rose-300 bg-rose-600 text-white'
+                : 'border-emerald-700 bg-emerald-600 text-white'
             }`}
           >
-            <CloudUpload className="h-5 w-5 shrink-0" />
-            <span>
-              {uploadingBatch
-                ? `MENGIRIM ${progress.draftEntries.length} CATATAN KE SPREADSHEET...`
-                : progress.remainingItems.length > 0
-                ? `Catat / Lewati ${progress.remainingItems.length} Barang Tersisa Dulu`
-                : progress.draftEntries.length === 0
-                ? 'Catat Minimal 1 Barang Sebelum Kirim ke Spreadsheet'
-                : `KIRIM SEMUA KE SPREADSHEET (${progress.draftEntries.length} BARANG)`}
-            </span>
-          </button>
-        </section>
+            <div className="inline-flex items-center gap-2 text-sm font-bold opacity-95 sm:text-base">
+              <PackageCheck className="h-5 w-5 sm:h-6 sm:w-6" />
+              <span>
+                STOK AKHIR DI GUDANG — {selectedItem.toUpperCase()} (
+                {group === 'RUMAH TANGGA' ? 'RT' : 'RESIDENT'})
+              </span>
+            </div>
+            <div className="font-num mt-1.5 text-5xl font-extrabold tracking-tight sm:text-6xl">
+              {currentTotal}
+            </div>
+          </section>
+          )}
+
+          <form
+            ref={formRef}
+            onSubmit={handleSaveItemToDevice}
+            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-slate-900 sm:text-xl">
+                Catat Pemakaian: {selectedItem}
+              </h2>
+
+              {/* Admin-only Rename / Delete Item Category */}
+              {isAdmin && (onRenameOpnameItem || onDeleteOpnameItem) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {renamingItem ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        placeholder="Nama baru..."
+                        className="min-h-[34px] rounded-lg border border-blue-400 px-2.5 text-xs font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const clean = renameDraft.trim();
+                          if (
+                            clean &&
+                            clean !== selectedItem &&
+                            onRenameOpnameItem
+                          ) {
+                            await onRenameOpnameItem(group, selectedItem, clean);
+                            setSelectedItem(clean);
+                          }
+                          setRenamingItem(false);
+                        }}
+                        className="min-h-[34px] rounded-lg bg-emerald-600 px-2.5 text-xs font-extrabold text-white"
+                      >
+                        Simpan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenamingItem(false)}
+                        className="min-h-[34px] rounded-lg bg-slate-200 px-2 text-xs font-bold text-slate-700"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : confirmDeleteItem ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-rose-800">
+                        Hapus &ldquo;{selectedItem}&rdquo;?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (onDeleteOpnameItem) {
+                            await onDeleteOpnameItem(group, selectedItem);
+                          }
+                          setConfirmDeleteItem(false);
+                        }}
+                        className="min-h-[32px] rounded-lg bg-rose-600 px-2.5 text-xs font-extrabold text-white"
+                      >
+                        Ya
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteItem(false)}
+                        className="min-h-[32px] rounded-lg bg-slate-200 px-2 text-xs font-bold text-slate-700"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {onRenameOpnameItem && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenameDraft(selectedItem);
+                            setRenamingItem(true);
+                            setConfirmDeleteItem(false);
+                          }}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Edit2 className="h-3.5 w-3.5" />
+                          <span>Ubah Barang</span>
+                        </button>
+                      )}
+                      {onDeleteOpnameItem && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteItem(true);
+                            setRenamingItem(false);
+                          }}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus Barang</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-800 sm:text-sm">
+                Keterangan (Buat apa?)
+              </label>
+              <input
+                type="text"
+                value={keteranganSTP}
+                onChange={(e) => setKeteranganSTP(e.target.value)}
+                placeholder="Misal: Untuk kamar 1 / residen baru / cuci piring..."
+                className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium focus:border-blue-600 focus:outline-none sm:text-base"
+              />
+            </div>
+
+            <div
+              className={`grid gap-3 ${
+                isAdmin
+                  ? 'grid-cols-1 sm:grid-cols-3'
+                  : showStokAwal
+                  ? 'grid-cols-1 sm:grid-cols-2'
+                  : 'grid-cols-1'
+              }`}
+            >
+              {/* Stok Awal: Admin bisa edit, Staf terkunci (atau disembunyikan bila showStokAwal = false) */}
+              {(isAdmin || showStokAwal) && (
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm">
+                    {!isAdmin && <Lock className="h-3.5 w-3.5 text-slate-500" />}
+                    <span>
+                      Stok Awal {isAdmin ? '(Edit Admin)' : '(Terkunci Admin)'}
+                    </span>
+                  </label>
+                  {isAdmin ? (
+                    <input
+                      type="number"
+                      min={0}
+                      value={stokAwalInput}
+                      onChange={(e) =>
+                        setStokAwalInput(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1.5 min-h-[50px] w-full rounded-xl border-2 border-blue-300 bg-blue-50 px-3 text-xl font-extrabold text-[#661278] focus:border-blue-600 focus:bg-white focus:outline-none sm:text-2xl"
+                    />
+                  ) : (
+                    <div className="font-num mt-1.5 flex min-h-[50px] w-full items-center rounded-xl border border-slate-300 bg-slate-100 px-3 text-xl font-extrabold text-slate-700 sm:text-2xl">
+                      {baseTotal}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-orange-900 sm:text-sm">
+                  Pemakaian / Jumlah Pakai
+                </label>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Kurangi jumlah pakai"
+                    onClick={() => setJumlah((p) => Math.max(0, Number(p || 0) - 1))}
+                    className="flex h-[50px] w-12 items-center justify-center rounded-xl border-2 border-orange-300 bg-orange-50 text-xl font-extrabold text-orange-950 hover:bg-orange-100"
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    value={jumlah}
+                    onChange={(e) => setJumlah(Math.max(0, Number(e.target.value)))}
+                    className="font-num min-h-[50px] w-full rounded-xl border-2 border-orange-300 bg-orange-50 px-3 text-center text-xl font-extrabold text-orange-950 focus:border-orange-500 focus:bg-white focus:outline-none sm:text-2xl"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Tambah jumlah pakai"
+                    onClick={() => setJumlah((p) => Number(p || 0) + 1)}
+                    className="flex h-[50px] w-12 items-center justify-center rounded-xl border-2 border-orange-300 bg-orange-50 text-xl font-extrabold text-orange-950 hover:bg-orange-100"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              {isAdmin && (
+                <div>
+                  <label className="block text-xs font-bold text-emerald-900 sm:text-sm">
+                    Stock Masuk / Tambah (Admin)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={stock}
+                    onChange={(e) => setStock(Math.max(0, Number(e.target.value)))}
+                    className="font-num mt-1.5 min-h-[50px] w-full rounded-xl border-2 border-emerald-300 bg-emerald-50 px-3 text-xl font-extrabold text-emerald-950 focus:border-emerald-600 focus:bg-white focus:outline-none sm:text-2xl"
+                  />
+                </div>
+              )}
+            </div>
+
+            {(isAdmin || showStokAwal) && (
+              <div className="flex flex-col justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 sm:flex-row sm:items-center">
+                <div>
+                  <div className="text-xs font-bold text-emerald-950 sm:text-sm">
+                    {isAdmin
+                      ? 'Rumus: Stok Akhir = Stok Awal - Keluar + Masuk'
+                      : 'Rumus: Stok Akhir = Stok Awal - Jumlah Pakai'}
+                  </div>
+                  <div className="font-num text-xs font-semibold text-emerald-800 sm:text-sm">
+                    {effectiveStokAwal} - {jumlah || 0}
+                    {isAdmin ? ` + ${effectiveStockMasuk}` : ''}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[11px] font-bold text-emerald-900">
+                    Stok Akhir
+                  </div>
+                  <div className="font-num text-3xl font-extrabold text-emerald-700 sm:text-4xl">
+                    {predictedTotal}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <button
+                type="submit"
+                className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#661278] px-5 py-3 text-sm font-extrabold text-white transition-colors hover:bg-[#4B0A59] sm:rounded-2xl sm:text-base"
+              >
+                <HardDrive className="h-5 w-5 shrink-0" />
+                <span>
+                  {isAdmin
+                    ? isSelectedDrafted
+                      ? `PERBARUI DI PERANGKAT (${selectedItem})`
+                      : `SIMPAN DI PERANGKAT (${selectedItem})`
+                    : 'SIMPAN & LIHAT REKAP STOK'}
+                </span>
+              </button>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleToggleSkipItem}
+                  className={`flex min-h-[52px] items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-xs font-extrabold transition-colors sm:rounded-2xl sm:text-sm ${
+                    isSelectedSkipped
+                      ? 'border-amber-500 bg-amber-100 text-amber-950 hover:bg-amber-200'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <SkipForward className="h-4 w-4 shrink-0" />
+                  <span>
+                    {isSelectedSkipped
+                      ? `Batal Lewati (${selectedItem})`
+                      : `Lewati ${selectedItem}`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </form>
+        </>
       )}
 
-      {/* TABEL SPREADSHEET CATATAN HARIAN DENGAN KOP ATAS STICKY */}
-      {(progress.draftEntries.length > 0 || entries.length > 0) && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-          <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
-            Daftar Catatan Harian &amp; Stok Akhir (Perangkat &amp; Spreadsheet)
-          </h3>
-          <div className="mt-2.5 max-h-[52vh] overflow-auto rounded-xl border border-slate-300">
-            <table className="w-full border-collapse text-left text-xs sm:text-sm">
-              <thead>
-                <tr className="bg-[#1A5276] font-bold text-white">
-                  <th className="sticky top-0 left-0 z-30 border border-[#0F3D5E] bg-[#1A5276] px-2.5 py-2 whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.3)]">
-                    Barang
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Kategori
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Tanggal
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    PJ
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Stok Awal
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Keluar
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Masuk
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Stok Akhir
-                  </th>
-                  <th className="sticky top-0 z-20 border border-[#0F3D5E] bg-[#1A5276] px-2.5 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#0F3D5E]">
-                    Status
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {progress.draftEntries.map((row) => (
-                  <tr
-                    key={`draft-${row.id}`}
-                    onClick={() => {
-                      setGroup(row.group);
-                      setSelectedItem(row.kategori);
-                    }}
-                    className="cursor-pointer border-t border-slate-200 bg-emerald-50/70 hover:bg-emerald-100/70"
-                  >
-                    <td className="sticky left-0 z-10 border-r border-slate-200 bg-[#D1F2EB] px-2.5 py-2 font-extrabold text-slate-950 whitespace-nowrap">
-                      {row.kategori}
-                    </td>
-                    <td className="px-2 py-2 text-slate-700 whitespace-nowrap">
-                      {row.group}
-                    </td>
-                    <td className="font-num px-2 py-2 text-slate-700 whitespace-nowrap">
-                      {row.tanggal}
-                    </td>
-                    <td className="px-2 py-2 font-semibold text-slate-800 whitespace-nowrap">
-                      {row.namaPJ}
-                    </td>
-                    <td className="font-num px-2 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
-                      {row.totalSebelumnya}
-                    </td>
-                    <td className="font-num px-2 py-2 text-right font-bold text-orange-700 whitespace-nowrap">
-                      {row.jumlah}
-                    </td>
-                    <td className="font-num px-2 py-2 text-right font-bold text-blue-700 whitespace-nowrap">
-                      {row.stock}
-                    </td>
-                    <td className="font-num px-2 py-2 text-right font-extrabold text-emerald-800 whitespace-nowrap">
-                      {row.totalKeseluruhan}
-                    </td>
-                    <td className="px-2.5 py-2 text-right font-bold text-amber-700 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1">
-                        <HardDrive className="h-3.5 w-3.5" />
-                        <span>Di Perangkat</span>
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+      {/* REKAP STOK & CEKLIST + 2 TOMBOL DI BAWAH REKAP (LANJUT PILIH BARANG & SIMPAN FINAL) */}
+      {(progress.draftEntries.length > 0 || (isAdmin && allOpnameItems.length > 0)) && (
+          <section
+            ref={rekapRef}
+            className="space-y-4 rounded-2xl border-2 border-emerald-500 bg-white p-4 sm:rounded-3xl sm:p-5"
+          >
+            {(isAdmin || showOpnameRekap) ? (
+              <>
+                <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900 sm:text-lg">
+                      Rekap Stok &amp; Ceklist Pengambilan
+                    </h3>
+                    <p className="text-xs text-slate-600 sm:text-sm">
+                      Periksa rekap di bawah, centang ceklist barang yang sudah sesuai, lalu pilih <strong>Lanjut Pilih Barang</strong> atau <strong>Simpan Final</strong>.
+                    </p>
+                  </div>
+                  <div className="font-num text-xs font-extrabold text-slate-700">
+                    {tanggal} · PJ: {namaPJ.trim() || '(Belum diisi)'}
+                  </div>
+                </div>
 
-                {[...entries]
-                  .reverse()
-                  .slice(0, 30)
-                  .map((row, idx) => (
+                {/* Tabel Rekap + Ceklist */}
+                {progress.draftEntries.length > 0 && (
+                  <div className="max-h-[45vh] overflow-auto rounded-xl border border-slate-300">
+                    <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-[#661278] font-bold text-white">
+                          <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 text-center whitespace-nowrap">
+                            Ceklist
+                          </th>
+                          <th className="sticky top-0 left-0 z-30 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 whitespace-nowrap">
+                            Barang
+                          </th>
+                          <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap">
+                            Kategori
+                          </th>
+                          <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 whitespace-nowrap">
+                            Keterangan
+                          </th>
+                          {(isAdmin || showStokAwal) && (
+                            <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap">
+                              Stok Awal
+                            </th>
+                          )}
+                          <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap">
+                            Pakai
+                          </th>
+                          {(isAdmin || showStokAwal) && (
+                            <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap">
+                              Stok Akhir
+                            </th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {progress.draftEntries.map((row) => {
+                          const rowKey = makeItemKey(row.group, row.kategori);
+                          const isChecked = checkedKeys.includes(rowKey);
+                          return (
+                            <tr
+                              key={`rekap-${row.id}`}
+                              className={`border-t border-slate-200 ${
+                                isChecked ? 'bg-emerald-50/70' : 'bg-white'
+                              }`}
+                            >
+                              <td className="border-r border-slate-200 px-2.5 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => handleToggleChecklist(rowKey)}
+                                  aria-label={`Ceklist ${row.kategori}`}
+                                  className="h-5 w-5 cursor-pointer accent-emerald-600"
+                                />
+                              </td>
+                              <td className="sticky left-0 z-10 border-r border-slate-200 bg-[#D1F2EB] px-2.5 py-2 font-extrabold text-slate-950 whitespace-nowrap">
+                                {row.kategori}
+                              </td>
+                              <td className="px-2 py-2 font-bold text-slate-700 whitespace-nowrap">
+                                {row.group === 'RUMAH TANGGA' ? 'RT' : row.group}
+                              </td>
+                              <td className="px-2.5 py-2 text-slate-700">
+                                {row.keteranganSTP || '-'}
+                              </td>
+                              {(isAdmin || showStokAwal) && (
+                                <td className="font-num px-2 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
+                                  {row.totalSebelumnya}
+                                </td>
+                              )}
+                              <td className="font-num px-2 py-2 text-right font-bold text-orange-700 whitespace-nowrap">
+                                {row.jumlah}
+                              </td>
+                              {(isAdmin || showStokAwal) && (
+                                <td className="font-num px-2 py-2 text-right font-extrabold text-emerald-800 whitespace-nowrap">
+                                  {row.totalKeseluruhan}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* Tabel Rekap Stok Akhir Kolom Otomatis */}
+                {(isAdmin || showStokAwal) && allOpnameItems.length > 0 && (
+                  <div className="max-h-[34vh] overflow-auto rounded-xl border border-slate-300">
+                    <table className="w-full border-collapse text-center text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-slate-800 font-bold text-white">
+                          <th className="sticky top-0 left-0 z-30 border border-slate-700 bg-slate-800 px-2.5 py-2 text-left whitespace-nowrap">
+                            Rekap Stok Akhir
+                          </th>
+                          {allOpnameItems.map((it) => (
+                            <th
+                              key={makeItemKey(it.group, it.name)}
+                              className="sticky top-0 z-20 border border-slate-700 bg-slate-800 px-2.5 py-2 whitespace-nowrap"
+                            >
+                              {it.name}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr className="bg-white">
+                          <td className="sticky left-0 z-10 border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-left font-bold text-slate-800 whitespace-nowrap">
+                            Kategori
+                          </td>
+                          {allOpnameItems.map((it) => (
+                            <td
+                              key={`grp-${makeItemKey(it.group, it.name)}`}
+                              className="border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-600 whitespace-nowrap"
+                            >
+                              {it.group === 'RUMAH TANGGA' ? 'RT' : it.group}
+                            </td>
+                          ))}
+                        </tr>
+                        <tr className="bg-emerald-50/70 font-extrabold">
+                          <td className="sticky left-0 z-10 border border-slate-200 bg-[#1E8449] px-2.5 py-2 text-left text-white whitespace-nowrap">
+                            Stok Akhir
+                          </td>
+                          {allOpnameItems.map((it) => {
+                            const k = makeItemKey(it.group, it.name);
+                            const draft = session.drafts[k];
+                            const list = entries.filter(
+                              (e) =>
+                                e.group === it.group &&
+                                e.kategori.toLowerCase() === it.name.toLowerCase()
+                            );
+                            const akhir = draft
+                              ? draft.totalKeseluruhan
+                              : list.length > 0
+                              ? list[list.length - 1].totalKeseluruhan
+                              : 0;
+                            return (
+                              <td
+                                key={`akhir-${k}`}
+                                className={`font-num border border-slate-200 px-2.5 py-2 font-extrabold whitespace-nowrap ${
+                                  akhir <= 0
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : 'text-emerald-900'
+                                }`}
+                              >
+                                {akhir}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-extrabold text-slate-900">
+                  {progress.draftEntries.length} barang siap dikirim ke Google Spreadsheet
+                </div>
+                <div className="font-num text-xs font-bold text-slate-600">
+                  {tanggal} · PJ: {namaPJ.trim() || '(Belum diisi)'}
+                </div>
+              </div>
+            )}
+
+            {/* 2 TOMBOL DI BAWAH REKAP: LANJUT PILIH BARANG & SIMPAN FINAL */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  if (!isAdmin) {
+                    setStaffStep('pick');
+                  }
+                  pickerRef.current?.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'start',
+                  });
+                }}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border-2 border-[#661278] bg-white px-5 py-3 text-sm font-extrabold text-[#661278] transition-colors hover:bg-blue-50 sm:rounded-2xl sm:text-base"
+              >
+                <Plus className="h-5 w-5 shrink-0" />
+                <span>Lanjut Pilih Barang</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={uploadingBatch || progress.draftEntries.length === 0}
+                onClick={handleUploadAllToSpreadsheet}
+                className={`flex min-h-[52px] items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-extrabold transition-colors sm:rounded-2xl sm:text-base ${
+                  progress.draftEntries.length > 0
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'cursor-not-allowed bg-slate-200 text-slate-500'
+                }`}
+              >
+                <CloudUpload className="h-5 w-5 shrink-0" />
+                <span>
+                  {uploadingBatch
+                    ? 'MENYIMPAN FINAL...'
+                    : `Simpan Final (${progress.draftEntries.length})`}
+                </span>
+              </button>
+            </div>
+          </section>
+        )}
+
+      {/* TABEL SPREADSHEET CATATAN HARIAN DENGAN KOP ATAS STICKY (Admin atau bila Staff ada riwayat) */}
+      {(isAdmin || showOpnameRekap) &&
+        (progress.draftEntries.length > 0 || entries.length > 0) && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
+            <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
+              Riwayat Catatan Harian &amp; Stok Akhir
+            </h3>
+            <div className="mt-2.5 max-h-[48vh] overflow-auto rounded-xl border border-slate-300">
+              <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-[#661278] font-bold text-white">
+                    <th className="sticky top-0 left-0 z-30 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.3)]">
+                      Barang
+                    </th>
+                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                      Kategori
+                    </th>
+                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                      Tanggal
+                    </th>
+                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                      PJ
+                    </th>
+                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                      Stok Awal
+                    </th>
+                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                      Keluar
+                    </th>
+                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                      Masuk
+                    </th>
+                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                      Stok Akhir
+                    </th>
+                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                      Status
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {progress.draftEntries.map((row) => (
                     <tr
-                      key={row.id}
-                      className={`border-t border-slate-200 ${
-                        idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
-                      }`}
+                      key={`draft-${row.id}`}
+                      onClick={() => handlePickItem(row.kategori)}
+                      className="cursor-pointer border-t border-slate-200 bg-emerald-50/70 hover:bg-emerald-100/70"
                     >
-                      <td className="sticky left-0 z-10 border-r border-slate-200 bg-[#AED6F1]/50 px-2.5 py-2 font-bold text-slate-900 whitespace-nowrap">
+                      <td className="sticky left-0 z-10 border-r border-slate-200 bg-[#D1F2EB] px-2.5 py-2 font-extrabold text-slate-950 whitespace-nowrap">
                         {row.kategori}
                       </td>
                       <td className="px-2 py-2 text-slate-700 whitespace-nowrap">
-                        {row.group}
+                        {row.group === 'RUMAH TANGGA' ? 'RT' : row.group}
                       </td>
                       <td className="font-num px-2 py-2 text-slate-700 whitespace-nowrap">
-                        {row.tanggal || '-'}
+                        {row.tanggal}
                       </td>
                       <td className="px-2 py-2 font-semibold text-slate-800 whitespace-nowrap">
-                        {row.namaPJ || '-'}
+                        {row.namaPJ}
                       </td>
                       <td className="font-num px-2 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
-                        {row.totalSebelumnya ?? '-'}
+                        {row.totalSebelumnya}
                       </td>
                       <td className="font-num px-2 py-2 text-right font-bold text-orange-700 whitespace-nowrap">
                         {row.jumlah}
@@ -1271,26 +1412,69 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
                       <td className="font-num px-2 py-2 text-right font-extrabold text-emerald-800 whitespace-nowrap">
                         {row.totalKeseluruhan}
                       </td>
-                      <td className="px-2.5 py-2 text-right font-bold text-emerald-700 whitespace-nowrap">
+                      <td className="px-2.5 py-2 text-right font-bold text-amber-700 whitespace-nowrap">
                         <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>Spreadsheet</span>
+                          <HardDrive className="h-3.5 w-3.5" />
+                          <span>Di Perangkat</span>
                         </span>
                       </td>
                     </tr>
                   ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+
+                  {[...entries]
+                    .reverse()
+                    .slice(0, 30)
+                    .map((row, idx) => (
+                      <tr
+                        key={row.id}
+                        className={`border-t border-slate-200 ${
+                          idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
+                        }`}
+                      >
+                        <td className="sticky left-0 z-10 border-r border-slate-200 bg-[#AED6F1]/50 px-2.5 py-2 font-bold text-slate-900 whitespace-nowrap">
+                          {row.kategori}
+                        </td>
+                        <td className="px-2 py-2 text-slate-700 whitespace-nowrap">
+                          {row.group === 'RUMAH TANGGA' ? 'RT' : row.group}
+                        </td>
+                        <td className="font-num px-2 py-2 text-slate-700 whitespace-nowrap">
+                          {row.tanggal || '-'}
+                        </td>
+                        <td className="px-2 py-2 font-semibold text-slate-800 whitespace-nowrap">
+                          {row.namaPJ || '-'}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
+                          {row.totalSebelumnya ?? '-'}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-bold text-orange-700 whitespace-nowrap">
+                          {row.jumlah}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-bold text-blue-700 whitespace-nowrap">
+                          {row.stock}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-extrabold text-emerald-800 whitespace-nowrap">
+                          {row.totalKeseluruhan}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-bold text-emerald-700 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>Spreadsheet</span>
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
 
       {isAdmin && showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="animate-pop-in w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl sm:p-7">
             <div className="flex items-center justify-between">
               <h3 className="text-xl font-extrabold text-slate-900">
-                Tambah Barang Baru ({group})
+                Tambah Barang Baru ({group === 'RUMAH TANGGA' ? 'RT' : 'RESIDENT'})
               </h3>
               <button
                 type="button"
