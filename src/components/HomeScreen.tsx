@@ -9,6 +9,7 @@ import {
   Package,
   PackageCheck,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   ShoppingCart,
@@ -21,6 +22,7 @@ interface HomeScreenProps {
   isAdmin: boolean;
   onNavigate: (screen: MenuScreen) => void;
   onOpenDataTransfer: () => void;
+  onSyncSheet?: () => Promise<boolean>;
   onRequestAdmin: () => void;
   onQuickAddBarang: () => void;
   onQuickAddKolom: () => void;
@@ -34,6 +36,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   isAdmin,
   onNavigate,
   onOpenDataTransfer,
+  onSyncSheet,
   onRequestAdmin,
   onQuickAddBarang,
   onQuickAddKolom,
@@ -41,6 +44,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<SearchFilter>('Semua');
+  const [syncing, setSyncing] = useState(false);
+
+  const handleSync = async () => {
+    if (!onSyncSheet) return;
+    setSyncing(true);
+    await onSyncSheet();
+    setSyncing(false);
+  };
 
   const isConnected = isValidAppsScriptUrl(state.appsScriptUrl);
   const totalBarang = state.inventaris.length;
@@ -146,8 +157,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </p>
           </div>
 
-          {/* Tombol Pasang Link Google Sheet (Admin) & Tarik / Data Keluar */}
+          {/* Tombol Sinkronkan Sheet, Tarik / Data Keluar & Pengaturan */}
           <div className="flex flex-wrap gap-2.5 shrink-0">
+            {onSyncSheet && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={handleSync}
+                className="inline-flex min-h-[52px] shrink-0 items-center gap-2 rounded-2xl bg-white/15 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-white/25 whitespace-nowrap disabled:opacity-60 sm:text-base"
+              >
+                <RefreshCw
+                  className={`h-5 w-5 shrink-0 ${syncing ? 'animate-spin' : ''}`}
+                />
+                <span>{syncing ? 'Menyinkronkan...' : 'Sinkronkan Sheet'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onOpenDataTransfer}

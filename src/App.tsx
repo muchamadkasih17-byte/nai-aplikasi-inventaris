@@ -54,7 +54,11 @@ import {
 import { OpnameScreen } from './components/OpnameScreen';
 import { SettingsScreen } from './components/SettingsScreen';
 import { DataTransferScreen } from './components/DataTransferScreen';
-import { AddColumnModal, AddRoomModal } from './components/QuickModals';
+import {
+  AddColumnModal,
+  AddRoomModal,
+  InitialRoomItemInput,
+} from './components/QuickModals';
 import { AdminPasswordModal } from './components/AdminPasswordModal';
 import { ParsedExternalPayload } from './utils/dataTransfer';
 
@@ -512,7 +516,39 @@ export default function App() {
     );
   };
 
-  const handleSaveNewRoom = async (roomName: string) => {
+  const handleSyncFromSheet = useCallback(
+    async (withFeedback = false): Promise<boolean> => {
+      const res = await pullFromAppsScript(state.appsScriptUrl);
+      if (res.ok && res.data) {
+        applyRemoteData(res.data);
+        if (withFeedback) {
+          setFeedback({
+            type: 'success',
+            title: 'DATA TERSINKRON DENGAN SPREADSHEET',
+            detail:
+              'Seluruh daftar barang, ruangan, hasil cek, pengajuan, dan stok opname sudah diperbarui.',
+          });
+        }
+        return true;
+      }
+      if (withFeedback) {
+        setFeedback({
+          type: 'error',
+          title: 'Belum dapat menyinkronkan dengan Google Spreadsheet.',
+          detail:
+            res.error ||
+            'Pastikan koneksi internet aktif dan URL Apps Script sudah ter-deploy.',
+        });
+      }
+      return false;
+    },
+    [applyRemoteData, state.appsScriptUrl]
+  );
+
+  const handleSaveNewRoom = async (
+    roomName: string,
+    initialItems?: InitialRoomItemInput[]
+  ) => {
     if (!isAdmin) return;
     if (state.rooms.some((r) => r.toLowerCase() === roomName.toLowerCase())) {
       showFeedback(
@@ -522,9 +558,42 @@ export default function App() {
       );
       return;
     }
+
+    const baseNomor =
+      state.inventaris.length > 0
+        ? Math.max(...state.inventaris.map((i) => i.nomor)) + 1
+        : 1;
+    const today = new Date().toISOString().slice(0, 10);
+    const createdItems: InventarisItem[] = (initialItems || []).map(
+      (it, idx) => ({
+        id: `inv_rm_${Date.now()}_${idx}`,
+        nomor: baseNomor + idx,
+        kelompok: roomName,
+        inspectionDate: today,
+        namaBarang: it.namaBarang.trim(),
+        stock: Number(it.stock || 0),
+        tanggalMasuk: today,
+        qtyIn: 0,
+        tanggalKeluar: '',
+        qtyOut: 0,
+        baik: Number(it.baik || 0),
+        kurang: Number(it.kurang || 0),
+        buruk: Number(it.buruk || 0),
+        totalStock:
+          Number(it.baik || 0) +
+          Number(it.kurang || 0) +
+          Number(it.buruk || 0),
+        customValues: {},
+      })
+    );
+
     setState((prev) => ({
       ...prev,
       rooms: [...prev.rooms, roomName],
+      inventaris:
+        createdItems.length > 0
+          ? [...prev.inventaris, ...createdItems]
+          : prev.inventaris,
     }));
     setShowAddRoomModal(false);
 
@@ -534,12 +603,74 @@ export default function App() {
       namaRuangan: roomName,
     });
 
+    if (createdItems.length > 0) {
+      await postToAppsScript(state.appsScriptUrl, {
+        action: 'importDataBatch',
+        rooms: [roomName],
+        inventaris: createdItems,
+        customColumns: state.customColumns,
+      });
+    }
+
     showFeedback(
       'success',
       'BERHASIL DISIMPAN',
       syncRes.synced
-        ? `Ruangan "${roomName}" sudah ditambahkan ke aplikasi dan Google Spreadsheet.`
-        : `Ruangan "${roomName}" sudah siap dipakai untuk Cek Kamar.`
+        ? `Ruangan "${roomName}"${
+            createdItems.length > 0
+              ? ` beserta ${createdItems.length} barang`
+              : ''
+          } sudah ditambahkan ke aplikasi dan Google Spreadsheet.`
+        : `Ruangan "${roomName}"${
+            createdItems.length > 0
+              ? ` beserta ${createdItems.length} barang`
+              : ''
+          } sudah siap dipakai untuk Cek Kamar.`
+    );
+  };
+
+  const handleAddRoomItemToInventaris = async (
+    roomName: string,
+    draft: Omit<InventarisItem, 'id' | 'nomor'>
+  ) => {
+    if (!isAdmin) return;
+    const nextNo =
+      state.inventaris.length > 0
+        ? Math.max(...state.inventaris.map((i) => i.nomor)) + 1
+        : 1;
+    const newItem: InventarisItem = {
+      ...draft,
+      id: `inv_tpl_${Date.now()}`,
+      nomor: nextNo,
+      kelompok: roomName,
+    };
+
+    setState((prev) => {
+      const existsIdx = prev.inventaris.findIndex(
+        (x) => x.namaBarang.toLowerCase() === newItem.namaBarang.toLowerCase()
+      );
+      const updated =
+        existsIdx >= 0
+          ? prev.inventaris.map((x, i) =>
+              i === existsIdx ? { ...newItem, id: x.id, nomor: x.nomor } : x
+            )
+          : [...prev.inventaris, newItem];
+      return { ...prev, inventaris: updated };
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'addBarangBaru',
+      item: newItem,
+      ...newItem,
+      customColumns: state.customColumns,
+    });
+
+    showFeedback(
+      'success',
+      'BARANG KAMAR TERSIMPAN',
+      syncRes.synced
+        ? `"${newItem.namaBarang}" (${roomName}) tersimpan sesuai template & masuk ke Google Spreadsheet.`
+        : `"${newItem.namaBarang}" (${roomName}) tersimpan di daftar kamar.`
     );
   };
 
@@ -813,7 +944,9 @@ export default function App() {
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
       action: 'importDataBatch',
+      rooms: payload.rooms,
       inventaris: payload.inventaris,
+      roomChecks: payload.roomChecks,
       pengajuan: payload.pengajuan,
       opnameEntries: payload.opnameEntries,
       customColumns: state.customColumns,
@@ -823,15 +956,19 @@ export default function App() {
       payload.inventaris.length +
       payload.pengajuan.length +
       payload.opnameEntries.length +
-      payload.roomChecks.length;
+      payload.roomChecks.length +
+      payload.rooms.length;
 
     showFeedback(
       'success',
-      'DATA BERHASIL DIMASUKKAN',
+      'DATA BERHASIL DISIMPAN & DISINKRONKAN',
       syncRes.synced
-        ? `${total} baris data dari "${payload.sourceLabel}" sudah masuk ke aplikasi & Google Spreadsheet.`
-        : `${total} baris data dari "${payload.sourceLabel}" sudah masuk dan tersimpan di aplikasi.`
+        ? `${total} data dari "${payload.sourceLabel}" sudah masuk ke aplikasi & Google Spreadsheet.`
+        : `${total} data dari "${payload.sourceLabel}" sudah masuk dan tersimpan di aplikasi.`
     );
+    if (syncRes.synced) {
+      void syncMenuFromApi('hasil_cek');
+    }
   };
 
   const handleRecordBarangKeluar = async (
@@ -1105,6 +1242,7 @@ export default function App() {
             isAdmin={isAdmin}
             onNavigate={navigate}
             onOpenDataTransfer={() => navigate('data_transfer')}
+            onSyncSheet={() => handleSyncFromSheet(true)}
             onRequestAdmin={() => setShowAdminModal(true)}
             onQuickAddBarang={() => {
               if (!isAdmin) return;
@@ -1124,6 +1262,7 @@ export default function App() {
             isAdmin={isAdmin}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
+            onSyncSheet={() => handleSyncFromSheet(true)}
             onAddNew={() => {
               if (!isAdmin) return;
               setEditingInventaris(null);
@@ -1164,7 +1303,16 @@ export default function App() {
             isAdmin={isAdmin}
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
-            onAddRoom={() => isAdmin && setShowAddRoomModal(true)}
+            onAddRoom={() => {
+              if (isAdmin) {
+                setShowAddRoomModal(true);
+              } else {
+                setShowAdminModal(true);
+              }
+            }}
+            onSyncSheet={() => handleSyncFromSheet(true)}
+            onOpenImportTemplate={() => navigate('data_transfer')}
+            onAddRoomItemToInventaris={handleAddRoomItemToInventaris}
             onSaveCheck={handleSaveRoomGI}
             onValidationError={(msg) => showFeedback('error', msg)}
           />
@@ -1225,6 +1373,7 @@ export default function App() {
             backLabel={backButtonLabel}
             onBack={() => goBack(false)}
             onRequestAdmin={() => setShowAdminModal(true)}
+            onSyncFromMainSheet={() => handleSyncFromSheet(false)}
             onApplyImportedData={handleApplyImportedData}
             onRecordBarangKeluar={handleRecordBarangKeluar}
             onShowFeedback={showFeedback}

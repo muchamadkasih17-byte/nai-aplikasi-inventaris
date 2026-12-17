@@ -5,6 +5,7 @@ import {
   Columns3,
   Pencil,
   Plus,
+  RefreshCw,
   Save,
   Trash2,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ interface InventarisListProps {
   isAdmin: boolean;
   backLabel?: string;
   onBack: () => void;
+  onSyncSheet?: () => Promise<boolean>;
   onAddNew: () => void;
   onEdit: (item: InventarisItem) => void;
   onDelete: (item: InventarisItem) => void;
@@ -43,6 +45,7 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   isAdmin,
   backLabel = 'Kembali ke Menu Utama',
   onBack,
+  onSyncSheet,
   onAddNew,
   onEdit,
   onDelete,
@@ -50,8 +53,16 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<InventarisFilter>('Semua');
+  const [syncing, setSyncing] = useState(false);
   const [confirmDeleteItem, setConfirmDeleteItem] =
     useState<InventarisItem | null>(null);
+
+  const handleSync = async () => {
+    if (!onSyncSheet) return;
+    setSyncing(true);
+    await onSyncSheet();
+    setSyncing(false);
+  };
 
   const invColumns = customColumns.filter((c) => c.target === 'inventaris');
 
@@ -145,27 +156,41 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
           <span>{backLabel}</span>
         </button>
 
-        {isAdmin && (
-          <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-3">
+          {onSyncSheet && (
             <button
               type="button"
-              onClick={onAddColumn}
-              className="inline-flex min-h-[54px] items-center gap-2 rounded-2xl bg-blue-100 px-5 py-3 text-base font-extrabold text-blue-900 hover:bg-blue-200"
+              disabled={syncing}
+              onClick={handleSync}
+              className="inline-flex min-h-[54px] items-center gap-2 rounded-2xl bg-[#1A5276] px-5 py-3 text-base font-extrabold text-white hover:bg-blue-900 disabled:opacity-60"
             >
-              <Columns3 className="h-5 w-5" />
-              <span>+ TAMBAH KOLOM BARU</span>
+              <RefreshCw className={`h-5 w-5 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? 'SINKRON...' : 'Sinkronkan Sheet'}</span>
             </button>
+          )}
 
-            <button
-              type="button"
-              onClick={onAddNew}
-              className="inline-flex min-h-[54px] items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-base font-extrabold text-white hover:bg-emerald-700"
-            >
-              <Plus className="h-5 w-5" strokeWidth={2.5} />
-              <span>+ TAMBAH BARANG BARU</span>
-            </button>
-          </div>
-        )}
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={onAddColumn}
+                className="inline-flex min-h-[54px] items-center gap-2 rounded-2xl bg-blue-100 px-5 py-3 text-base font-extrabold text-blue-900 hover:bg-blue-200"
+              >
+                <Columns3 className="h-5 w-5" />
+                <span>+ TAMBAH KOLOM BARU</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onAddNew}
+                className="inline-flex min-h-[54px] items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-base font-extrabold text-white hover:bg-emerald-700"
+              >
+                <Plus className="h-5 w-5" strokeWidth={2.5} />
+                <span>+ TAMBAH BARANG BARU</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Header, 3 Kotak Ringkasan, Search Box & Filter Cepat */}

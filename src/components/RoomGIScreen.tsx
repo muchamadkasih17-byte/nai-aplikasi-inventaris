@@ -3,13 +3,17 @@ import {
   ArrowLeft,
   BedDouble,
   CheckCircle2,
+  Download,
+  FileSpreadsheet,
   Info,
   Plus,
+  RefreshCw,
   Save,
   Search,
 } from 'lucide-react';
 import { InventarisItem, RoomGICheck, RoomItemCheck } from '../types';
 import { todayISO } from '../services/storageService';
+import { downloadSpreadsheetTemplateXlsx } from '../utils/dataTransfer';
 
 interface RoomGIScreenProps {
   rooms: string[];
@@ -19,6 +23,12 @@ interface RoomGIScreenProps {
   backLabel?: string;
   onBack: () => void;
   onAddRoom: () => void;
+  onSyncSheet?: () => Promise<boolean>;
+  onOpenImportTemplate?: () => void;
+  onAddRoomItemToInventaris?: (
+    roomName: string,
+    item: Omit<InventarisItem, 'id' | 'nomor'>
+  ) => Promise<void>;
   onSaveCheck: (check: RoomGICheck) => Promise<void>;
   onValidationError: (msg: string) => void;
 }
@@ -31,6 +41,9 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
   backLabel = 'Kembali ke Menu Utama',
   onBack,
   onAddRoom,
+  onSyncSheet,
+  onOpenImportTemplate,
+  onAddRoomItemToInventaris,
   onSaveCheck,
   onValidationError,
 }) => {
@@ -38,10 +51,22 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
   const [petugas, setPetugas] = useState('');
   const [selectedRoom, setSelectedRoom] = useState(rooms[0] || '');
   const [searchItem, setSearchItem] = useState('');
+  const [roomScopeOnly, setRoomScopeOnly] = useState(false);
   const [items, setItems] = useState<RoomItemCheck[]>([]);
   const [openKurangIdx, setOpenKurangIdx] = useState<Record<number, boolean>>({});
   const [openBurukIdx, setOpenBurukIdx] = useState<Record<number, boolean>>({});
   const [extraBarang, setExtraBarang] = useState('');
+  const [showTemplateInput, setShowTemplateInput] = useState(false);
+  const [tplNama, setTplNama] = useState('');
+  const [tplDate, setTplDate] = useState(todayISO());
+  const [tplStock, setTplStock] = useState<number>(1);
+  const [tplIn, setTplIn] = useState<number>(0);
+  const [tplOut, setTplOut] = useState<number>(0);
+  const [tplBaik, setTplBaik] = useState<number>(1);
+  const [tplKurang, setTplKurang] = useState<number>(0);
+  const [tplBuruk, setTplBuruk] = useState<number>(0);
+  const [savingTpl, setSavingTpl] = useState(false);
+  const [syncingSheet, setSyncingSheet] = useState(false);
   const [bersih, setBersih] = useState<'Ya' | 'Tidak'>('Ya');
   const [rapi, setRapi] = useState<'Ya' | 'Tidak'>('Ya');
   const [dilarang, setDilarang] = useState<'Tidak Ada' | 'Ada'>('Tidak Ada');
@@ -159,6 +184,70 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
     setExtraBarang('');
   };
 
+  const handleSaveTemplateItem = async () => {
+    if (!tplNama.trim()) {
+      onValidationError('Nama barang belum diisi, tolong diisi dulu ya.');
+      return;
+    }
+    const cleanName = tplNama.trim();
+    const total = Number(tplBaik || 0) + Number(tplKurang || 0) + Number(tplBuruk || 0);
+    const pasti = total > 0 ? total : Number(tplStock || 0);
+
+    setItems((prev) => {
+      const idx = prev.findIndex(
+        (x) => x.barang.toLowerCase() === cleanName.toLowerCase()
+      );
+      const nextRow: RoomItemCheck = {
+        barang: cleanName,
+        jumlahMentah: Number(tplStock || pasti),
+        jumlahPasti: pasti,
+        baik: Number(tplBaik || 0),
+        kurang: Number(tplKurang || 0),
+        buruk: Number(tplBuruk || 0),
+      };
+      if (idx >= 0) {
+        return prev.map((x, i) => (i === idx ? nextRow : x));
+      }
+      return [...prev, nextRow];
+    });
+
+    if (isAdmin && onAddRoomItemToInventaris && selectedRoom) {
+      setSavingTpl(true);
+      await onAddRoomItemToInventaris(selectedRoom, {
+        kelompok: selectedRoom,
+        inspectionDate: tplDate || todayISO(),
+        namaBarang: cleanName,
+        stock: Number(tplStock || 0),
+        tanggalMasuk: tplDate || todayISO(),
+        qtyIn: Number(tplIn || 0),
+        tanggalKeluar: '',
+        qtyOut: Number(tplOut || 0),
+        baik: Number(tplBaik || 0),
+        kurang: Number(tplKurang || 0),
+        buruk: Number(tplBuruk || 0),
+        totalStock: total,
+        customValues: {},
+      });
+      setSavingTpl(false);
+    }
+
+    setTplNama('');
+    setTplStock(1);
+    setTplIn(0);
+    setTplOut(0);
+    setTplBaik(1);
+    setTplKurang(0);
+    setTplBuruk(0);
+    setShowTemplateInput(false);
+  };
+
+  const handleSyncNow = async () => {
+    if (!onSyncSheet) return;
+    setSyncingSheet(true);
+    await onSyncSheet();
+    setSyncingSheet(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!petugas.trim()) {
@@ -188,11 +277,28 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
     setKeteranganKamar('');
   };
 
+  const roomSpecificItemNames = new Set(
+    inventaris
+      .filter(
+        (inv) =>
+          (inv.kelompok || '').trim().toLowerCase() ===
+          selectedRoom.trim().toLowerCase()
+      )
+      .map((inv) => inv.namaBarang.toLowerCase())
+  );
+
   const visibleItems = items
     .map((item, originalIndex) => ({ item, originalIndex }))
-    .filter(({ item }) =>
-      item.barang.toLowerCase().includes(searchItem.trim().toLowerCase())
-    );
+    .filter(({ item }) => {
+      const matchSearch = item.barang
+        .toLowerCase()
+        .includes(searchItem.trim().toLowerCase());
+      if (!matchSearch) return false;
+      if (roomScopeOnly && roomSpecificItemNames.size > 0) {
+        return roomSpecificItemNames.has(item.barang.toLowerCase());
+      }
+      return true;
+    });
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -206,16 +312,30 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
           <span>{backLabel}</span>
         </button>
 
-        {isAdmin && (
+        <div className="flex flex-wrap gap-2.5">
+          {onSyncSheet && (
+            <button
+              type="button"
+              disabled={syncingSheet}
+              onClick={handleSyncNow}
+              className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-[#1A5276] px-4 py-3 text-sm font-extrabold text-white hover:bg-blue-900 disabled:opacity-60 sm:text-base"
+            >
+              <RefreshCw
+                className={`h-5 w-5 ${syncingSheet ? 'animate-spin' : ''}`}
+              />
+              <span>{syncingSheet ? 'SINKRON...' : 'Sinkronkan Sheet'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onAddRoom}
-            className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-amber-300 px-5 py-3 text-base font-bold text-slate-950 hover:bg-amber-400"
+            className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-amber-300 px-5 py-3 text-sm font-extrabold text-slate-950 hover:bg-amber-400 sm:text-base"
           >
             <Plus className="h-5 w-5" strokeWidth={2.5} />
             <span>+ TAMBAH RUANGAN BARU</span>
           </button>
-        )}
+        </div>
       </div>
 
       <form
@@ -298,9 +418,37 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
         {/* 4. Hitung Barang di Kamar */}
         <div className="space-y-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <h2 className="text-xl font-extrabold text-slate-900">
-              Hitung Barang di {selectedRoom || 'Kamar'}
-            </h2>
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900">
+                Hitung Barang di {selectedRoom || 'Kamar'}
+              </h2>
+              {roomSpecificItemNames.size > 0 && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRoomScopeOnly(true)}
+                    className={`rounded-xl border px-3 py-1 text-xs font-extrabold ${
+                      roomScopeOnly
+                        ? 'border-[#1A5276] bg-[#1A5276] text-white'
+                        : 'border-slate-300 bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    Barang {selectedRoom} ({roomSpecificItemNames.size})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoomScopeOnly(false)}
+                    className={`rounded-xl border px-3 py-1 text-xs font-extrabold ${
+                      !roomScopeOnly
+                        ? 'border-[#1A5276] bg-[#1A5276] text-white'
+                        : 'border-slate-300 bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    Semua Barang ({items.length})
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -467,22 +615,203 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
             )}
           </div>
 
-          <div className="flex flex-col gap-2 rounded-2xl border border-dashed border-slate-300 bg-white p-4 sm:flex-row">
-            <input
-              type="text"
-              value={extraBarang}
-              onChange={(e) => setExtraBarang(e.target.value)}
-              placeholder="Ada barang lain di kamar? Ketik namanya di sini..."
-              className="min-h-[48px] flex-1 rounded-xl border border-slate-300 px-4 text-base font-medium focus:border-blue-600 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={handleAddExtraItem}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-blue-100 px-5 py-2.5 text-base font-bold text-blue-900 hover:bg-blue-200"
-            >
-              <Plus className="h-5 w-5" />
-              <span>Tambah ke Daftar</span>
-            </button>
+          <div className="space-y-3 rounded-2xl border border-dashed border-slate-300 bg-white p-4">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={extraBarang}
+                onChange={(e) => setExtraBarang(e.target.value)}
+                placeholder="Ada barang lain di kamar? Ketik namanya di sini..."
+                className="min-h-[48px] flex-1 rounded-xl border border-slate-300 px-4 text-base font-medium focus:border-blue-600 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleAddExtraItem}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-blue-100 px-5 py-2.5 text-base font-bold text-blue-900 hover:bg-blue-200"
+              >
+                <Plus className="h-5 w-5" />
+                <span>Tambah ke Daftar</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setShowTemplateInput((p) => !p)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-100 px-4 py-2 text-sm font-extrabold text-emerald-950 hover:bg-emerald-200"
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                <span>
+                  {showTemplateInput
+                    ? 'Tutup Form Template Spreadsheet'
+                    : `+ Input Barang "${selectedRoom || 'Kamar'}" (Template Spreadsheet)`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => downloadSpreadsheetTemplateXlsx(rooms)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100"
+              >
+                <Download className="h-4 w-4" />
+                <span>Unduh Template Excel (.xlsx)</span>
+              </button>
+
+              {isAdmin && onOpenImportTemplate && (
+                <button
+                  type="button"
+                  onClick={onOpenImportTemplate}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-50 px-4 py-2 text-sm font-extrabold text-blue-900 hover:bg-blue-100"
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Unggah & Cocokkan File Excel/Sheet</span>
+                </button>
+              )}
+            </div>
+
+            {showTemplateInput && (
+              <div className="animate-pop-in space-y-3 rounded-2xl border-2 border-[#1A5276]/25 bg-slate-50 p-4">
+                <div className="text-sm font-extrabold text-[#1A5276]">
+                  Input Barang untuk {selectedRoom || 'Kamar'} (Kolom Sama dengan Spreadsheet)
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="col-span-2">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Nama Barang *
+                    </label>
+                    <input
+                      type="text"
+                      value={tplNama}
+                      onChange={(e) => setTplNama(e.target.value)}
+                      placeholder="Contoh: Lemari 2 Pintu"
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      Inspection Date
+                    </label>
+                    <input
+                      type="date"
+                      value={tplDate}
+                      onChange={(e) => setTplDate(e.target.value)}
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      Stock
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={tplStock}
+                      onChange={(e) =>
+                        setTplStock(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-amber-300 bg-[#FAD7A0]/50 px-3 text-sm font-extrabold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      In
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={tplIn}
+                      onChange={(e) =>
+                        setTplIn(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      Out
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={tplOut}
+                      onChange={(e) =>
+                        setTplOut(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-emerald-900">
+                      Baik
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={tplBaik}
+                      onChange={(e) =>
+                        setTplBaik(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-emerald-300 bg-[#58D68D]/35 px-3 text-sm font-extrabold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-amber-900">
+                      Kurang
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={tplKurang}
+                      onChange={(e) =>
+                        setTplKurang(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-amber-300 bg-[#F4D03F]/35 px-3 text-sm font-extrabold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-rose-900">
+                      Buruk
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={tplBuruk}
+                      onChange={(e) =>
+                        setTplBuruk(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-rose-300 bg-[#EC7063]/25 px-3 text-sm font-extrabold"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="rounded-xl bg-[#1E8449] px-4 py-2 text-sm font-extrabold text-white">
+                    Total Stock:{' '}
+                    <span className="font-num text-base">
+                      {Number(tplBaik || 0) +
+                        Number(tplKurang || 0) +
+                        Number(tplBuruk || 0)}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingTpl}
+                    onClick={handleSaveTemplateItem}
+                    className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    <Save className="h-4 w-4" />
+                    <span>
+                      {savingTpl
+                        ? 'MENYIMPAN...'
+                        : isAdmin
+                        ? 'SIMPAN KE KAMAR & SPREADSHEET'
+                        : 'TAMBAH KE CEK KAMAR'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
