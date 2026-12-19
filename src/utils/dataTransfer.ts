@@ -309,8 +309,13 @@ export function getTargetFieldDefs(
     const base: TargetFieldDef[] = [
       {
         key: 'tanggal',
-        label: 'Tanggal',
-        aliases: ['tanggal', 'tgl', 'date'],
+        label: 'Tanggal Pengajuan',
+        aliases: ['tanggalpengajuan', 'tanggal', 'tgl', 'date'],
+      },
+      {
+        key: 'namaPengaju',
+        label: 'Nama Petugas',
+        aliases: ['namapetugas', 'namapengaju', 'petugas', 'pengaju'],
       },
       {
         key: 'namaBarang',
@@ -582,6 +587,7 @@ function guessDefaultGroupOrRoom(sheetName: string): string {
     low === 'inventaris total' ||
     low === 'room gi' ||
     low === 'list pengajuan' ||
+    low === 'pengajuan barang' ||
     low === 'stok opname' ||
     low === 'data'
   ) {
@@ -956,9 +962,15 @@ export function buildPayloadFromMappedSheets(
           parseNumberLoose(getVal(row, cfg.mapping, 'jumlahHarga')) ||
           jumlah * estimasiHarga;
 
-        const rawSt = getVal(row, cfg.mapping, 'status').toUpperCase();
+        const rawSt = getVal(row, cfg.mapping, 'status').trim().toUpperCase();
         const status: PengajuanStatus =
-          rawSt === 'ACC' || rawSt === 'SELESAI' ? rawSt : 'PENGAJUAN';
+          rawSt === 'ACC' || rawSt === 'DISETUJUI'
+            ? 'Disetujui'
+            : rawSt === 'DITOLAK' || rawSt === 'TOLAK'
+            ? 'Ditolak'
+            : rawSt === 'SELESAI' || rawSt === 'SUDAH DIBELI'
+            ? 'Sudah Dibeli'
+            : 'Menunggu';
 
         const customValues: Record<string, string> = {};
         pengCustomCols.forEach((col) => {
@@ -969,6 +981,7 @@ export function buildPayloadFromMappedSheets(
         pengajuan.push({
           id: `peng_imp_${Date.now()}_${sIdx}_${rIdx}`,
           tanggal: getVal(row, cfg.mapping, 'tanggal') || todayISO(),
+          namaPengaju: getVal(row, cfg.mapping, 'namaPengaju') || undefined,
           namaBarang,
           jumlah,
           estimasiHarga,
@@ -1288,31 +1301,29 @@ export function exportRoomChecksCsv(checks: RoomGICheck[]): void {
 
 export function exportPengajuanCsv(items: PengajuanItem[]): void {
   const headers = [
-    'Tanggal',
+    'Tanggal Pengajuan',
+    'Nama Petugas',
     'Nama Barang',
     'Jumlah',
     'Estimasi Harga',
     'Jumlah Harga',
-    'Description',
+    'Link Foto Barang',
+    'Link Foto Barang di Toko Online',
     'Status',
-    '01_Foto_Barang',
-    '02_Foto_Shopee',
-    '03_Foto_Nota',
   ];
   const rows = items.map((p) => [
     p.tanggal,
+    p.namaPengaju || '',
     p.namaBarang,
     p.jumlah,
     p.estimasiHarga,
     p.jumlahHarga,
-    p.description,
-    p.status,
     p.fotoBarang.startsWith('http') ? p.fotoBarang : p.fotoBarang ? 'Terlampir' : '',
     p.fotoShopee.startsWith('http') ? p.fotoShopee : p.fotoShopee ? 'Terlampir' : '',
-    p.fotoNota.startsWith('http') ? p.fotoNota : p.fotoNota ? 'Terlampir' : '',
+    p.status,
   ]);
   downloadBlob(
-    `Data_Keluar_Pengajuan_${todayISO()}.csv`,
+    `Data_Keluar_Pengajuan_Barang_${todayISO()}.csv`,
     toCsvString(headers, rows),
     'text/csv;charset=utf-8;'
   );
@@ -1405,8 +1416,8 @@ export function downloadCsvTemplate(
   }
   if (target === 'pengajuan') {
     const csv = toCsvString(
-      ['Tanggal', 'Nama Barang', 'Jumlah', 'Estimasi Harga', 'Description', 'Status'],
-      [[todayISO(), 'Contoh Sprei', 5, 65000, 'Katun ukuran single', 'PENGAJUAN']]
+      ['Tanggal Pengajuan', 'Nama Petugas', 'Nama Barang', 'Jumlah', 'Estimasi Harga', 'Status'],
+      [[todayISO(), 'Hakiki', 'Contoh Kipas Angin', 2, 150000, 'Menunggu']]
     );
     downloadBlob('Template_Impor_Pengajuan.csv', csv, 'text/csv;charset=utf-8;');
     return;
@@ -1538,12 +1549,14 @@ export function downloadSpreadsheetTemplateXlsx(
   XLSX.utils.book_append_sheet(wb, wsRoom, 'Room GI');
 
   const pengHeaders = [
-    'Tanggal',
+    'Tanggal Pengajuan',
+    'Nama Petugas',
     'Nama Barang',
     'Jumlah',
     'Estimasi Harga',
     'Jumlah Harga',
-    'Description',
+    'Link Foto Barang',
+    'Link Foto Barang di Toko Online',
     ...pengCustomLabels,
     'Status',
   ];
@@ -1551,16 +1564,18 @@ export function downloadSpreadsheetTemplateXlsx(
     pengHeaders,
     [
       todayISO(),
-      'Contoh Sprei',
-      4,
-      65000,
-      260000,
-      'Sprei katun single',
+      'Hakiki',
+      'Contoh Kipas Angin',
+      2,
+      150000,
+      300000,
+      '',
+      '',
       ...pengCustomLabels.map(() => ''),
-      'PENGAJUAN',
+      'Menunggu',
     ],
   ]);
-  XLSX.utils.book_append_sheet(wb, wsPeng, 'List Pengajuan');
+  XLSX.utils.book_append_sheet(wb, wsPeng, 'Pengajuan Barang');
 
   const opHeaders = [
     'Kategori',
@@ -1581,6 +1596,339 @@ export function downloadSpreadsheetTemplateXlsx(
   XLSX.writeFile(wb, `Template_Spreadsheet_Nawasena_${todayISO()}.xlsx`);
 }
 
+export function downloadRoomTemplateXlsx(roomName: string): void {
+  const wb = XLSX.utils.book_new();
+  const headers = ['Nama Barang', 'Baik', 'Kurang Baik', 'Perlu Diganti'];
+  const ws = XLSX.utils.aoa_to_sheet([headers]);
+  ws['!cols'] = [{ wch: 32 }, { wch: 12 }, { wch: 16 }, { wch: 18 }];
+  const safeSheetName =
+    String(roomName || 'Template Kamar')
+      .replace(/[\\/*?:\[\]]/g, '')
+      .slice(0, 31) || 'Template Kamar';
+  XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+  const safeFile = String(roomName || 'Kamar').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  XLSX.writeFile(wb, `Template_Barang_${safeFile}.xlsx`);
+}
+
+export interface RoomTemplateRow {
+  namaBarang: string;
+  baik: number;
+  kurang: number;
+  buruk: number;
+}
+
+export async function parseRoomTemplateFile(
+  file: File
+): Promise<RoomTemplateRow[]> {
+  const nameLower = file.name.toLowerCase();
+  let matrix: string[][] = [];
+
+  if (nameLower.endsWith('.xlsx') || nameLower.endsWith('.xls')) {
+    const buffer = await file.arrayBuffer();
+    const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
+    const firstSheetName = wb.SheetNames[0];
+    if (!firstSheetName) return [];
+    const ws = wb.Sheets[firstSheetName];
+    const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+      header: 1,
+      defval: '',
+      blankrows: false,
+    });
+    matrix = rawMatrix.map((row) =>
+      (Array.isArray(row) ? row : []).map((cell) => formatCellValue(cell))
+    );
+  } else {
+    const text = await file.text();
+    matrix = parseCsvRows(text);
+  }
+
+  if (matrix.length < 2) return [];
+  const headerIdx = findHeaderRowIndex(matrix);
+  const headers = matrix[headerIdx].map((h) => normalizeHeaderToken(h));
+
+  const idxNama = headers.findIndex((h) =>
+    ['namabarang', 'barang', 'nama', 'item', 'aset'].includes(h)
+  );
+  const idxBaik = headers.findIndex((h) => ['baik', 'kondisibaik'].includes(h));
+  const idxKurang = headers.findIndex((h) =>
+    ['kurangbaik', 'kurang', 'sedang'].includes(h)
+  );
+  const idxBuruk = headers.findIndex((h) =>
+    ['perludiganti', 'perludigantirusak', 'rusak', 'buruk'].includes(h)
+  );
+
+  const nameCol = idxNama >= 0 ? idxNama : 0;
+  const baikCol = idxBaik >= 0 ? idxBaik : 1;
+  const kurangCol = idxKurang >= 0 ? idxKurang : 2;
+  const burukCol = idxBuruk >= 0 ? idxBuruk : 3;
+
+  const result: RoomTemplateRow[] = [];
+  for (let r = headerIdx + 1; r < matrix.length; r++) {
+    const row = matrix[r];
+    if (!row) continue;
+    const namaBarang = String(row[nameCol] || '').trim();
+    if (!namaBarang) continue;
+    result.push({
+      namaBarang,
+      baik: Math.max(0, Math.round(parseNumberLoose(row[baikCol]))),
+      kurang: Math.max(0, Math.round(parseNumberLoose(row[kurangCol]))),
+      buruk: Math.max(0, Math.round(parseNumberLoose(row[burukCol]))),
+    });
+  }
+  return result;
+}
+
+export function exportDataPerKamarXlsx(
+  rows: Array<{
+    ruangan: string;
+    namaBarang: string;
+    baik: number;
+    kurang: number;
+    buruk: number;
+    total: number;
+  }>,
+  label = 'Semua_Ruangan'
+): void {
+  const wb = XLSX.utils.book_new();
+  const headers = [
+    'Ruangan',
+    'Nama Barang',
+    'Baik',
+    'Kurang Baik',
+    'Perlu Diganti / Rusak',
+    'Total',
+  ];
+  const data = rows.map((r) => [
+    r.ruangan,
+    r.namaBarang,
+    r.baik,
+    r.kurang,
+    r.buruk,
+    r.total,
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
+  ws['!cols'] = [
+    { wch: 24 },
+    { wch: 28 },
+    { wch: 10 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 10 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Data Per Kamar');
+  const safeLabel = label.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  XLSX.writeFile(wb, `Data_Per_Kamar_${safeLabel}_${todayISO()}.xlsx`);
+}
+
+export function exportInventarisGlobalXlsx(
+  rows: Array<{
+    namaBarang: string;
+    totalBaik: number;
+    totalKurang: number;
+    totalBuruk: number;
+    totalKeseluruhan: number;
+  }>
+): void {
+  const wb = XLSX.utils.book_new();
+  const headers = [
+    'Nama Barang',
+    'Total Baik',
+    'Total Kurang Baik',
+    'Total Perlu Diganti / Rusak',
+    'Total Keseluruhan',
+  ];
+  const data = rows.map((r) => [
+    r.namaBarang,
+    r.totalBaik,
+    r.totalKurang,
+    r.totalBuruk,
+    r.totalKeseluruhan,
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
+  ws['!cols'] = [
+    { wch: 30 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 26 },
+    { wch: 18 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Inventaris Global');
+  XLSX.writeFile(wb, `Inventaris_Global_${todayISO()}.xlsx`);
+}
+
+export function exportCekBarangXlsx(
+  rows: Array<{
+    tanggal: string;
+    jamCek: string;
+    namaPJ: string;
+    ruangan: string;
+    namaBarang: string;
+    stokAwal: number;
+    hasilBaik: number;
+    hasilKurang: number;
+    hasilBuruk: number;
+    hasilTotal: number;
+    selisih: number;
+    keterangan: string;
+    bersih?: string;
+    rapi?: string;
+    dilarang?: string;
+    catatan?: string;
+    editedBy?: string;
+    editedAt?: string;
+    editReason?: string;
+  }>,
+  filenamePrefix = 'Rekap_Cek_Barang'
+): void {
+  const wb = XLSX.utils.book_new();
+  const headers = [
+    'Tanggal',
+    'Jam Cek',
+    'Nama PJ',
+    'Ruangan',
+    'Nama Barang',
+    'Stok Awal',
+    'Hasil Cek Baik',
+    'Hasil Cek Kurang Baik',
+    'Hasil Cek Perlu Diganti / Rusak',
+    'Total Hasil Cek',
+    'Selisih',
+    'Keterangan',
+    'Kamar Bersih?',
+    'Kamar Rapi?',
+    'Ada Barang yang Dilarang?',
+    'Catatan Temuan',
+    'Diedit Oleh',
+    'Tanggal Edit',
+    'Alasan Edit',
+  ];
+  const data = rows.map((r) => [
+    r.tanggal,
+    r.jamCek,
+    r.namaPJ,
+    r.ruangan,
+    r.namaBarang,
+    r.stokAwal,
+    r.hasilBaik,
+    r.hasilKurang,
+    r.hasilBuruk,
+    r.hasilTotal,
+    r.selisih,
+    r.keterangan,
+    r.bersih || 'Ya',
+    r.rapi || 'Ya',
+    r.dilarang || 'Aman',
+    r.catatan || '',
+    r.editedBy || '',
+    r.editedAt || '',
+    r.editReason || '',
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
+  ws['!cols'] = [
+    { wch: 12 },
+    { wch: 10 },
+    { wch: 18 },
+    { wch: 24 },
+    { wch: 26 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 20 },
+    { wch: 28 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 26 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Cek Barang');
+  XLSX.writeFile(wb, `${filenamePrefix}_${todayISO()}.xlsx`);
+}
+
+export function exportBalanceXlsx(
+  rows: Array<{
+    tanggal: string;
+    namaPJ: string;
+    ruangan: string;
+    namaBarang: string;
+    stokAwal: number;
+    hasilTotal: number;
+    selisih: number;
+    statusBalance: string;
+    keterangan: string;
+    bersih?: string;
+    rapi?: string;
+    dilarang?: string;
+    catatan?: string;
+    editedBy?: string;
+    editedAt?: string;
+    editReason?: string;
+  }>
+): void {
+  const wb = XLSX.utils.book_new();
+  const headers = [
+    'Tanggal',
+    'Nama PJ',
+    'Ruangan',
+    'Nama Barang',
+    'Stok Awal (Data Inventaris)',
+    'Hasil Cek',
+    'Selisih',
+    'Status',
+    'Keterangan',
+    'Kamar Bersih?',
+    'Kamar Rapi?',
+    'Ada Barang yang Dilarang?',
+    'Catatan Temuan',
+    'Diedit Oleh',
+    'Tanggal Edit',
+    'Alasan Edit',
+  ];
+  const data = rows.map((r) => [
+    r.tanggal,
+    r.namaPJ,
+    r.ruangan,
+    r.namaBarang,
+    r.stokAwal,
+    r.hasilTotal,
+    r.selisih,
+    r.statusBalance,
+    r.keterangan,
+    r.bersih || 'Ya',
+    r.rapi || 'Ya',
+    r.dilarang || 'Aman',
+    r.catatan || '',
+    r.editedBy || '',
+    r.editedAt || '',
+    r.editReason || '',
+  ]);
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...data]);
+  ws['!cols'] = [
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 24 },
+    { wch: 26 },
+    { wch: 24 },
+    { wch: 12 },
+    { wch: 10 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 20 },
+    { wch: 28 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 26 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Hasil Pengecekan Balance');
+  XLSX.writeFile(wb, `Hasil_Pengecekan_Balance_${todayISO()}.xlsx`);
+}
+
 export function buildWhatsappSummary(state: AppDataState): string {
   const totalBarang = state.inventaris.length;
   const totalUnit = state.inventaris.reduce(
@@ -1591,31 +1939,33 @@ export function buildWhatsappSummary(state: AppDataState): string {
   const barangBermasalah = state.inventaris.filter(
     (it) => Number(it.kurang || 0) > 0 || Number(it.buruk || 0) > 0
   );
-  const pengajuanMenunggu = state.pengajuan.filter((p) => p.status === 'PENGAJUAN');
+  const pengajuanMenunggu = state.pengajuan.filter(
+    (p) => p.status === 'Menunggu' || p.status === 'PENGAJUAN'
+  );
 
   const lines = [
     `*LAPORAN DATA ASET YAYASAN NAWASENA*`,
     `Tanggal: ${todayISO()}`,
     `Total Jenis Barang: ${totalBarang} (${totalUnit} unit)`,
     `Stock Habis (0): ${barangHabis.length} item`,
-    `Kondisi Kurang/Buruk: ${barangBermasalah.length} item`,
-    `Pengajuan Menunggu ACC: ${pengajuanMenunggu.length} item`,
+    `Kondisi Kurang Baik / Perlu Diganti: ${barangBermasalah.length} item`,
+    `Pengajuan Menunggu Persetujuan: ${pengajuanMenunggu.length} item`,
   ];
 
   if (barangHabis.length > 0) {
     lines.push(
       '',
       '*Daftar Stock Habis:*',
-      ...barangHabis.slice(0, 10).map((it) => `- ${it.namaBarang}`)
+      ...barangHabis.slice(0, 10).map((it) => `- ${it.namaBarang} (${it.kelompok || 'Ruangan'})`)
     );
   }
   if (barangBermasalah.length > 0) {
     lines.push(
       '',
-      '*Perlu Perhatian (Kurang/Buruk):*',
+      '*Perlu Perhatian (Kurang Baik / Perlu Diganti):*',
       ...barangBermasalah
         .slice(0, 10)
-        .map((it) => `- ${it.namaBarang} (Kurang: ${it.kurang}, Buruk: ${it.buruk})`)
+        .map((it) => `- ${it.namaBarang} (Kurang Baik: ${it.kurang}, Perlu Diganti: ${it.buruk})`)
     );
   }
 

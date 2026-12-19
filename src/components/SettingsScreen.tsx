@@ -29,6 +29,8 @@ import {
 } from 'lucide-react';
 import {
   AppDataState,
+  AppPreferences,
+  AppUserAccount,
   InventarisItem,
   MenuScreen,
   StaffFeatureConfig,
@@ -36,6 +38,7 @@ import {
 import { buildAppsScriptCode } from '../utils/appsScriptCode';
 import {
   AdminAuthConfig,
+  DEFAULT_APP_PREFERENCES,
   DEFAULT_STAFF_FEATURE_CONFIG,
   isValidAppsScriptUrl,
   postToAppsScript,
@@ -56,6 +59,12 @@ import {
   SheetImportTarget,
   SheetMappingConfig,
 } from '../utils/dataTransfer';
+import {
+  getCustomTreeLogo,
+  NaiTreeLogo,
+  saveCustomTreeLogo,
+} from './NaiTreeLogo';
+import { compressImageFile } from '../utils/imageCompress';
 
 export type AdminSettingsTab =
   | 'spreadsheet'
@@ -69,12 +78,14 @@ interface SettingsScreenProps {
   isAdmin: boolean;
   adminAuth: AdminAuthConfig;
   staffConfig: StaffFeatureConfig;
+  appPrefs?: AppPreferences;
   backLabel?: string;
   onBack: () => void;
   onRequestAdmin: () => void;
   onExitAdmin: () => void;
   onUpdateAdminAuth: (next: AdminAuthConfig) => void;
   onUpdateStaffConfig: (next: StaffFeatureConfig) => void;
+  onUpdateAppPrefs?: (next: AppPreferences) => void;
   onSaveConfig: (url: string, spreadsheetId: string, driveFolderId: string) => void;
   onPullData: (remoteData: Partial<AppDataState>) => void;
   onApplyImportedData: (
@@ -106,12 +117,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   isAdmin,
   adminAuth,
   staffConfig,
+  appPrefs = DEFAULT_APP_PREFERENCES,
   backLabel = 'Kembali ke Dashboard',
   onBack,
   onRequestAdmin,
   onExitAdmin,
   onUpdateAdminAuth,
   onUpdateStaffConfig,
+  onUpdateAppPrefs,
   onSaveConfig,
   onPullData,
   onApplyImportedData,
@@ -126,6 +139,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onShowFeedback,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminSettingsTab>('spreadsheet');
+
+  // --- IDENTITAS YAYASAN & KELOLA USER ---
+  const [foundationDraft, setFoundationDraft] = useState(appPrefs.foundationName);
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserRole, setNewUserRole] = useState<'admin' | 'staff'>('staff');
+
+  useEffect(() => {
+    setFoundationDraft(appPrefs.foundationName);
+  }, [appPrefs.foundationName]);
 
   // --- KEAMANAN & PERSONEL ADMIN ---
   const [secPassword, setSecPassword] = useState(adminAuth.password);
@@ -190,6 +212,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   // --- TAB 4: KODE CODE.GS ---
   const [copiedScript, setCopiedScript] = useState(false);
   const [codeSearch, setCodeSearch] = useState('');
+  const [hasCustomLogo, setHasCustomLogo] = useState<boolean>(() =>
+    Boolean(getCustomTreeLogo())
+  );
 
   const scriptText = useMemo(
     () => buildAppsScriptCode(spreadsheetId, driveFolderId),
@@ -608,33 +633,31 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </button>
         </div>
 
-        <section className="rounded-3xl border-2 border-emerald-500 bg-white p-6 text-center sm:p-8">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+        <section className="rounded-3xl border-2 border-red-300 bg-white p-6 text-center sm:p-8">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50 text-red-600">
             <Lock className="h-8 w-8" />
           </div>
-          <h1 className="mt-4 text-xl font-extrabold text-slate-900 sm:text-2xl">
-            Pengaturan Mode Staff
+          <h1 className="mt-4 text-xl font-extrabold text-red-700 sm:text-2xl">
+            Akses Ditolak, Hanya untuk Admin.
           </h1>
           <p className="mt-2 text-sm text-slate-600 sm:text-base">
-            Saat ini Anda berada di{' '}
-            <strong className="text-emerald-700">Mode Staff</strong>. Pergantian akun ke{' '}
-            <strong className="text-red-600">Mode Admin</strong> atau pergantian personel Admin hanya dilakukan melalui menu di bawah ini.
+            Halaman Pengaturan hanya dapat dibuka oleh Admin. Klik tombol di bawah jika ingin masuk sebagai Admin.
           </p>
 
           <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
             <button
               type="button"
               onClick={onRequestAdmin}
-              className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-red-600 px-6 py-3 text-base font-extrabold text-white transition-colors hover:bg-red-700 whitespace-nowrap"
+              className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-[#478A16] px-6 py-3 text-base font-extrabold text-white transition-colors hover:bg-[#2B5B0C] whitespace-nowrap"
             >
               <Users className="h-5 w-5 shrink-0" />
-              <span>Ganti Akun / Ganti Personel Admin</span>
+              <span>Masuk Mode Admin</span>
             </button>
 
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-slate-50 px-5 py-3 text-base font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+              className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-[#F7F9F4] px-5 py-3 text-base font-bold text-slate-800 hover:bg-[#EEF7E2] whitespace-nowrap"
             >
               <ArrowLeft className="h-5 w-5 shrink-0" />
               <span>Kembali ke Dashboard</span>
@@ -664,14 +687,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={onRequestAdmin}
             className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
           >
-            <Users className="h-4 w-4 shrink-0 text-[#661278]" />
+            <Users className="h-4 w-4 shrink-0 text-[#478A16]" />
             <span>Ganti Personel ({adminAuth.activeAdminName})</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenDataTransfer}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-[#661278] bg-white px-4 py-2.5 text-sm font-bold text-[#661278] hover:bg-blue-50 whitespace-nowrap"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-[#478A16] bg-white px-4 py-2.5 text-sm font-bold text-[#478A16] hover:bg-blue-50 whitespace-nowrap"
           >
             <ArrowLeftRight className="h-4 w-4 shrink-0" />
             <span>Tarik & Ekspor Lengkap</span>
@@ -742,7 +765,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={() => setActiveTab('spreadsheet')}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
               activeTab === 'spreadsheet'
-                ? 'bg-[#661278] text-white shadow-sm'
+                ? 'bg-[#478A16] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
             }`}
           >
@@ -757,7 +780,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={() => setActiveTab('tarik')}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
               activeTab === 'tarik'
-                ? 'bg-[#661278] text-white shadow-sm'
+                ? 'bg-[#478A16] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
             }`}
           >
@@ -772,7 +795,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={() => setActiveTab('input')}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
               activeTab === 'input'
-                ? 'bg-[#661278] text-white shadow-sm'
+                ? 'bg-[#478A16] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
             }`}
           >
@@ -792,7 +815,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             }`}
           >
             <Sliders className="h-4 w-4 shrink-0" />
-            <span>Menu &amp; Fitur Staff</span>
+            <span>User &amp; Fitur Staff</span>
           </button>
 
           <button
@@ -802,7 +825,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onClick={() => setActiveTab('kode')}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
               activeTab === 'kode'
-                ? 'bg-[#661278] text-white shadow-sm'
+                ? 'bg-[#478A16] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white/70 hover:text-slate-950'
             }`}
           >
@@ -833,7 +856,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://script.google.com/macros/s/.../exec"
-                  className="mt-1.5 min-h-[50px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 font-num text-sm text-slate-900 focus:border-[#661278] focus:outline-none sm:text-base"
+                  className="mt-1.5 min-h-[50px] w-full rounded-2xl border-2 border-slate-300 bg-white px-4 font-num text-sm text-slate-900 focus:border-[#478A16] focus:outline-none sm:text-base"
                 />
               </div>
 
@@ -846,7 +869,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="text"
                     value={spreadsheetId}
                     onChange={(e) => setSpreadsheetId(e.target.value)}
-                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#661278] focus:bg-white focus:outline-none"
+                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#478A16] focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -858,7 +881,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="text"
                     value={driveFolderId}
                     onChange={(e) => setDriveFolderId(e.target.value)}
-                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#661278] focus:bg-white focus:outline-none"
+                    className="mt-1.5 min-h-[48px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-num text-sm text-slate-800 focus:border-[#478A16] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -876,7 +899,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="button"
                   onClick={handleTest}
                   disabled={testing}
-                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#661278] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 whitespace-nowrap sm:text-base"
+                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#478A16] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60 whitespace-nowrap sm:text-base"
                 >
                   <Wifi className="h-5 w-5" />
                   <span>{testing ? 'Mengetes...' : 'Tes Koneksi Sheet'}</span>
@@ -897,6 +920,103 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </button>
               </div>
             </form>
+          </section>
+
+          {/* Logo NAI (Header, Login, Laporan PDF) */}
+          <section className="rounded-3xl border border-[#478A16]/20 bg-white p-5 sm:p-7">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-4">
+                <NaiTreeLogo size="lg" />
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#2B5B0C]">
+                    Logo Aplikasi NAI
+                  </h2>
+                  <p className="mt-0.5 text-sm text-slate-600">
+                    Ditampilkan di pojok atas Dashboard, layar login Admin, dan header laporan PDF.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-2xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] sm:text-sm">
+                  <FileUp className="h-4 w-4" />
+                  <span>Ganti Logo Kustom</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const res = await compressImageFile(file, 400, 0.85, 200);
+                        saveCustomTreeLogo(res.dataUrl);
+                        setHasCustomLogo(true);
+                        onShowFeedback(
+                          'success',
+                          'LOGO NAI DIPERBARUI',
+                          'Logo baru langsung dipakai di Dashboard, login, dan laporan PDF.'
+                        );
+                      } catch {
+                        onShowFeedback(
+                          'error',
+                          'Gagal memproses file gambar logo.'
+                        );
+                      }
+                    }}
+                  />
+                </label>
+                {hasCustomLogo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveCustomTreeLogo(null);
+                      setHasCustomLogo(false);
+                      onShowFeedback(
+                        'success',
+                        'LOGO DIKEMBALIKAN KE DEFAULT',
+                        'Menggunakan Logo NAI resmi bawaan aplikasi.'
+                      );
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl border border-slate-300 bg-[#F7F9F4] px-4 py-2 text-xs font-extrabold text-slate-800 hover:bg-[#EEF7E2] sm:text-sm"
+                  >
+                    <span>Reset Logo Default NAI</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Pengaturan Nama Yayasan */}
+            <div className="mt-5 border-t border-slate-100 pt-4">
+              <label className="block text-xs font-extrabold text-[#2B5B0C] sm:text-sm">
+                Nama Yayasan / Lembaga (Ditampilkan di Header &amp; Laporan PDF)
+              </label>
+              <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={foundationDraft}
+                  onChange={(e) => setFoundationDraft(e.target.value)}
+                  placeholder="Yayasan Nawasena Arsa Indonesia"
+                  className="min-h-[44px] flex-1 rounded-xl border border-slate-300 bg-[#F7F9F4] px-3.5 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = foundationDraft.trim();
+                    if (!clean) {
+                      onShowFeedback('error', 'Nama Yayasan tidak boleh kosong.');
+                      return;
+                    }
+                    onUpdateAppPrefs?.({ ...appPrefs, foundationName: clean });
+                    onShowFeedback('success', 'NAMA YAYASAN DIPERBARUI', clean);
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] sm:text-sm"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>Simpan Nama Yayasan</span>
+                </button>
+              </div>
+            </div>
           </section>
 
           {/* Kelola Struktur Ruangan & Kolom Spreadsheet */}
@@ -1057,7 +1177,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {/* Keamanan, Personel & Pemulihan Password Admin */}
           <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
             <div className="flex items-center gap-2.5">
-              <KeyRound className="h-5 w-5 text-[#661278]" />
+              <KeyRound className="h-5 w-5 text-[#478A16]" />
               <h2 className="text-lg font-extrabold text-slate-900">
                 Keamanan, Personel &amp; Pemulihan Password Admin
               </h2>
@@ -1078,7 +1198,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="text"
                   value={secPassword}
                   onChange={(e) => setSecPassword(e.target.value)}
-                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
+                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1090,7 +1210,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="text"
                   value={secRecoveryCode}
                   onChange={(e) => setSecRecoveryCode(e.target.value)}
-                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
+                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1102,7 +1222,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="text"
                   value={secQuestion}
                   onChange={(e) => setSecQuestion(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1114,14 +1234,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="text"
                   value={secAnswer}
                   onChange={(e) => setSecAnswer(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
                 />
               </div>
 
               <div className="md:col-span-2">
                 <button
                   type="submit"
-                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#661278] px-5 py-2 text-sm font-extrabold text-white hover:bg-[#4B0A59]"
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#478A16] px-5 py-2 text-sm font-extrabold text-white hover:bg-[#2B5B0C]"
                 >
                   <Save className="h-4 w-4" />
                   <span>Simpan Pengaturan Keamanan Admin</span>
@@ -1192,7 +1312,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadSingleHtml}
-                className="inline-flex min-h-[50px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#661278] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#4B0A59] whitespace-nowrap"
+                className="inline-flex min-h-[50px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#478A16] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#2B5B0C] whitespace-nowrap"
               >
                 <Download className="h-5 w-5" />
                 <span>Unduh File HTML</span>
@@ -1225,7 +1345,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 type="button"
                 onClick={handlePullMain}
                 disabled={pullingMain}
-                className="inline-flex min-h-[52px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#661278] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 whitespace-nowrap sm:text-base"
+                className="inline-flex min-h-[52px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#478A16] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60 whitespace-nowrap sm:text-base"
               >
                 <RefreshCw
                   className={`h-5 w-5 ${pullingMain ? 'animate-spin' : ''}`}
@@ -1264,7 +1384,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {/* Via Link */}
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                 <label className="flex items-center gap-2 text-sm font-extrabold text-slate-800">
-                  <Link2 className="h-4 w-4 text-[#661278]" />
+                  <Link2 className="h-4 w-4 text-[#478A16]" />
                   <span>Tarik dari Link Google Sheets / CSV / JSON</span>
                 </label>
                 <input
@@ -1272,7 +1392,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   value={externalUrl}
                   onChange={(e) => setExternalUrl(e.target.value)}
                   placeholder="https://docs.google.com/spreadsheets/d/..."
-                  className="mt-2 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#661278] focus:outline-none"
+                  className="mt-2 min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#478A16] focus:outline-none"
                 />
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <select
@@ -1292,7 +1412,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="button"
                     onClick={handlePullExternal}
                     disabled={pullingExt}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#661278] px-4 py-2 text-sm font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 whitespace-nowrap"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#478A16] px-4 py-2 text-sm font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60 whitespace-nowrap"
                   >
                     <ArrowDownToLine className="h-4 w-4" />
                     <span>{pullingExt ? 'Menarik...' : 'Tarik Link'}</span>
@@ -1391,7 +1511,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           onClick={() => setActiveSheetIdx(idx)}
                           className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-extrabold whitespace-nowrap ${
                             idx === activeSheetIdx
-                              ? 'bg-[#661278] text-white'
+                              ? 'bg-[#478A16] text-white'
                               : 'border border-slate-300 bg-white text-slate-700'
                           }`}
                         >
@@ -1430,7 +1550,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                       <table className="w-full border-collapse text-left text-xs">
                         <thead>
-                          <tr className="bg-[#661278] text-white">
+                          <tr className="bg-[#478A16] text-white">
                             <th className="px-3 py-2 font-bold">Kolom di Aplikasi</th>
                             <th className="px-3 py-2 font-bold">
                               Cocokkan dengan Kolom File
@@ -1645,7 +1765,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="checkbox"
                   checked={alsoToInventaris}
                   onChange={(e) => setAlsoToInventaris(e.target.checked)}
-                  className="h-4 w-4 accent-[#661278]"
+                  className="h-4 w-4 accent-[#478A16]"
                 />
                 <span>
                   Sekaligus masukkan ke Inventaris Total (Menu 1) & Google Spreadsheet
@@ -1676,7 +1796,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenInventarisForm}
-                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-[#661278] px-4 py-3 text-sm font-extrabold text-white hover:bg-[#4B0A59]"
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-[#478A16] px-4 py-3 text-sm font-extrabold text-white hover:bg-[#2B5B0C]"
               >
                 <Plus className="h-4 w-4 shrink-0" />
                 <span>Form Inventaris Lengkap</span>
@@ -1802,7 +1922,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 value={codeSearch}
                 onChange={(e) => setCodeSearch(e.target.value)}
                 placeholder="Cari fungsi atau kata di Code.gs (contoh: doGet, doPost, addCekKamar)..."
-                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-xs font-semibold text-slate-800 focus:border-[#661278] focus:outline-none sm:text-sm"
+                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-xs font-semibold text-slate-800 focus:border-[#478A16] focus:outline-none sm:text-sm"
               />
             </div>
             {['doGet', 'doPost', 'INVENTARIS', 'CEK KAMAR', 'importDataBatch'].map(
@@ -1813,7 +1933,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   onClick={() => setCodeSearch(codeSearch === chip ? '' : chip)}
                   className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
                     codeSearch === chip
-                      ? 'border-[#661278] bg-[#661278] text-white'
+                      ? 'border-[#478A16] bg-[#478A16] text-white'
                       : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
@@ -1829,9 +1949,181 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </section>
       )}
 
-      {/* ==================== TAB 5: KONTROL MENU & FITUR MODE STAFF ==================== */}
+      {/* ==================== TAB 5: KELOLA USER & KONTROL MODE STAFF ==================== */}
       {activeTab === 'staff_view' && (
         <div className="space-y-5">
+          {/* Kelola User & Role Admin / Staff */}
+          <section className="rounded-3xl border border-[#478A16]/20 bg-white p-5 sm:p-7">
+            <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#2B5B0C] sm:text-xl">
+                  Kelola User &amp; Role (Admin / Staff)
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Tambahkan atau ubah user beserta perannya, serta pilih User Aktif yang tampil di pojok atas Dashboard.
+                </p>
+              </div>
+              <span className="rounded-xl bg-[#EEF7E2] px-3 py-1.5 text-xs font-extrabold text-[#2B5B0C]">
+                User Aktif: {appPrefs.activeUserName}
+              </span>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {appPrefs.users.map((user: AppUserAccount) => {
+                const isActiveUser =
+                  user.name.trim().toLowerCase() ===
+                  appPrefs.activeUserName.trim().toLowerCase();
+                return (
+                  <div
+                    key={user.id}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3.5 ${
+                      isActiveUser
+                        ? 'border-[#478A16] bg-[#EEF7E2]/70'
+                        : 'border-slate-200 bg-[#F7F9F4]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-extrabold text-slate-900">
+                        {user.name}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-xs font-bold">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
+                            user.role === 'admin'
+                              ? 'bg-[#478A16] text-white'
+                              : 'bg-blue-100 text-blue-900'
+                          }`}
+                        >
+                          {user.role === 'admin' ? 'Admin' : 'Staff'}
+                        </span>
+                        {isActiveUser && (
+                          <span className="text-[11px] font-extrabold text-[#2B5B0C]">
+                            • Aktif
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!isActiveUser && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateAppPrefs?.({
+                              ...appPrefs,
+                              activeUserName: user.name,
+                            });
+                            onShowFeedback(
+                              'success',
+                              `User Aktif: ${user.name}`,
+                              `Ditampilkan di Dashboard sebagai ${user.role === 'admin' ? 'Admin' : 'Staff'}.`
+                            );
+                          }}
+                          className="min-h-[32px] rounded-lg bg-[#478A16] px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-[#2B5B0C]"
+                        >
+                          Jadikan Aktif
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextRole = user.role === 'admin' ? 'staff' : 'admin';
+                          const adminCount = appPrefs.users.filter((u) => u.role === 'admin').length;
+                          if (user.role === 'admin' && adminCount <= 1) {
+                            onShowFeedback('error', 'Minimal harus ada 1 akun Admin.');
+                            return;
+                          }
+                          onUpdateAppPrefs?.({
+                            ...appPrefs,
+                            users: appPrefs.users.map((u) =>
+                              u.id === user.id ? { ...u, role: nextRole } : u
+                            ),
+                          });
+                        }}
+                        className="min-h-[32px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                      >
+                        Ubah ke {user.role === 'admin' ? 'Staff' : 'Admin'}
+                      </button>
+                      {appPrefs.users.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const remaining = appPrefs.users.filter((u) => u.id !== user.id);
+                            if (!remaining.some((u) => u.role === 'admin')) {
+                              onShowFeedback('error', 'Minimal harus ada 1 akun Admin.');
+                              return;
+                            }
+                            onUpdateAppPrefs?.({
+                              ...appPrefs,
+                              users: remaining,
+                              activeUserName: isActiveUser
+                                ? remaining[0]?.name || 'Admin Utama'
+                                : appPrefs.activeUserName,
+                            });
+                          }}
+                          className="min-h-[32px] rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4 sm:flex-row">
+              <input
+                type="text"
+                value={newUserName}
+                onChange={(e) => setNewUserName(e.target.value)}
+                placeholder="Nama user baru (misal: Budi / Petugas Pagi)..."
+                className="min-h-[44px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900"
+              />
+              <select
+                value={newUserRole}
+                onChange={(e) => setNewUserRole(e.target.value as 'admin' | 'staff')}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800"
+              >
+                <option value="staff">Role: Staff</option>
+                <option value="admin">Role: Admin</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = newUserName.trim();
+                  if (!clean) {
+                    onShowFeedback('error', 'Nama user wajib diisi.');
+                    return;
+                  }
+                  if (
+                    appPrefs.users.some(
+                      (u) => u.name.trim().toLowerCase() === clean.toLowerCase()
+                    )
+                  ) {
+                    onShowFeedback('error', `User "${clean}" sudah terdaftar.`);
+                    return;
+                  }
+                  const nextUser: AppUserAccount = {
+                    id: `usr_${Date.now()}`,
+                    name: clean,
+                    role: newUserRole,
+                  };
+                  onUpdateAppPrefs?.({
+                    ...appPrefs,
+                    users: [...appPrefs.users, nextUser],
+                  });
+                  setNewUserName('');
+                  onShowFeedback('success', `User "${clean}" ditambahkan sebagai ${newUserRole}.`);
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#478A16] px-4 py-2 text-sm font-extrabold text-white hover:bg-[#2B5B0C]"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Tambah User</span>
+              </button>
+            </div>
+          </section>
+
           <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
             <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
               <div>

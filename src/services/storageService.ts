@@ -1,5 +1,7 @@
 import {
   AppDataState,
+  AppPreferences,
+  AppUserAccount,
   CustomColumn,
   HasilCekApiData,
   InventarisItem,
@@ -36,6 +38,23 @@ export function formatRupiah(amount: number): string {
   }).format(amount || 0);
 }
 
+export const DEFAULT_ROOMS: string[] = [
+  'Kamar 1',
+  'Kamar 2',
+  'Kamar 3 - Kamar Cewek',
+  'Kamar Intervensi Krisis',
+  'Ruang Konseling',
+  'Office',
+  'Ruang Laktasi',
+  'Resepsionis Depan + Samping',
+  'Resepsionis Dalam',
+  'Ruang Meeting',
+  'Aula Luar - Depan',
+  'Aula Dalam',
+  'Pantry',
+  'Gudang',
+];
+
 export function getInitialState(): AppDataState {
   const defaultState: AppDataState = {
     appsScriptUrl: API_URL,
@@ -43,7 +62,7 @@ export function getInitialState(): AppDataState {
     driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
     inventaris: [],
     customColumns: [],
-    rooms: [],
+    rooms: [...DEFAULT_ROOMS],
     roomChecks: [],
     pengajuan: [],
     opnameItems: [],
@@ -56,6 +75,10 @@ export function getInitialState(): AppDataState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultState;
     const parsed = JSON.parse(raw) as Partial<AppDataState>;
+    const savedRooms =
+      Array.isArray(parsed.rooms) && parsed.rooms.length > 0
+        ? parsed.rooms.map((r) => String(r || '').trim()).filter(Boolean)
+        : [...DEFAULT_ROOMS];
     return {
       ...defaultState,
       ...parsed,
@@ -66,7 +89,7 @@ export function getInitialState(): AppDataState {
       customColumns: Array.isArray(parsed.customColumns)
         ? parsed.customColumns
         : [],
-      rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
+      rooms: savedRooms,
       roomChecks: Array.isArray(parsed.roomChecks) ? parsed.roomChecks : [],
       pengajuan: Array.isArray(parsed.pengajuan) ? parsed.pengajuan : [],
       opnameItems: Array.isArray(parsed.opnameItems) ? parsed.opnameItems : [],
@@ -280,6 +303,51 @@ export function savePengajuanDrafts(items: PengajuanItem[]): void {
   }
 }
 
+const AJUKAN_BARANG_SESSION_KEY = 'nawasena_ajukan_barang_session_v1';
+
+export interface AjukanBarangSession {
+  tanggal: string;
+  namaPetugas: string;
+  items: PengajuanItem[];
+}
+
+export function loadAjukanBarangSession(): AjukanBarangSession {
+  const today = todayISO();
+  const empty: AjukanBarangSession = {
+    tanggal: today,
+    namaPetugas: '',
+    items: [],
+  };
+  try {
+    const raw = localStorage.getItem(AJUKAN_BARANG_SESSION_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<AjukanBarangSession>;
+    return {
+      tanggal: typeof parsed.tanggal === 'string' && parsed.tanggal ? parsed.tanggal : today,
+      namaPetugas: typeof parsed.namaPetugas === 'string' ? parsed.namaPetugas : '',
+      items: Array.isArray(parsed.items) ? (parsed.items as PengajuanItem[]) : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveAjukanBarangSession(session: AjukanBarangSession): void {
+  try {
+    localStorage.setItem(AJUKAN_BARANG_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Abaikan jika penyimpanan browser penuh
+  }
+}
+
+export function clearAjukanBarangSession(): void {
+  try {
+    localStorage.removeItem(AJUKAN_BARANG_SESSION_KEY);
+  } catch {
+    // Abaikan
+  }
+}
+
 const ADMIN_AUTH_KEY = 'nawasena_admin_auth_v1';
 
 export interface AdminAuthConfig {
@@ -345,28 +413,28 @@ export function saveAdminAuthConfig(config: AdminAuthConfig): void {
   }
 }
 
-const STAFF_FEATURE_CONFIG_KEY = 'nawasena_staff_feature_config_v1';
+const STAFF_FEATURE_CONFIG_KEY = 'nawasena_staff_feature_config_v2';
 
 export const DEFAULT_STAFF_FEATURE_CONFIG: StaffFeatureConfig = {
-  showInventaris: true,
+  showInventaris: false,
   showRoomGi: true,
-  showHasilCek: true,
+  showHasilCek: false,
   showPengajuan: true,
-  showOpname: true,
+  showOpname: false,
   showDashboardSearch: true,
-  showInventarisSummary: true,
-  showInventarisDiagram: true,
-  showInventarisStockCols: true,
+  showInventarisSummary: false,
+  showInventarisDiagram: false,
+  showInventarisStockCols: false,
   showRoomItemQty: true,
   allowStaffAddRoomItem: true,
   showRoomConditionChecks: true,
-  showHasilCekDiagram: true,
-  showHasilCekNeraca: true,
+  showHasilCekDiagram: false,
+  showHasilCekNeraca: false,
   allowStaffCreatePengajuan: true,
-  allowStaffAccOrNota: true,
+  allowStaffAccOrNota: false,
   showPengajuanHarga: true,
-  showOpnameStokAwal: true,
-  showOpnameRekap: true,
+  showOpnameStokAwal: false,
+  showOpnameRekap: false,
 };
 
 export function loadStaffFeatureConfig(): StaffFeatureConfig {
@@ -374,27 +442,28 @@ export function loadStaffFeatureConfig(): StaffFeatureConfig {
     const raw = localStorage.getItem(STAFF_FEATURE_CONFIG_KEY);
     if (!raw) return { ...DEFAULT_STAFF_FEATURE_CONFIG };
     const parsed = JSON.parse(raw) as Partial<StaffFeatureConfig>;
-    const pickBool = (val: unknown) => (typeof val === 'boolean' ? val : true);
+    const pickBool = (val: unknown, fallback: boolean) =>
+      typeof val === 'boolean' ? val : fallback;
     return {
-      showInventaris: pickBool(parsed.showInventaris),
-      showRoomGi: pickBool(parsed.showRoomGi),
-      showHasilCek: pickBool(parsed.showHasilCek),
-      showPengajuan: pickBool(parsed.showPengajuan),
-      showOpname: pickBool(parsed.showOpname),
-      showDashboardSearch: pickBool(parsed.showDashboardSearch),
-      showInventarisSummary: pickBool(parsed.showInventarisSummary),
-      showInventarisDiagram: pickBool(parsed.showInventarisDiagram),
-      showInventarisStockCols: pickBool(parsed.showInventarisStockCols),
-      showRoomItemQty: pickBool(parsed.showRoomItemQty),
-      allowStaffAddRoomItem: pickBool(parsed.allowStaffAddRoomItem),
-      showRoomConditionChecks: pickBool(parsed.showRoomConditionChecks),
-      showHasilCekDiagram: pickBool(parsed.showHasilCekDiagram),
-      showHasilCekNeraca: pickBool(parsed.showHasilCekNeraca),
-      allowStaffCreatePengajuan: pickBool(parsed.allowStaffCreatePengajuan),
-      allowStaffAccOrNota: pickBool(parsed.allowStaffAccOrNota),
-      showPengajuanHarga: pickBool(parsed.showPengajuanHarga),
-      showOpnameStokAwal: pickBool(parsed.showOpnameStokAwal),
-      showOpnameRekap: pickBool(parsed.showOpnameRekap),
+      showInventaris: pickBool(parsed.showInventaris, DEFAULT_STAFF_FEATURE_CONFIG.showInventaris),
+      showRoomGi: pickBool(parsed.showRoomGi, DEFAULT_STAFF_FEATURE_CONFIG.showRoomGi),
+      showHasilCek: pickBool(parsed.showHasilCek, DEFAULT_STAFF_FEATURE_CONFIG.showHasilCek),
+      showPengajuan: pickBool(parsed.showPengajuan, DEFAULT_STAFF_FEATURE_CONFIG.showPengajuan),
+      showOpname: pickBool(parsed.showOpname, DEFAULT_STAFF_FEATURE_CONFIG.showOpname),
+      showDashboardSearch: pickBool(parsed.showDashboardSearch, DEFAULT_STAFF_FEATURE_CONFIG.showDashboardSearch),
+      showInventarisSummary: pickBool(parsed.showInventarisSummary, DEFAULT_STAFF_FEATURE_CONFIG.showInventarisSummary),
+      showInventarisDiagram: pickBool(parsed.showInventarisDiagram, DEFAULT_STAFF_FEATURE_CONFIG.showInventarisDiagram),
+      showInventarisStockCols: pickBool(parsed.showInventarisStockCols, DEFAULT_STAFF_FEATURE_CONFIG.showInventarisStockCols),
+      showRoomItemQty: pickBool(parsed.showRoomItemQty, DEFAULT_STAFF_FEATURE_CONFIG.showRoomItemQty),
+      allowStaffAddRoomItem: pickBool(parsed.allowStaffAddRoomItem, DEFAULT_STAFF_FEATURE_CONFIG.allowStaffAddRoomItem),
+      showRoomConditionChecks: pickBool(parsed.showRoomConditionChecks, DEFAULT_STAFF_FEATURE_CONFIG.showRoomConditionChecks),
+      showHasilCekDiagram: pickBool(parsed.showHasilCekDiagram, DEFAULT_STAFF_FEATURE_CONFIG.showHasilCekDiagram),
+      showHasilCekNeraca: pickBool(parsed.showHasilCekNeraca, DEFAULT_STAFF_FEATURE_CONFIG.showHasilCekNeraca),
+      allowStaffCreatePengajuan: pickBool(parsed.allowStaffCreatePengajuan, DEFAULT_STAFF_FEATURE_CONFIG.allowStaffCreatePengajuan),
+      allowStaffAccOrNota: pickBool(parsed.allowStaffAccOrNota, DEFAULT_STAFF_FEATURE_CONFIG.allowStaffAccOrNota),
+      showPengajuanHarga: pickBool(parsed.showPengajuanHarga, DEFAULT_STAFF_FEATURE_CONFIG.showPengajuanHarga),
+      showOpnameStokAwal: pickBool(parsed.showOpnameStokAwal, DEFAULT_STAFF_FEATURE_CONFIG.showOpnameStokAwal),
+      showOpnameRekap: pickBool(parsed.showOpnameRekap, DEFAULT_STAFF_FEATURE_CONFIG.showOpnameRekap),
     };
   } catch {
     return { ...DEFAULT_STAFF_FEATURE_CONFIG };
@@ -407,6 +476,92 @@ export function saveStaffFeatureConfig(config: StaffFeatureConfig): void {
   } catch {
     // Abaikan jika penyimpanan browser penuh
   }
+}
+
+const APP_PREFERENCES_KEY = 'nawasena_app_preferences_v1';
+const OWNED_PENGAJUAN_IDS_KEY = 'nawasena_owned_pengajuan_ids_v1';
+
+export const DEFAULT_APP_USERS: AppUserAccount[] = [
+  { id: 'usr_admin_1', name: 'Admin Utama', role: 'admin' },
+  { id: 'usr_staff_1', name: 'Staff Operasional', role: 'staff' },
+];
+
+export const DEFAULT_APP_PREFERENCES: AppPreferences = {
+  foundationName: 'Yayasan Nawasena Arsa Indonesia',
+  activeUserName: 'Admin Utama',
+  users: [...DEFAULT_APP_USERS],
+};
+
+export function loadAppPreferences(): AppPreferences {
+  try {
+    const raw = localStorage.getItem(APP_PREFERENCES_KEY);
+    if (!raw) {
+      return {
+        ...DEFAULT_APP_PREFERENCES,
+        users: [...DEFAULT_APP_USERS],
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<AppPreferences>;
+    const users = Array.isArray(parsed.users)
+      ? parsed.users
+          .filter((u): u is AppUserAccount => !!u && typeof u.name === 'string' && u.name.trim() !== '')
+          .map((u, idx) => ({
+            id: u.id || `usr_${idx}`,
+            name: u.name.trim(),
+            role: (u.role === 'admin' ? 'admin' : 'staff') as 'admin' | 'staff',
+          }))
+      : [];
+    return {
+      foundationName:
+        typeof parsed.foundationName === 'string' && parsed.foundationName.trim()
+          ? parsed.foundationName.trim()
+          : DEFAULT_APP_PREFERENCES.foundationName,
+      activeUserName:
+        typeof parsed.activeUserName === 'string' && parsed.activeUserName.trim()
+          ? parsed.activeUserName.trim()
+          : DEFAULT_APP_PREFERENCES.activeUserName,
+      users: users.length > 0 ? users : [...DEFAULT_APP_USERS],
+    };
+  } catch {
+    return {
+      ...DEFAULT_APP_PREFERENCES,
+      users: [...DEFAULT_APP_USERS],
+    };
+  }
+}
+
+export function saveAppPreferences(prefs: AppPreferences): void {
+  try {
+    localStorage.setItem(APP_PREFERENCES_KEY, JSON.stringify(prefs));
+  } catch {
+    // Abaikan
+  }
+}
+
+export function loadOwnedPengajuanIds(): string[] {
+  try {
+    const raw = localStorage.getItem(OWNED_PENGAJUAN_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveOwnedPengajuanIds(ids: string[]): void {
+  try {
+    localStorage.setItem(OWNED_PENGAJUAN_IDS_KEY, JSON.stringify(Array.from(new Set(ids))));
+  } catch {
+    // Abaikan
+  }
+}
+
+export function addOwnedPengajuanId(id: string): string[] {
+  const prev = loadOwnedPengajuanIds();
+  const next = Array.from(new Set([...prev, id]));
+  saveOwnedPengajuanIds(next);
+  return next;
 }
 
 export function isValidAppsScriptUrl(url: string): boolean {
@@ -587,18 +742,34 @@ export function normalizeInventarisList(raw: unknown): InventarisItem[] {
       const namaBarang = pickStr(r, 'namaBarang', 'Nama Barang', 'nama', 'barang');
       if (!namaBarang) return null;
       const baik = pickNum(r, 'baik', 'Baik');
-      const kurang = pickNum(r, 'kurang', 'Kurang');
-      const buruk = pickNum(r, 'buruk', 'Buruk');
+      const kurang = pickNum(r, 'kurang', 'Kurang', 'Kurang Baik', 'kurangBaik');
+      const buruk = pickNum(
+        r,
+        'buruk',
+        'Buruk',
+        'Perlu Diganti',
+        'Perlu Diganti / Rusak',
+        'perluDiganti'
+      );
       const totalStock =
-        pickNum(r, 'totalStock', 'Total Stock') || baik + kurang + buruk;
+        pickNum(r, 'totalStock', 'Total Stock', 'Total', 'total') ||
+        baik + kurang + buruk;
       const nomor = pickNum(r, 'nomor', 'Nomor', 'no', 'No') || idx + 1;
       const item: InventarisItem = {
         id: pickStr(r, 'id') || `inv_${nomor}_${idx}`,
         nomor,
-        kelompok: pickStr(r, 'kelompok', 'Kelompok', 'group', 'bagian') || undefined,
-        inspectionDate: pickStr(r, 'inspectionDate', 'Inspection Date', 'tanggalCek'),
+        kelompok:
+          pickStr(r, 'kelompok', 'Kelompok', 'Ruangan', 'ruangan', 'Kamar', 'kamar', 'group', 'bagian') ||
+          undefined,
+        inspectionDate: pickStr(
+          r,
+          'inspectionDate',
+          'Inspection Date',
+          'Tanggal Update',
+          'tanggalCek'
+        ),
         namaBarang,
-        stock: pickNum(r, 'stock', 'Stock'),
+        stock: pickNum(r, 'stock', 'Stock') || totalStock,
         tanggalMasuk: pickStr(r, 'tanggalMasuk', 'Tanggal Masuk'),
         qtyIn: pickNum(r, 'qtyIn', 'In', 'in'),
         tanggalKeluar: pickStr(r, 'tanggalKeluar', 'Tanggal Keluar'),
@@ -621,64 +792,147 @@ export function normalizeRoomChecks(raw: unknown): RoomGICheck[] {
   const rows = extractArray(raw, 'roomChecks', 'cekKamar', 'data', 'rows');
   if (rows.length === 0) return [];
 
-  // Cek apakah sudah berbentuk RoomGICheck (punya array items)
+  const mapBersih = (val: string) => {
+    const low = val.trim().toLowerCase();
+    return low === 'belum' || low === 'tidak' ? 'Belum' : 'Ya';
+  };
+  const mapDilarang = (val: string) => {
+    const low = val.trim().toLowerCase();
+    return low === 'ada' ? 'Ada' : 'Aman';
+  };
+
   if (Array.isArray(rows[0].items)) {
     return rows.map((r, idx) => ({
       id: pickStr(r, 'id') || `gi_${idx}`,
-      periode: pickStr(r, 'periode', 'Periode', 'tanggal', 'Tanggal Cek') || todayISO(),
-      petugas: pickStr(r, 'petugas', 'Petugas'),
-      kamar: pickStr(r, 'kamar', 'KAMAR', 'Kamar', 'ruangan'),
-      tanggal: pickStr(r, 'tanggal', 'Tanggal Cek', 'periode') || todayISO(),
-      items: (r.items as Record<string, unknown>[]).map((it) => ({
-        barang: pickStr(it, 'barang', 'Barang', 'namaBarang'),
-        jumlahMentah: pickNum(it, 'jumlahMentah', 'Jumlah Mentah'),
-        jumlahPasti: pickNum(it, 'jumlahPasti', 'Jumlah Pasti'),
-        baik: pickNum(it, 'baik', 'Baik'),
-        kurang: pickNum(it, 'kurang', 'Kurang'),
-        buruk: pickNum(it, 'buruk', 'Buruk'),
-      })),
-      bersih: pickStr(r, 'bersih', 'Bersih') === 'Tidak' ? 'Tidak' : 'Ya',
-      rapi: pickStr(r, 'rapi', 'Rapi') === 'Tidak' ? 'Tidak' : 'Ya',
-      dilarang: pickStr(r, 'dilarang', 'Dilarang') === 'Ada' ? 'Ada' : 'Tidak Ada',
-      keteranganKamar: pickStr(r, 'keteranganKamar', 'Keterangan Kamar'),
+      periode:
+        pickStr(r, 'periode', 'Periode', 'tanggal', 'Tanggal', 'Tanggal Cek') ||
+        todayISO(),
+      petugas: pickStr(r, 'petugas', 'Petugas', 'Nama PJ', 'namaPJ'),
+      jamCek: pickStr(r, 'jamCek', 'Jam Cek', 'jam') || undefined,
+      kamar: pickStr(r, 'kamar', 'KAMAR', 'Kamar', 'Ruangan', 'ruangan'),
+      tanggal:
+        pickStr(r, 'tanggal', 'Tanggal', 'Tanggal Cek', 'periode') || todayISO(),
+      items: (r.items as Record<string, unknown>[]).map((it) => {
+        const baik = pickNum(it, 'baik', 'Baik', 'Hasil Cek Baik');
+        const kurang = pickNum(
+          it,
+          'kurang',
+          'Kurang',
+          'Kurang Baik',
+          'Hasil Cek Kurang Baik'
+        );
+        const buruk = pickNum(
+          it,
+          'buruk',
+          'Buruk',
+          'Perlu Diganti',
+          'Hasil Cek Perlu Diganti / Rusak'
+        );
+        const jumlahPasti =
+          pickNum(it, 'jumlahPasti', 'Jumlah Pasti') || baik + kurang + buruk;
+        return {
+          barang: pickStr(it, 'barang', 'Barang', 'Nama Barang', 'namaBarang'),
+          jumlahMentah: pickNum(
+            it,
+            'jumlahMentah',
+            'Jumlah Mentah',
+            'Stok Awal',
+            'stokAwal'
+          ),
+          jumlahPasti,
+          baik,
+          kurang,
+          buruk,
+          editedBy: pickStr(it, 'editedBy', 'Diedit Oleh') || undefined,
+          editedAt: pickStr(it, 'editedAt', 'Tanggal Edit') || undefined,
+          editReason: pickStr(it, 'editReason', 'Alasan Edit') || undefined,
+        };
+      }),
+      bersih: mapBersih(pickStr(r, 'bersih', 'Bersih', 'Kamar Bersih?')),
+      rapi: mapBersih(pickStr(r, 'rapi', 'Rapi', 'Kamar Rapi?')),
+      dilarang: mapDilarang(pickStr(r, 'dilarang', 'Dilarang', 'Ada Barang yang Dilarang?')),
+      keteranganKamar: pickStr(r, 'keteranganKamar', 'Keterangan Kamar', 'Catatan Temuan', 'catatan'),
+      editedBy: pickStr(r, 'editedBy', 'Diedit Oleh') || undefined,
+      editedAt: pickStr(r, 'editedAt', 'Tanggal Edit') || undefined,
+      editReason: pickStr(r, 'editReason', 'Alasan Edit') || undefined,
     }));
   }
 
-  // Jika berbentuk baris flat dari sheet "Room GI", kelompokkan berdasarkan kamar + periode + petugas
+  // Baris flat dari sheet "Cek Kamar" atau "Room GI"
   const grouped = new Map<string, RoomGICheck>();
   rows.forEach((r, idx) => {
-    const kamar = pickStr(r, 'kamar', 'KAMAR', 'Kamar', 'ruangan');
-    const barang = pickStr(r, 'barang', 'Barang', 'namaBarang');
+    const kamar = pickStr(r, 'kamar', 'KAMAR', 'Kamar', 'Ruangan', 'ruangan');
+    const barang = pickStr(r, 'barang', 'Barang', 'Nama Barang', 'namaBarang');
     if (!kamar || !barang) return;
     const periode =
-      pickStr(r, 'periode', 'Periode', 'tanggal', 'Tanggal Cek') || todayISO();
-    const petugas = pickStr(r, 'petugas', 'Petugas');
-    const key = `${kamar}__${periode}__${petugas}`;
+      pickStr(r, 'periode', 'Periode', 'Tanggal', 'tanggal', 'Tanggal Cek') ||
+      todayISO();
+    const petugas = pickStr(r, 'petugas', 'Petugas', 'Nama PJ', 'namaPJ');
+    const jamCek = pickStr(r, 'jamCek', 'Jam Cek', 'jam');
+    const key = `${kamar}__${periode}__${petugas}__${jamCek}`;
+
+    const editedBy = pickStr(r, 'editedBy', 'Diedit Oleh') || undefined;
+    const editedAt = pickStr(r, 'editedAt', 'Tanggal Edit') || undefined;
+    const editReason = pickStr(r, 'editReason', 'Alasan Edit') || undefined;
 
     if (!grouped.has(key)) {
       grouped.set(key, {
         id: `gi_${idx}_${kamar}`,
         periode,
         petugas,
+        jamCek: jamCek || undefined,
         kamar,
-        tanggal: pickStr(r, 'tanggal', 'Tanggal Cek', 'periode') || periode,
+        tanggal:
+          pickStr(r, 'tanggal', 'Tanggal', 'Tanggal Cek', 'periode') || periode,
         items: [],
-        bersih: pickStr(r, 'bersih', 'Bersih') === 'Tidak' ? 'Tidak' : 'Ya',
-        rapi: pickStr(r, 'rapi', 'Rapi') === 'Tidak' ? 'Tidak' : 'Ya',
-        dilarang:
-          pickStr(r, 'dilarang', 'Dilarang') === 'Ada' ? 'Ada' : 'Tidak Ada',
-        keteranganKamar: pickStr(r, 'keteranganKamar', 'Keterangan Kamar'),
+        bersih: mapBersih(pickStr(r, 'bersih', 'Bersih', 'Kamar Bersih?')),
+        rapi: mapBersih(pickStr(r, 'rapi', 'Rapi', 'Kamar Rapi?')),
+        dilarang: mapDilarang(pickStr(r, 'dilarang', 'Dilarang', 'Ada Barang yang Dilarang?')),
+        keteranganKamar: pickStr(r, 'keteranganKamar', 'Keterangan Kamar', 'Catatan Temuan', 'catatan'),
+        editedBy,
+        editedAt,
+        editReason,
       });
     }
 
     const entry = grouped.get(key)!;
+    if (editedBy && !entry.editedBy) entry.editedBy = editedBy;
+    if (editedAt && !entry.editedAt) entry.editedAt = editedAt;
+    if (editReason && !entry.editReason) entry.editReason = editReason;
+
+    const baik = pickNum(r, 'baik', 'Baik', 'Hasil Cek Baik');
+    const kurang = pickNum(
+      r,
+      'kurang',
+      'Kurang',
+      'Kurang Baik',
+      'Hasil Cek Kurang Baik'
+    );
+    const buruk = pickNum(
+      r,
+      'buruk',
+      'Buruk',
+      'Perlu Diganti',
+      'Hasil Cek Perlu Diganti / Rusak'
+    );
+    const jumlahPasti =
+      pickNum(r, 'jumlahPasti', 'Jumlah Pasti') || baik + kurang + buruk;
     const itemCheck: RoomItemCheck = {
       barang,
-      jumlahMentah: pickNum(r, 'jumlahMentah', 'Jumlah Mentah'),
-      jumlahPasti: pickNum(r, 'jumlahPasti', 'Jumlah Pasti'),
-      baik: pickNum(r, 'baik', 'Baik'),
-      kurang: pickNum(r, 'kurang', 'Kurang'),
-      buruk: pickNum(r, 'buruk', 'Buruk'),
+      jumlahMentah: pickNum(
+        r,
+        'jumlahMentah',
+        'Jumlah Mentah',
+        'Stok Awal',
+        'stokAwal'
+      ),
+      jumlahPasti,
+      baik,
+      kurang,
+      buruk,
+      editedBy,
+      editedAt,
+      editReason,
     };
     const existingItemIdx = entry.items.findIndex(
       (it) => it.barang.trim().toLowerCase() === barang.trim().toLowerCase()
@@ -699,11 +953,12 @@ export function normalizePengajuanList(raw: unknown): PengajuanItem[] {
     .map((r, idx) => {
       const namaBarang = pickStr(r, 'namaBarang', 'Nama Barang');
       if (!namaBarang) return null;
-      const rawStatus = pickStr(r, 'status', 'Status').toUpperCase();
-      const status: PengajuanStatus =
-        rawStatus === 'ACC' || rawStatus === 'SELESAI'
-          ? rawStatus
-          : 'PENGAJUAN';
+      const rawStatus = pickStr(r, 'status', 'Status').trim().toUpperCase();
+      let status: PengajuanStatus = 'Menunggu';
+      if (rawStatus === 'ACC' || rawStatus === 'DISETUJUI') status = 'Disetujui';
+      else if (rawStatus === 'DITOLAK' || rawStatus === 'TOLAK') status = 'Ditolak';
+      else if (rawStatus === 'SELESAI' || rawStatus === 'SUDAH DIBELI') status = 'Sudah Dibeli';
+
       const jumlah = pickNum(r, 'jumlah', 'Jumlah');
       const estimasiHarga = pickNum(r, 'estimasiHarga', 'Estimasi Harga');
       const jumlahHarga =
@@ -711,7 +966,17 @@ export function normalizePengajuanList(raw: unknown): PengajuanItem[] {
 
       const item: PengajuanItem = {
         id: pickStr(r, 'id') || `peng_${idx}`,
-        tanggal: pickStr(r, 'tanggal', 'Tanggal'),
+        tanggal: pickStr(r, 'tanggal', 'Tanggal Pengajuan', 'Tanggal'),
+        ruangan: pickStr(r, 'ruangan', 'Ruangan', 'kamar', 'Kamar') || undefined,
+        namaPengaju:
+          pickStr(
+            r,
+            'namaPengaju',
+            'namaPetugas',
+            'Nama Petugas',
+            'Nama Pengaju',
+            'pengaju'
+          ) || undefined,
         namaBarang,
         jumlah,
         estimasiHarga,
@@ -721,6 +986,7 @@ export function normalizePengajuanList(raw: unknown): PengajuanItem[] {
           r,
           'fotoBarang',
           'fotoBarangUrl',
+          'Link Foto Barang',
           '01_Foto_Barang',
           '01_Barang'
         ),
@@ -728,6 +994,8 @@ export function normalizePengajuanList(raw: unknown): PengajuanItem[] {
           r,
           'fotoShopee',
           'fotoShopeeUrl',
+          'Link Foto Barang di Toko Online',
+          '02_Harga_Online',
           '02_Foto_Shopee',
           '02_Shopee'
         ),
@@ -735,6 +1003,7 @@ export function normalizePengajuanList(raw: unknown): PengajuanItem[] {
           r,
           'fotoNota',
           'fotoNotaUrl',
+          'Link Foto Nota',
           '03_Foto_Nota',
           '03_Nota'
         ),

@@ -31,15 +31,15 @@ interface RoomDiagramWidgetProps {
 }
 
 const CHART_PALETTE = [
-  '#661278',
-  '#78B81E',
-  '#1E8449',
+  '#478A16',
+  '#7EC226',
+  '#2B5B0C',
   '#D4AC0D',
   '#17A589',
   '#E67E22',
   '#2E86C1',
   '#C0392B',
-  '#7D3C98',
+  '#66BB6A',
   '#117A65',
 ];
 
@@ -264,7 +264,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
               <>
                 <span className="font-num font-semibold text-slate-700">{data.length}</span> ruangan ·{' '}
                 <span className="font-num font-semibold text-slate-700">{totals.jenisCount}</span> jenis ·{' '}
-                <span className="font-num font-semibold text-[#661278]">{totals.totalUnit}</span> unit total
+                <span className="font-num font-semibold text-[#478A16]">{totals.totalUnit}</span> unit total
               </>
             )}
           </p>
@@ -288,7 +288,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                   onClick={() => setDiagramType(btn.id)}
                   className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                     active
-                      ? 'bg-[#661278] text-white shadow-xs'
+                      ? 'bg-[#478A16] text-white shadow-xs'
                       : 'text-slate-600 hover:bg-white hover:text-slate-900'
                   }`}
                 >
@@ -305,14 +305,14 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
         <div className="mt-3 space-y-3">
           {/* Active Room Readout Strip */}
           {activeRoom && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#661278]/25 bg-[#F7EFFA]/60 px-3 py-2 text-xs">
-              <div className="font-bold text-[#661278]">{activeRoom.name}</div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#478A16]/25 bg-[#EEF7E2]/60 px-3 py-2 text-xs">
+              <div className="font-bold text-[#478A16]">{activeRoom.name}</div>
               <div className="flex flex-wrap items-center gap-3 font-num text-slate-700">
                 <span>
                   Jenis: <strong className="text-slate-900">{activeRoom.jenisCount}</strong>
                 </span>
                 <span>
-                  Total: <strong className="text-[#661278]">{activeRoom.totalUnit}</strong>
+                  Total: <strong className="text-[#478A16]">{activeRoom.totalUnit}</strong>
                 </span>
                 <span>
                   Baik: <strong className="text-emerald-700">{activeRoom.baik}</strong>
@@ -382,8 +382,8 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                             width={b.barW + 8}
                             height={barMetrics.plotH + 8}
                             rx="6"
-                            fill="#F7EFFA"
-                            stroke="#661278"
+                            fill="#EEF7E2"
+                            stroke="#478A16"
                             strokeOpacity="0.35"
                           />
                         )}
@@ -449,7 +449,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                           textAnchor="middle"
                           fontSize="10"
                           fontWeight={isSelected ? '700' : '500'}
-                          fill={isSelected ? '#661278' : '#475569'}
+                          fill={isSelected ? '#478A16' : '#475569'}
                         >
                           {shortLabel(b.room.name, 11)}
                         </text>
@@ -487,8 +487,8 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                 >
                   <defs>
                     <linearGradient id="diagramCurveFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#661278" stopOpacity="0.22" />
-                      <stop offset="100%" stopColor="#661278" stopOpacity="0.02" />
+                      <stop offset="0%" stopColor="#478A16" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#478A16" stopOpacity="0.02" />
                     </linearGradient>
                   </defs>
 
@@ -525,7 +525,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                     <path
                       d={curveMetrics.totalPath}
                       fill="none"
-                      stroke="#661278"
+                      stroke="#478A16"
                       strokeWidth="2.5"
                       strokeLinecap="round"
                     />
@@ -555,7 +555,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                           y1={curveMetrics.padTop}
                           x2={pt.x}
                           y2={curveMetrics.padTop + curveMetrics.plotH}
-                          stroke={isSelected ? '#661278' : 'transparent'}
+                          stroke={isSelected ? '#478A16' : 'transparent'}
                           strokeDasharray="2 2"
                           strokeOpacity="0.4"
                         />
@@ -563,8 +563,8 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                           cx={pt.x}
                           cy={pt.y}
                           r={isSelected ? 6 : 4.5}
-                          fill={isSelected ? '#661278' : '#ffffff'}
-                          stroke="#661278"
+                          fill={isSelected ? '#478A16' : '#ffffff'}
+                          stroke="#478A16"
                           strokeWidth="2.5"
                         />
                         {baikPt && (
@@ -583,7 +583,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                           textAnchor="middle"
                           fontSize="10"
                           fontWeight="700"
-                          fill="#661278"
+                          fill="#478A16"
                         >
                           {pt.room.totalUnit}
                         </text>
@@ -593,7 +593,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                           textAnchor="middle"
                           fontSize="10"
                           fontWeight={isSelected ? '700' : '500'}
-                          fill={isSelected ? '#661278' : '#475569'}
+                          fill={isSelected ? '#478A16' : '#475569'}
                         >
                           {shortLabel(pt.room.name, 11)}
                         </text>
@@ -604,7 +604,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
               </div>
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-0.5 w-4 bg-[#661278]" /> Total Unit
+                  <span className="h-0.5 w-4 bg-[#478A16]" /> Total Unit
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-0.5 w-4 border-t-2 border-dashed border-[#1E8449]" /> Kondisi Baik
@@ -684,7 +684,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                       onClick={() => onSelectRoom?.(seg.room.name)}
                       className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
                         isSelected
-                          ? 'border-[#661278] bg-[#F7EFFA] text-[#661278]'
+                          ? 'border-[#478A16] bg-[#EEF7E2] text-[#478A16]'
                           : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -724,7 +724,7 @@ export const RoomDiagramWidget: React.FC<RoomDiagramWidgetProps> = ({
                     onClick={() => onSelectRoom?.(room.name)}
                     className={`block w-full rounded-lg border p-2 text-left transition-colors ${
                       isSelected
-                        ? 'border-[#661278] bg-[#F7EFFA]/70'
+                        ? 'border-[#478A16] bg-[#EEF7E2]/70'
                         : 'border-slate-200/80 bg-slate-50/40 hover:bg-slate-50'
                     }`}
                   >

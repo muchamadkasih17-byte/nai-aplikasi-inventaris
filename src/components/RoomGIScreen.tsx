@@ -1,2861 +1,3083 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   BedDouble,
   CalendarDays,
-  Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
-  ClipboardList,
-  CloudUpload,
-  Download,
   Edit2,
-  ExternalLink,
   FileSpreadsheet,
-  FolderCheck,
-  HardDrive,
+  Lock,
+  MessageSquareText,
+  Package,
   Plus,
-  RefreshCw,
-  RotateCcw,
   Save,
   Search,
-  SkipForward,
+  Send,
+  ShieldAlert,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
-import { InventarisItem, RoomGICheck, RoomItemCheck } from '../types';
 import {
-  DailyRoomCheckSession,
+  CekKamarTab,
+  CustomColumn,
+  InventarisItem,
+  PengajuanItem,
+  RoomGICheck,
+  RoomItemCheck,
+} from '../types';
+import {
   loadDailyCekSession,
+  loadSharedDailyOperator,
   saveDailyCekSession,
   saveSharedDailyOperator,
   todayISO,
 } from '../services/storageService';
-import { downloadSpreadsheetTemplateXlsx } from '../utils/dataTransfer';
-
-type RoomCheckStep = 'identitas' | 'pilih_kamar' | 'cek_aset' | 'daftar_kamar';
-type ListFilter = 'semua' | 'sudah' | 'belum';
+import {
+  AdminEditBalancePayload,
+  computeEffectiveRoomItems,
+  computeGlobalInventory,
+  computeRoomCardsSummary,
+  determineCekKeterangan,
+  formatTimeNowWib,
+  getCheckDateStr,
+  getMasterRoomStock,
+  normalizeBersihLabel,
+  normalizeDilarangLabel,
+  normalizeRapiLabel,
+  normalizeTextKey,
+} from '../utils/inventoryHelpers';
+import { RoomCardsGrid } from './RoomCardsGrid';
+import { LaporanScreen } from './LaporanScreen';
+import {
+  AdjustOrDeleteBarangParams,
+  InventarisListScreen,
+} from './InventarisScreen';
+import { StaffVisibilityToggle } from './StaffVisibilityToggle';
+import { RoomTemplateRow } from '../utils/dataTransfer';
 
 interface RoomGIScreenProps {
   rooms: string[];
   inventaris: InventarisItem[];
   roomChecks: RoomGICheck[];
+  pengajuan: PengajuanItem[];
+  customColumns?: CustomColumn[];
   isAdmin: boolean;
-  showRoomItemQty?: boolean;
-  allowStaffAddRoomItem?: boolean;
-  showConditionChecks?: boolean;
-  backLabel?: string;
+  activeUserName?: string;
+  initialTab?: CekKamarTab;
+  initialRoomName?: string | null;
+  onClearInitialRoom?: () => void;
   onBack: () => void;
+  onDoneToDashboard: () => void;
   onAddRoom: () => void;
   onRenameRoom?: (oldName: string, newName: string) => Promise<void>;
   onDeleteRoom?: (roomName: string) => Promise<void>;
   onSyncSheet?: () => Promise<boolean>;
-  onOpenImportTemplate?: () => void;
-  onAddRoomItemToInventaris?: (
-    roomName: string,
-    item: Omit<InventarisItem, 'id' | 'nomor'>,
-    alsoToInventaris: boolean
+  onSaveQuickBarang?: (
+    item: Omit<InventarisItem, 'id' | 'nomor'> & {
+      id?: string;
+      nomor?: number;
+    }
   ) => Promise<void>;
-  onSaveAllChecks: (
-    checks: RoomGICheck[],
-    alsoSyncToInventaris?: boolean,
-    skippedRooms?: string[]
-  ) => Promise<{ ok: boolean; driveFileUrl?: string; driveFileName?: string }>;
+  onEditInventarisItem?: (item: InventarisItem) => void;
+  onDeleteInventarisItem?: (item: InventarisItem) => Promise<void>;
+  onAdjustOrDeleteBarang?: (params: AdjustOrDeleteBarangParams) => Promise<void>;
+  onUploadRoomRows?: (
+    roomName: string,
+    rows: RoomTemplateRow[],
+    uploadMode: 'tambah' | 'ganti'
+  ) => Promise<void>;
+  onSubmitChecksImmediate: (
+    checks: RoomGICheck[]
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onAdminEditBalanceRow?: (
+    payload: AdminEditBalancePayload
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onApproveRoomCheck?: (
+    check: RoomGICheck,
+    options: {
+      status: 'approved' | 'needs_review';
+      note?: string;
+      syncMaster?: boolean;
+    }
+  ) => Promise<void>;
+  staffVisible?: boolean;
+  onToggleStaffVisible?: () => void;
   onShowFeedback?: (
     type: 'success' | 'error',
     title: string,
     detail?: string
   ) => void;
-  onValidationError: (msg: string) => void;
+}
+
+interface AdminCompareItemRow {
+  namaBarang: string;
+  masterItem?: InventarisItem;
+  masterBaik: number;
+  masterKurang: number;
+  masterBuruk: number;
+  masterTotal: number;
+  hasMaster: boolean;
+  staffBaik: number;
+  staffKurang: number;
+  staffBuruk: number;
+  staffTotal: number;
+  hasStaff: boolean;
+  selisih: number;
+  status: 'cocok' | 'bertambah' | 'berkurang' | 'rusak' | 'belum_dicek';
+}
+
+interface AdminRoomMatchSummary {
+  roomName: string;
+  checkedToday: boolean;
+  latestCheck: RoomGICheck | null;
+  latestDate: string;
+  latestJam: string;
+  latestPJ: string;
+  bersih: 'Ya' | 'Belum';
+  rapi: 'Ya' | 'Belum';
+  dilarang: 'Aman' | 'Ada';
+  catatan: string;
+  masterJenisCount: number;
+  masterTotalUnits: number;
+  staffTotalUnits: number;
+  staffBaik: number;
+  staffKurang: number;
+  staffBuruk: number;
+  compareRows: AdminCompareItemRow[];
+  mismatchCount: number;
+  hasIssue: boolean;
+  approvalStatus: 'pending' | 'needs_review' | 'approved';
+  approvedBy: string;
+  approvedAt: string;
+  approvalNote: string;
 }
 
 export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
   rooms,
   inventaris,
   roomChecks,
+  pengajuan,
+  customColumns = [],
   isAdmin,
-  showRoomItemQty = true,
-  allowStaffAddRoomItem = true,
-  showConditionChecks = true,
-  backLabel = 'Kembali ke Menu Utama',
+  activeUserName = 'Admin',
+  initialTab = 'cek_kamar',
+  initialRoomName = null,
+  onClearInitialRoom,
   onBack,
+  onDoneToDashboard,
   onAddRoom,
   onRenameRoom,
   onDeleteRoom,
   onSyncSheet,
-  onOpenImportTemplate,
-  onAddRoomItemToInventaris,
-  onSaveAllChecks,
+  onSaveQuickBarang,
+  onEditInventarisItem,
+  onDeleteInventarisItem,
+  onAdjustOrDeleteBarang,
+  onUploadRoomRows,
+  onSubmitChecksImmediate,
+  onAdminEditBalanceRow,
+  onApproveRoomCheck,
+  staffVisible = true,
+  onToggleStaffVisible,
   onShowFeedback,
-  onValidationError,
 }) => {
-  const [session, setSession] = useState<DailyRoomCheckSession>(() =>
-    loadDailyCekSession()
+  const sharedOp = useMemo(() => loadSharedDailyOperator(), []);
+  const savedSession = useMemo(() => loadDailyCekSession(), []);
+
+  // Sub-Tab Menu Cek Kamar: cek_kamar | data_kamar | laporan
+  const [activeTab, setActiveTab] = useState<CekKamarTab>(
+    !isAdmin && (initialTab === 'laporan' || initialTab === 'data_kamar')
+      ? 'cek_kamar'
+      : initialTab
   );
-  const [step, setStep] = useState<RoomCheckStep>('identitas');
-  const [roomSearch, setRoomSearch] = useState('');
-  const [listFilter, setListFilter] = useState<ListFilter>('semua');
-  const [lastDriveReport, setLastDriveReport] = useState<{
-    url?: string;
-    name?: string;
-    savedAt: string;
-    count: number;
-  } | null>(null);
 
-  const petugasInputRef = useRef<HTMLInputElement | null>(null);
+  // Identitas PJ & Tanggal (HANYA Tanggal & Nama PJ — Tanpa No HP & Jabatan)
+  const [tanggal, setTanggal] = useState<string>(sharedOp.tanggal || todayISO());
+  const [namaPJ, setNamaPJ] = useState<string>(sharedOp.petugas || '');
 
-  const periode = session.tanggal;
-  const petugas = session.petugas;
-  const hasPetugas = petugas.trim().length > 0;
+  // Kamar aktif yang sedang dibuka
+  const [activeRoom, setActiveRoom] = useState<string | null>(
+    initialRoomName && rooms.includes(initialRoomName) ? initialRoomName : null
+  );
+  const [checkUnlocked, setCheckUnlocked] = useState<boolean>(false);
+  // Mode Admin: default tampilkan ringkasan cocokkan data Staff vs Master (false), bukan terkunci form cek
+  const [adminEditCheckMode, setAdminEditCheckMode] = useState<boolean>(false);
 
-  const setPeriode = (nextTanggal: string) => {
-    saveSharedDailyOperator({ tanggal: nextTanggal, petugas: session.petugas });
-    setSession((prev) => {
-      const dateChanged = Boolean(nextTanggal && nextTanggal !== prev.tanggal);
-      const updatedDrafts: Record<string, RoomGICheck> = {};
-      Object.entries(prev.drafts).forEach(([k, chk]) => {
-        updatedDrafts[k] = {
-          ...chk,
-          periode: nextTanggal,
-          tanggal: nextTanggal,
-        };
-      });
-      return {
-        ...prev,
-        tanggal: nextTanggal,
-        drafts: updatedDrafts,
-        sentRooms: dateChanged ? [] : prev.sentRooms,
-        skippedRooms: dateChanged ? [] : prev.skippedRooms,
-      };
-    });
-  };
+  // Filter & Pencarian Khusus Admin Cek Kamar
+  const [adminSearch, setAdminSearch] = useState('');
+  const [adminFilter, setAdminFilter] = useState<
+    'semua' | 'sudah' | 'belum' | 'selisih'
+  >('semua');
+  const [adminEditingRoom, setAdminEditingRoom] = useState<string | null>(null);
+  const [adminEditRoomValue, setAdminEditRoomValue] = useState('');
+  const [adminConfirmDeleteRoom, setAdminConfirmDeleteRoom] = useState<
+    string | null
+  >(null);
 
-  const setPetugas = (nextPetugas: string) => {
-    saveSharedDailyOperator({ tanggal: session.tanggal, petugas: nextPetugas });
-    setSession((prev) => {
-      const updatedDrafts: Record<string, RoomGICheck> = {};
-      Object.entries(prev.drafts).forEach(([k, chk]) => {
-        updatedDrafts[k] = {
-          ...chk,
-          petugas: nextPetugas.trim(),
-        };
-      });
-      return {
-        ...prev,
-        petugas: nextPetugas,
-        drafts: updatedDrafts,
-      };
-    });
-  };
+  // Modal Tambah Barang Cepat (untuk Admin di Cek Kamar / Data Per Kamar)
+  const [quickBarangModalOpen, setQuickBarangModalOpen] = useState(false);
+  const [quickBarangRoom, setQuickBarangRoom] = useState<string>(rooms[0] || '');
+  const [quickBarangName, setQuickBarangName] = useState('');
+  const [quickBarangBaik, setQuickBarangBaik] = useState(1);
+  const [quickBarangKurang, setQuickBarangKurang] = useState(0);
+  const [quickBarangBuruk, setQuickBarangBuruk] = useState(0);
+  const [quickBarangSaving, setQuickBarangSaving] = useState(false);
 
-  useEffect(() => {
-    saveDailyCekSession(session);
-  }, [session]);
+  // Inline tambah barang cepat di halaman detail kamar Admin
+  const [inlineRoomItemName, setInlineRoomItemName] = useState('');
+  const [inlineRoomItemBaik, setInlineRoomItemBaik] = useState(1);
+  const [inlineRoomItemKurang, setInlineRoomItemKurang] = useState(0);
+  const [inlineRoomItemBuruk, setInlineRoomItemBuruk] = useState(0);
+  const [inlineRoomItemSaving, setInlineRoomItemSaving] = useState(false);
 
-  const [selectedRoom, setSelectedRoom] = useState(() => {
-    const initial = loadDailyCekSession();
-    const firstPending = rooms.find(
-      (r) =>
-        !initial.drafts[r] &&
-        !initial.skippedRooms.includes(r) &&
-        !initial.sentRooms.includes(r)
-    );
-    return firstPending || rooms[0] || '';
-  });
+  // Draft multi-kamar tersimpan di lokal aplikasi saja (BELUM kirim ke Sheets sebelum SUBMIT SELURUH KAMAR)
+  const [pendingChecks, setPendingChecks] = useState<Record<string, RoomGICheck>>(
+    savedSession.drafts || {}
+  );
 
-  const [searchItem, setSearchItem] = useState('');
-  const [roomScopeOnly, setRoomScopeOnly] = useState(false);
+  // Item barang + 3 Pertanyaan wajib + Catatan temuan untuk kamar aktif
   const [items, setItems] = useState<RoomItemCheck[]>([]);
-  const [extraBarang, setExtraBarang] = useState('');
-  const [showTemplateInput, setShowTemplateInput] = useState(false);
-  const [tplNama, setTplNama] = useState('');
-  const [tplDate, setTplDate] = useState(periode || todayISO());
-  const [tplStock, setTplStock] = useState<number>(1);
-  const [tplBaik, setTplBaik] = useState<number>(1);
-  const [tplKurang, setTplKurang] = useState<number>(0);
-  const [tplBuruk, setTplBuruk] = useState<number>(0);
-  const [tplAlsoInventaris, setTplAlsoInventaris] = useState(true);
-  const [syncCheckToInventaris, setSyncCheckToInventaris] = useState(true);
-  const [savingTpl, setSavingTpl] = useState(false);
-  const [syncingSheet, setSyncingSheet] = useState(false);
-  const [bersih, setBersih] = useState<'Ya' | 'Tidak'>('Ya');
-  const [rapi, setRapi] = useState<'Ya' | 'Tidak'>('Ya');
-  const [dilarang, setDilarang] = useState<'Tidak Ada' | 'Ada'>('Tidak Ada');
-  const [keteranganKamar, setKeteranganKamar] = useState('');
-  const [uploadingBatch, setUploadingBatch] = useState(false);
-  const [showFinalConfirmModal, setShowFinalConfirmModal] = useState(false);
-  const [roomPickerFilter, setRoomPickerFilter] =
-    useState<ListFilter>('semua');
-  const [showPastHistory, setShowPastHistory] = useState(false);
-  const [expandedDraftRooms, setExpandedDraftRooms] = useState<
-    Record<string, boolean>
-  >({});
+  const [bersihChoice, setBersihChoice] = useState<'Ya' | 'Belum' | null>(null);
+  const [rapiChoice, setRapiChoice] = useState<'Ya' | 'Belum' | null>(null);
+  const [dilarangChoice, setDilarangChoice] = useState<'Aman' | 'Ada' | null>(null);
+  const [catatanTemuan, setCatatanTemuan] = useState<string>('');
 
-  // Admin ubah nama / hapus ruangan inline
-  const [managingRoom, setManagingRoom] = useState<string | null>(null);
-  const [renamingRoom, setRenamingRoom] = useState(false);
-  const [renameRoomDraft, setRenameRoomDraft] = useState('');
-  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState(false);
+  // Form tambah item baru ke kamar saat cek
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemBaik, setNewItemBaik] = useState(1);
+  const [newItemKurang, setNewItemKurang] = useState(0);
+  const [newItemBuruk, setNewItemBuruk] = useState(0);
 
-  // Swipe horizontal khusus bagian bawah pada langkah cek aset
-  const swipeStartRef = useRef<{
-    x: number;
-    y: number;
-    insideWideTable: boolean;
-  } | null>(null);
-  const activeChipRef = useRef<HTMLButtonElement | null>(null);
+  // Modal peringatan Nama PJ & Modal konfirmasi submit
+  const [showPjAlertPopup, setShowPjAlertPopup] = useState(false);
+  const [showConfirmSubmitModal, setShowConfirmSubmitModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
+  const [meetingNoteDraft, setMeetingNoteDraft] = useState<string>('');
+  const [approvingRoomKey, setApprovingRoomKey] = useState<string | null>(null);
+
+  const namaPjInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isPjValid = namaPJ.trim().length > 0 && tanggal.trim().length > 0;
+
+  // Sinkronkan tab jika initialTab berubah dari navigasi luar
   useEffect(() => {
-    setTplDate(periode || todayISO());
-  }, [periode]);
-
-  useEffect(() => {
-    if (rooms.length > 0 && !rooms.includes(selectedRoom)) {
-      setSelectedRoom(rooms[0]);
+    if (!isAdmin && (initialTab === 'laporan' || initialTab === 'data_kamar')) {
+      setActiveTab('cek_kamar');
+    } else {
+      setActiveTab(initialTab);
     }
-    setRenamingRoom(false);
-    setConfirmDeleteRoom(false);
-  }, [rooms, selectedRoom]);
+  }, [initialTab, isAdmin]);
 
   useEffect(() => {
-    activeChipRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      inline: 'center',
-      block: 'nearest',
+    if (initialRoomName && rooms.includes(initialRoomName)) {
+      setActiveTab('cek_kamar');
+      setActiveRoom(initialRoomName);
+      setCheckUnlocked(false);
+      setAdminEditCheckMode(false);
+      onClearInitialRoom?.();
+    }
+  }, [initialRoomName, rooms, onClearInitialRoom]);
+
+  // Simpan Nama PJ & Tanggal ke session harian
+  useEffect(() => {
+    saveSharedDailyOperator({ tanggal, petugas: namaPJ });
+  }, [tanggal, namaPJ]);
+
+  // Persist pendingChecks di localStorage agar tidak hilang saat berpindah tab/refresh
+  useEffect(() => {
+    saveDailyCekSession({
+      tanggal: tanggal || todayISO(),
+      petugas: namaPJ,
+      drafts: pendingChecks,
+      skippedRooms: [],
+      sentRooms: [],
     });
-  }, [selectedRoom, step]);
+  }, [pendingChecks, tanggal, namaPJ]);
 
-  // Muat draft perangkat jika kamar sudah dicek hari ini, atau ambil angka hari sebelumnya
+  const effectiveRoomItems = useMemo(
+    () => computeEffectiveRoomItems(inventaris, roomChecks),
+    [inventaris, roomChecks]
+  );
+
+  // Daftar katalog barang unik seluruh ruangan
+  const catalogNames = useMemo(() => {
+    const set = new Set<string>();
+    effectiveRoomItems.forEach((it) => set.add(it.namaBarang));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [effectiveRoomItems]);
+
+  // Muat daftar barang & pertanyaan saat kamar aktif berubah
   useEffect(() => {
-    if (!selectedRoom) {
+    if (!activeRoom) {
       setItems([]);
+      setBersihChoice(null);
+      setRapiChoice(null);
+      setDilarangChoice(null);
+      setCatatanTemuan('');
       return;
     }
 
-    const existingDraft = session.drafts[selectedRoom];
-    if (existingDraft) {
-      setItems(
-        existingDraft.items.map((x) => {
-          const b = Math.max(0, Number(x.baik || 0));
-          const k = Math.max(0, Number(x.kurang || 0));
-          const r = Math.max(0, Number(x.buruk || 0));
-          return {
-            ...x,
-            baik: b,
-            kurang: k,
-            buruk: r,
-            jumlahPasti: b + k + r,
-          };
-        })
-      );
-      setBersih(existingDraft.bersih);
-      setRapi(existingDraft.rapi);
-      setDilarang(existingDraft.dilarang);
-      setKeteranganKamar(existingDraft.keteranganKamar || '');
+    const existingPending = pendingChecks[activeRoom];
+    if (existingPending) {
+      setItems(existingPending.items.map((x) => ({ ...x })));
+      setBersihChoice(normalizeBersihLabel(existingPending.bersih));
+      setRapiChoice(normalizeRapiLabel(existingPending.rapi));
+      setDilarangChoice(normalizeDilarangLabel(existingPending.dilarang));
+      setCatatanTemuan(existingPending.keteranganKamar || '');
       return;
     }
 
-    const latestRoomCheck = roomChecks.find((c) => c.kamar === selectedRoom);
-    const prevMap = new Map(
-      (latestRoomCheck?.items || []).map((p) => [p.barang.toLowerCase(), p])
+    const roomEffective = effectiveRoomItems.filter(
+      (it) => normalizeTextKey(it.ruangan) === normalizeTextKey(activeRoom)
     );
 
-    const seen = new Set<string>();
-    const nextItems: RoomItemCheck[] = [];
-
-    [...inventaris].reverse().forEach((inv) => {
-      const key = inv.namaBarang.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-      const prev = prevMap.get(key);
-      const defaultInRoom =
-        (inv.kelompok || '').trim().toLowerCase() ===
-        selectedRoom.trim().toLowerCase()
-          ? Number(inv.totalStock || inv.stock || 0)
-          : 0;
-      const mentah = prev
-        ? Number(prev.jumlahPasti || prev.baik + prev.kurang + prev.buruk || 0)
-        : defaultInRoom;
-      const baik = prev ? Math.max(0, Number(prev.baik ?? mentah)) : mentah;
-      const kurang = prev ? Math.max(0, Number(prev.kurang || 0)) : 0;
-      const buruk = prev ? Math.max(0, Number(prev.buruk || 0)) : 0;
-      nextItems.push({
-        barang: inv.namaBarang,
-        jumlahMentah: mentah,
-        baik,
-        kurang,
-        buruk,
-        jumlahPasti: baik + kurang + buruk,
-      });
+    const rows: RoomItemCheck[] = roomEffective.map((it) => {
+      const stokAwal =
+        getMasterRoomStock(inventaris, activeRoom, it.namaBarang) || it.total;
+      return {
+        barang: it.namaBarang,
+        jumlahMentah: stokAwal,
+        baik: it.baik,
+        kurang: it.kurang,
+        buruk: it.buruk,
+        jumlahPasti: it.baik + it.kurang + it.buruk,
+      };
     });
 
-    (latestRoomCheck?.items || []).forEach((prev) => {
-      const key = prev.barang.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        const baik = Math.max(0, Number(prev.baik ?? prev.jumlahPasti ?? 0));
-        const kurang = Math.max(0, Number(prev.kurang || 0));
-        const buruk = Math.max(0, Number(prev.buruk || 0));
-        const total = baik + kurang + buruk;
-        nextItems.push({
-          barang: prev.barang,
-          jumlahMentah: Number(prev.jumlahPasti || total),
-          baik,
-          kurang,
-          buruk,
-          jumlahPasti: total,
-        });
+    setItems(rows);
+    setBersihChoice(null);
+    setRapiChoice(null);
+    setDilarangChoice(null);
+    setCatatanTemuan('');
+  }, [activeRoom, effectiveRoomItems, inventaris, pendingChecks]);
+
+  const roomSummaries = useMemo(
+    () => computeRoomCardsSummary(rooms, inventaris, roomChecks, todayISO()),
+    [rooms, inventaris, roomChecks]
+  );
+
+  // Data Pencocokan Admin: Data Kamar (Master) vs Hasil Cek Staff per kamar
+  const adminRoomMatchCards = useMemo<AdminRoomMatchSummary[]>(() => {
+    const today = todayISO();
+
+    // Index Master items terbaru per kamar+barang
+    const masterByRoom = new Map<string, Map<string, InventarisItem>>();
+    inventaris.forEach((it) => {
+      const rKey = normalizeTextKey(it.kelompok);
+      const bKey = normalizeTextKey(it.namaBarang);
+      if (!rKey || !bKey) return;
+      let rMap = masterByRoom.get(rKey);
+      if (!rMap) {
+        rMap = new Map<string, InventarisItem>();
+        masterByRoom.set(rKey, rMap);
+      }
+      rMap.set(bKey, it);
+    });
+
+    // Index cek terbaru per kamar (dari semua roomChecks)
+    const latestCheckByRoom = new Map<string, RoomGICheck>();
+    const todayCheckByRoom = new Map<string, RoomGICheck>();
+    roomChecks.forEach((chk) => {
+      const rKey = normalizeTextKey(chk.kamar);
+      if (!rKey) return;
+      const chkStamp = `${getCheckDateStr(chk)} ${chk.jamCek || '00:00'}`;
+      const prevLatest = latestCheckByRoom.get(rKey);
+      const prevStamp = prevLatest
+        ? `${getCheckDateStr(prevLatest)} ${prevLatest.jamCek || '00:00'}`
+        : '';
+      if (!prevLatest || chkStamp >= prevStamp) {
+        latestCheckByRoom.set(rKey, chk);
+      }
+      if (getCheckDateStr(chk) === today) {
+        const prevToday = todayCheckByRoom.get(rKey);
+        if (!prevToday || (chk.jamCek || '') >= (prevToday.jamCek || '')) {
+          todayCheckByRoom.set(rKey, chk);
+        }
       }
     });
 
-    setItems(nextItems);
-    setBersih('Ya');
-    setRapi('Ya');
-    setDilarang('Tidak Ada');
-    setKeteranganKamar('');
-  }, [inventaris, selectedRoom, roomChecks, session.drafts]);
+    return rooms.map((roomName) => {
+      const rKey = normalizeTextKey(roomName);
+      const mMap = masterByRoom.get(rKey) || new Map<string, InventarisItem>();
+      const todayChk = todayCheckByRoom.get(rKey) || null;
+      const latestChk = todayChk || latestCheckByRoom.get(rKey) || null;
 
-  // Hitung status progres seluruh kamar hari ini
-  const progress = useMemo(() => {
-    const draftedRooms = rooms.filter((r) => Boolean(session.drafts[r]));
-    const skippedRooms = rooms.filter(
-      (r) => !session.drafts[r] && session.skippedRooms.includes(r)
-    );
-    const sentRooms = rooms.filter(
-      (r) =>
-        !session.drafts[r] &&
-        !session.skippedRooms.includes(r) &&
-        session.sentRooms.includes(r)
-    );
-    const remainingRooms = rooms.filter(
-      (r) =>
-        !session.drafts[r] &&
-        !session.skippedRooms.includes(r) &&
-        !session.sentRooms.includes(r)
-    );
-    const draftChecks = draftedRooms.map((r) => session.drafts[r]);
-    const checkedTotalCount = draftedRooms.length + sentRooms.length;
-    const readyToSend = draftChecks.length > 0;
+      const staffItemMap = new Map<string, RoomItemCheck>();
+      if (latestChk) {
+        (latestChk.items || []).forEach((it) => {
+          const bKey = normalizeTextKey(it.barang);
+          if (bKey) staffItemMap.set(bKey, it);
+        });
+      }
 
-    return {
-      draftedRooms,
-      skippedRooms,
-      sentRooms,
-      remainingRooms,
-      draftChecks,
-      checkedTotalCount,
-      readyToSend,
-    };
-  }, [rooms, session]);
+      const allItemKeys = new Set<string>([
+        ...Array.from(mMap.keys()),
+        ...Array.from(staffItemMap.keys()),
+      ]);
 
-  const requireIdentity = (): boolean => {
-    if (!periode) {
-      onValidationError('Tanggal cek belum diisi.');
-      return false;
-    }
-    if (!petugas.trim()) {
-      onValidationError(
-        'Nama petugas wajib diisi terlebih dahulu sebelum memilih kamar.'
+      const compareRows: AdminCompareItemRow[] = Array.from(allItemKeys)
+        .map((bKey) => {
+          const m = mMap.get(bKey);
+          const s = staffItemMap.get(bKey);
+          const namaBarang = m?.namaBarang || s?.barang || bKey;
+          const mBaik = Number(m?.baik || 0);
+          const mKurang = Number(m?.kurang || 0);
+          const mBuruk = Number(m?.buruk || 0);
+          const mTotal = mBaik + mKurang + mBuruk;
+
+          const sBaik = Number(s?.baik || 0);
+          const sKurang = Number(s?.kurang || 0);
+          const sBuruk = Number(s?.buruk || 0);
+          const sTotal = sBaik + sKurang + sBuruk;
+
+          const selisih = latestChk ? sTotal - mTotal : 0;
+          let status: AdminCompareItemRow['status'] = 'belum_dicek';
+          if (latestChk) {
+            if (selisih > 0) status = 'bertambah';
+            else if (selisih < 0) status = 'berkurang';
+            else if (sBuruk > 0) status = 'rusak';
+            else status = 'cocok';
+          }
+
+          return {
+            namaBarang,
+            masterItem: m,
+            masterBaik: mBaik,
+            masterKurang: mKurang,
+            masterBuruk: mBuruk,
+            masterTotal: mTotal,
+            hasMaster: Boolean(m),
+            staffBaik: sBaik,
+            staffKurang: sKurang,
+            staffBuruk: sBuruk,
+            staffTotal: sTotal,
+            hasStaff: Boolean(s),
+            selisih,
+            status,
+          };
+        })
+        .sort((a, b) => a.namaBarang.localeCompare(b.namaBarang, 'id'));
+
+      const masterTotalUnits = compareRows.reduce(
+        (sum, r) => sum + (r.hasMaster ? r.masterTotal : 0),
+        0
       );
-      setStep('identitas');
-      window.setTimeout(() => petugasInputRef.current?.focus(), 60);
-      return false;
-    }
-    return true;
-  };
+      const masterJenisCount = compareRows.filter((r) => r.hasMaster).length;
 
-  const handleGoToStep = (targetStep: RoomCheckStep) => {
-    if (targetStep === 'identitas') {
-      setStep('identitas');
-      return;
-    }
-    if (!requireIdentity()) return;
-    if (targetStep === 'cek_aset' && !selectedRoom) {
-      setStep('pilih_kamar');
-      return;
-    }
-    setStep(targetStep);
-  };
+      const staffBaik = latestChk
+        ? compareRows.reduce((sum, r) => sum + r.staffBaik, 0)
+        : 0;
+      const staffKurang = latestChk
+        ? compareRows.reduce((sum, r) => sum + r.staffKurang, 0)
+        : 0;
+      const staffBuruk = latestChk
+        ? compareRows.reduce((sum, r) => sum + r.staffBuruk, 0)
+        : 0;
+      const staffTotalUnits = staffBaik + staffKurang + staffBuruk;
 
-  const handleStartPilihKamar = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!requireIdentity()) return;
-    setStep('pilih_kamar');
-  };
+      const mismatchCount = latestChk
+        ? compareRows.filter((r) => r.status !== 'cocok').length
+        : 0;
 
-  const handleOpenRoomToCheck = (roomName: string) => {
-    if (!requireIdentity()) return;
-    setSelectedRoom(roomName);
-    setManagingRoom(null);
-    setRenamingRoom(false);
-    setConfirmDeleteRoom(false);
-    setStep('cek_aset');
-  };
+      const bersih = normalizeBersihLabel(latestChk?.bersih);
+      const rapi = normalizeRapiLabel(latestChk?.rapi);
+      const dilarang = normalizeDilarangLabel(latestChk?.dilarang);
+      const catatan = String(latestChk?.keteranganKamar || '').trim();
+      const hasConditionIssue = Boolean(
+        latestChk && (bersih === 'Belum' || rapi === 'Belum' || dilarang === 'Ada')
+      );
 
-  // Rumus: Baik + Kurang + Buruk -> Jumlah Total = Baik + Kurang + Buruk
-  const updateConditionRow = (
-    idx: number,
-    patch: Partial<
-      Pick<RoomItemCheck, 'baik' | 'kurang' | 'buruk' | 'jumlahMentah'>
-    >
+      const approvalStatus: 'pending' | 'needs_review' | 'approved' =
+        latestChk?.approvalStatus ||
+        (latestChk && mismatchCount > 0 ? 'needs_review' : 'pending');
+
+      return {
+        roomName,
+        checkedToday: Boolean(todayChk),
+        latestCheck: latestChk,
+        latestDate: latestChk ? getCheckDateStr(latestChk) : '',
+        latestJam: latestChk?.jamCek || '',
+        latestPJ: latestChk?.petugas || '',
+        bersih,
+        rapi,
+        dilarang,
+        catatan,
+        masterJenisCount,
+        masterTotalUnits,
+        staffTotalUnits,
+        staffBaik,
+        staffKurang,
+        staffBuruk,
+        compareRows,
+        mismatchCount,
+        hasIssue: mismatchCount > 0 || hasConditionIssue,
+        approvalStatus,
+        approvedBy: latestChk?.approvedBy || '',
+        approvedAt: latestChk?.approvedAt || '',
+        approvalNote: latestChk?.approvalNote || '',
+      };
+    });
+  }, [rooms, inventaris, roomChecks]);
+
+  const filteredAdminRooms = useMemo(() => {
+    const q = adminSearch.trim().toLowerCase();
+    return adminRoomMatchCards.filter((card) => {
+      if (q) {
+        const hitName = card.roomName.toLowerCase().includes(q);
+        const hitPJ = card.latestPJ.toLowerCase().includes(q);
+        const hitNote = card.catatan.toLowerCase().includes(q);
+        if (!hitName && !hitPJ && !hitNote) return false;
+      }
+      if (adminFilter === 'sudah') return card.checkedToday;
+      if (adminFilter === 'belum') return !card.checkedToday;
+      if (adminFilter === 'selisih') return card.hasIssue;
+      return true;
+    });
+  }, [adminRoomMatchCards, adminSearch, adminFilter]);
+
+  const activeAdminCard = useMemo(
+    () =>
+      activeRoom
+        ? adminRoomMatchCards.find(
+            (c) => normalizeTextKey(c.roomName) === normalizeTextKey(activeRoom)
+          ) || null
+        : null,
+    [adminRoomMatchCards, activeRoom]
+  );
+
+  useEffect(() => {
+    setMeetingNoteDraft(activeAdminCard?.approvalNote || '');
+  }, [activeAdminCard?.roomName, activeAdminCard?.approvalNote]);
+
+  const handleAdminApprovalAction = async (
+    card: AdminRoomMatchSummary,
+    status: 'approved' | 'needs_review',
+    syncMaster = false,
+    noteOverride?: string
   ) => {
+    if (!card.latestCheck || !onApproveRoomCheck) return;
+    setApprovingRoomKey(card.roomName);
+    await onApproveRoomCheck(card.latestCheck, {
+      status,
+      note: noteOverride !== undefined ? noteOverride : meetingNoteDraft.trim(),
+      syncMaster,
+    });
+    setApprovingRoomKey(null);
+  };
+
+  const openQuickBarangModal = (roomDefault?: string) => {
+    setQuickBarangRoom(roomDefault || activeRoom || rooms[0] || '');
+    setQuickBarangName('');
+    setQuickBarangBaik(1);
+    setQuickBarangKurang(0);
+    setQuickBarangBuruk(0);
+    setQuickBarangModalOpen(true);
+  };
+
+  const handleSubmitQuickBarangModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveQuickBarang) return;
+    if (!quickBarangRoom.trim()) {
+      onShowFeedback?.('error', 'Pilih kamar terlebih dahulu.');
+      return;
+    }
+    if (!quickBarangName.trim()) {
+      onShowFeedback?.('error', 'Nama barang wajib diisi.');
+      return;
+    }
+    const b = Math.max(0, Math.round(Number(quickBarangBaik || 0)));
+    const k = Math.max(0, Math.round(Number(quickBarangKurang || 0)));
+    const r = Math.max(0, Math.round(Number(quickBarangBuruk || 0)));
+    const tot = b + k + r;
+    setQuickBarangSaving(true);
+    await onSaveQuickBarang({
+      kelompok: quickBarangRoom.trim(),
+      inspectionDate: todayISO(),
+      namaBarang: quickBarangName.trim(),
+      stock: tot,
+      tanggalMasuk: '',
+      qtyIn: 0,
+      tanggalKeluar: '',
+      qtyOut: 0,
+      baik: b,
+      kurang: k,
+      buruk: r,
+      totalStock: tot,
+      customValues: {},
+      _overwriteExisting: true,
+    });
+    setQuickBarangSaving(false);
+    setQuickBarangModalOpen(false);
+  };
+
+  const handleSaveInlineRoomBarang = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRoom || !onSaveQuickBarang) return;
+    if (!inlineRoomItemName.trim()) {
+      onShowFeedback?.('error', 'Ketik atau pilih nama barang terlebih dahulu.');
+      return;
+    }
+    const b = Math.max(0, Math.round(Number(inlineRoomItemBaik || 0)));
+    const k = Math.max(0, Math.round(Number(inlineRoomItemKurang || 0)));
+    const r = Math.max(0, Math.round(Number(inlineRoomItemBuruk || 0)));
+    const tot = b + k + r;
+    setInlineRoomItemSaving(true);
+    await onSaveQuickBarang({
+      kelompok: activeRoom,
+      inspectionDate: todayISO(),
+      namaBarang: inlineRoomItemName.trim(),
+      stock: tot,
+      tanggalMasuk: '',
+      qtyIn: 0,
+      tanggalKeluar: '',
+      qtyOut: 0,
+      baik: b,
+      kurang: k,
+      buruk: r,
+      totalStock: tot,
+      customValues: {},
+      _overwriteExisting: true,
+    });
+    setInlineRoomItemSaving(false);
+    setInlineRoomItemName('');
+    setInlineRoomItemBaik(1);
+    setInlineRoomItemKurang(0);
+    setInlineRoomItemBuruk(0);
+  };
+
+  const handleSyncStaffItemToMaster = async (row: AdminCompareItemRow) => {
+    if (!activeRoom || !onSaveQuickBarang) return;
+    await onSaveQuickBarang({
+      id: row.masterItem?.id,
+      nomor: row.masterItem?.nomor,
+      kelompok: activeRoom,
+      inspectionDate: todayISO(),
+      namaBarang: row.namaBarang,
+      stock: row.staffTotal,
+      tanggalMasuk: row.masterItem?.tanggalMasuk || '',
+      qtyIn: row.masterItem?.qtyIn || 0,
+      tanggalKeluar: row.masterItem?.tanggalKeluar || '',
+      qtyOut: row.masterItem?.qtyOut || 0,
+      baik: row.staffBaik,
+      kurang: row.staffKurang,
+      buruk: row.staffBuruk,
+      totalStock: row.staffTotal,
+      customValues: row.masterItem?.customValues || {},
+      _overwriteExisting: true,
+    });
+  };
+
+  // Total kamar aktif & total global proyeksi
+  const roomTotals = useMemo(() => {
+    const baik = items.reduce((s, it) => s + Number(it.baik || 0), 0);
+    const kurang = items.reduce((s, it) => s + Number(it.kurang || 0), 0);
+    const buruk = items.reduce((s, it) => s + Number(it.buruk || 0), 0);
+    return { baik, kurang, buruk, total: baik + kurang + buruk };
+  }, [items]);
+
+  const projectedGlobalTotals = useMemo(() => {
+    const simulatedChecks = [...roomChecks];
+    const nowTime = formatTimeNowWib();
+    Object.values(pendingChecks).forEach((chk) => simulatedChecks.push(chk));
+    if (activeRoom) {
+      simulatedChecks.push({
+        id: 'preview-active',
+        periode: tanggal || todayISO(),
+        tanggal: tanggal || todayISO(),
+        petugas: namaPJ.trim() || 'PJ',
+        jamCek: nowTime,
+        kamar: activeRoom,
+        items,
+        bersih: bersihChoice || 'Ya',
+        rapi: rapiChoice || 'Ya',
+        dilarang: dilarangChoice || 'Aman',
+        keteranganKamar: catatanTemuan.trim(),
+      });
+    }
+    const eff = computeEffectiveRoomItems(inventaris, simulatedChecks);
+    const global = computeGlobalInventory(eff);
+    return global.reduce(
+      (acc, row) => ({
+        baik: acc.baik + row.totalBaik,
+        kurang: acc.kurang + row.totalKurang,
+        buruk: acc.buruk + row.totalBuruk,
+        total: acc.total + row.totalKeseluruhan,
+      }),
+      { baik: 0, kurang: 0, buruk: 0, total: 0 }
+    );
+  }, [
+    roomChecks,
+    pendingChecks,
+    activeRoom,
+    tanggal,
+    namaPJ,
+    items,
+    inventaris,
+    bersihChoice,
+    rapiChoice,
+    dilarangChoice,
+    catatanTemuan,
+  ]);
+
+  const needsMandatoryNote =
+    bersihChoice === 'Belum' ||
+    rapiChoice === 'Belum' ||
+    dilarangChoice === 'Ada';
+
+  const areThreeQuestionsAnswered =
+    bersihChoice !== null && rapiChoice !== null && dilarangChoice !== null;
+
+  const isActiveRoomReady =
+    isPjValid &&
+    areThreeQuestionsAnswered &&
+    (!needsMandatoryNote || catatanTemuan.trim().length > 0);
+
+  const triggerPjRequiredPopup = () => {
+    setShowPjAlertPopup(true);
+  };
+
+  const handleMulaiCekClick = () => {
+    if (!namaPJ.trim()) {
+      triggerPjRequiredPopup();
+      return;
+    }
+    setCheckUnlocked(true);
+  };
+
+  const handleUpdateQty = (
+    idx: number,
+    field: 'baik' | 'kurang' | 'buruk',
+    val: number
+  ) => {
+    if (!namaPJ.trim()) {
+      triggerPjRequiredPopup();
+      return;
+    }
+    const safeVal = Math.max(0, Math.round(Number(val || 0)));
     setItems((prev) =>
-      prev.map((row, i) => {
-        if (i !== idx) return row;
-        const nextMentah =
-          isAdmin && patch.jumlahMentah !== undefined
-            ? Math.max(0, Number(patch.jumlahMentah || 0))
-            : row.jumlahMentah;
-        const nextBaik =
-          patch.baik !== undefined
-            ? Math.max(0, Number(patch.baik || 0))
-            : Number(row.baik || 0);
-        const nextKurang =
-          patch.kurang !== undefined
-            ? Math.max(0, Number(patch.kurang || 0))
-            : Number(row.kurang || 0);
-        const nextBuruk =
-          patch.buruk !== undefined
-            ? Math.max(0, Number(patch.buruk || 0))
-            : Number(row.buruk || 0);
-        return {
-          ...row,
-          jumlahMentah: nextMentah,
-          baik: nextBaik,
-          kurang: nextKurang,
-          buruk: nextBuruk,
-          jumlahPasti: nextBaik + nextKurang + nextBuruk,
-        };
+      prev.map((it, i) => {
+        if (i !== idx) return it;
+        const next = { ...it, [field]: safeVal };
+        next.jumlahPasti =
+          Number(next.baik || 0) +
+          Number(next.kurang || 0) +
+          Number(next.buruk || 0);
+        return next;
       })
     );
   };
 
-  const handleAddExtraItem = () => {
-    const clean = extraBarang.trim();
+  const handleAddItemToRoomCheck = () => {
+    if (!namaPJ.trim()) {
+      triggerPjRequiredPopup();
+      return;
+    }
+    const clean = newItemName.trim();
     if (!clean) {
-      onValidationError('Nama barang tambahan untuk kamar belum diisi.');
+      onShowFeedback?.(
+        'error',
+        'Nama Barang Kosong',
+        'Ketik atau pilih nama barang terlebih dahulu.'
+      );
       return;
     }
-    if (items.some((i) => i.barang.toLowerCase() === clean.toLowerCase())) {
-      onValidationError('Barang tersebut sudah ada di daftar cek kamar.');
+    if (
+      items.some((it) => normalizeTextKey(it.barang) === normalizeTextKey(clean))
+    ) {
+      onShowFeedback?.(
+        'error',
+        'Barang Sudah Ada',
+        `"${clean}" sudah ada di daftar cek kamar ini.`
+      );
       return;
     }
+    const b = Math.max(0, Math.round(Number(newItemBaik || 0)));
+    const k = Math.max(0, Math.round(Number(newItemKurang || 0)));
+    const r = Math.max(0, Math.round(Number(newItemBuruk || 0)));
+    const stokAwal = activeRoom
+      ? getMasterRoomStock(inventaris, activeRoom, clean)
+      : 0;
+
     setItems((prev) => [
       ...prev,
       {
         barang: clean,
-        jumlahMentah: 0,
-        baik: 1,
-        kurang: 0,
-        buruk: 0,
-        jumlahPasti: 1,
-      },
-    ]);
-    setExtraBarang('');
-    onShowFeedback?.(
-      'success',
-      `BARANG DITAMBAHKAN KE ${selectedRoom || 'KAMAR'}`,
-      `"${clean}" sudah masuk ke tabel kamar. Sesuaikan jumlah Baik/Sedang/Buruk lalu simpan kamar.`
-    );
-  };
-
-  const handleSaveTemplateItem = async () => {
-    if (!tplNama.trim()) {
-      onValidationError('Nama barang belum diisi, tolong diisi dulu ya.');
-      return;
-    }
-    const cleanName = tplNama.trim();
-    const baikVal = Math.max(0, Number(tplBaik || 0));
-    const kurangVal = Math.max(0, Number(tplKurang || 0));
-    const burukVal = Math.max(0, Number(tplBuruk || 0));
-    const total = baikVal + kurangVal + burukVal;
-
-    setItems((prev) => {
-      const idx = prev.findIndex(
-        (x) => x.barang.toLowerCase() === cleanName.toLowerCase()
-      );
-      const nextRow: RoomItemCheck = {
-        barang: cleanName,
-        jumlahMentah: isAdmin ? Math.max(0, Number(tplStock || 0)) : 0,
-        baik: baikVal,
-        kurang: kurangVal,
-        buruk: burukVal,
-        jumlahPasti: total,
-      };
-      if (idx >= 0) {
-        return prev.map((x, i) => (i === idx ? nextRow : x));
-      }
-      return [...prev, nextRow];
-    });
-
-    if (onAddRoomItemToInventaris && selectedRoom) {
-      setSavingTpl(true);
-      await onAddRoomItemToInventaris(
-        selectedRoom,
-        {
-          kelompok: selectedRoom,
-          inspectionDate: tplDate || periode || todayISO(),
-          namaBarang: cleanName,
-          stock: isAdmin ? Math.max(0, Number(tplStock || 0)) : total,
-          tanggalMasuk: tplDate || periode || todayISO(),
-          qtyIn: 0,
-          tanggalKeluar: '',
-          qtyOut: 0,
-          baik: baikVal,
-          kurang: kurangVal,
-          buruk: burukVal,
-          totalStock: total,
-          customValues: {},
-        },
-        isAdmin && tplAlsoInventaris
-      );
-      setSavingTpl(false);
-    }
-
-    setTplNama('');
-    setTplStock(1);
-    setTplBaik(1);
-    setTplKurang(0);
-    setTplBuruk(0);
-    setShowTemplateInput(false);
-  };
-
-  const handleSyncNow = async () => {
-    if (!onSyncSheet) return;
-    setSyncingSheet(true);
-    await onSyncSheet();
-    setSyncingSheet(false);
-  };
-
-  const handleStepRoom = (delta: -1 | 1) => {
-    if (rooms.length <= 1) return;
-    const idx = rooms.indexOf(selectedRoom);
-    const currentIdx = idx >= 0 ? idx : 0;
-    const nextIdx = (currentIdx + delta + rooms.length) % rooms.length;
-    setSelectedRoom(rooms[nextIdx]);
-  };
-
-  const handleLowerTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) return;
-    const target = e.target as HTMLElement | null;
-    const scrollParent = target?.closest('[data-room-table-scroll="true"]');
-    const insideWideTable = Boolean(
-      scrollParent && scrollParent.scrollWidth > scrollParent.clientWidth + 4
-    );
-    swipeStartRef.current = {
-      x: e.touches[0].clientX,
-      y: e.touches[0].clientY,
-      insideWideTable,
-    };
-  };
-
-  const handleLowerTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    const start = swipeStartRef.current;
-    swipeStartRef.current = null;
-    if (!start || start.insideWideTable || e.changedTouches.length !== 1) {
-      return;
-    }
-    const dx = e.changedTouches[0].clientX - start.x;
-    const dy = e.changedTouches[0].clientY - start.y;
-    if (Math.abs(dx) >= 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      handleStepRoom(dx < 0 ? 1 : -1);
-    }
-  };
-
-  const saveCurrentRoomDraft = (): boolean => {
-    if (!requireIdentity()) return false;
-    if (!selectedRoom) {
-      onValidationError('Kamar belum dipilih, tolong pilih kamarnya dulu ya.');
-      return false;
-    }
-
-    const normalizedItems = items.map((x) => {
-      const b = Math.max(0, Number(x.baik || 0));
-      const k = Math.max(0, Number(x.kurang || 0));
-      const r = Math.max(0, Number(x.buruk || 0));
-      return {
-        ...x,
+        jumlahMentah: stokAwal,
         baik: b,
         kurang: k,
         buruk: r,
         jumlahPasti: b + k + r,
-      };
-    });
+      },
+    ]);
+    setNewItemName('');
+    setNewItemBaik(1);
+    setNewItemKurang(0);
+    setNewItemBuruk(0);
+  };
 
-    const check: RoomGICheck = {
-      id: session.drafts[selectedRoom]?.id || `gi-${Date.now()}`,
-      periode: periode || todayISO(),
-      petugas: petugas.trim(),
-      kamar: selectedRoom,
-      tanggal: periode || todayISO(),
-      items: normalizedItems,
-      bersih,
-      rapi,
-      dilarang,
-      keteranganKamar: keteranganKamar.trim(),
-    };
-
-    const nextDrafts = {
-      ...session.drafts,
-      [selectedRoom]: check,
-    };
-    const nextSkipped = session.skippedRooms.filter((r) => r !== selectedRoom);
-    const nextSent = session.sentRooms.filter((r) => r !== selectedRoom);
-
-    setSession((prev) => ({
-      ...prev,
-      drafts: nextDrafts,
-      skippedRooms: nextSkipped,
-      sentRooms: nextSent,
-    }));
-
-    setExpandedDraftRooms((prev) => ({
-      ...prev,
-      [selectedRoom]: false,
-    }));
-
+  const validateCurrentRoomForm = (): boolean => {
+    if (!namaPJ.trim()) {
+      triggerPjRequiredPopup();
+      return false;
+    }
+    if (!areThreeQuestionsAnswered) {
+      onShowFeedback?.(
+        'error',
+        'Pertanyaan Kondisi Kamar Wajib Diisi',
+        'Pilih jawaban untuk Kamar Bersih?, Kamar Rapi?, dan Ada Barang yang Dilarang?.'
+      );
+      return false;
+    }
+    if (needsMandatoryNote && !catatanTemuan.trim()) {
+      onShowFeedback?.(
+        'error',
+        'Catatan Temuan Wajib Diisi',
+        'Anda memilih Belum Bersih / Belum Rapi / Ada Barang Dilarang. Jelaskan temuannya di kotak Catatan.'
+      );
+      return false;
+    }
     return true;
   };
 
-  const handleRoomAction = (mode: 'prev' | 'next' | 'final') => {
-    if (!saveCurrentRoomDraft()) return;
+  const buildCurrentCheckObj = (): RoomGICheck | null => {
+    if (!activeRoom) return null;
+    return {
+      id: `gi-${Date.now()}-${activeRoom.replace(/\s+/g, '_')}`,
+      periode: tanggal || todayISO(),
+      tanggal: tanggal || todayISO(),
+      petugas: namaPJ.trim(),
+      jamCek: formatTimeNowWib(),
+      kamar: activeRoom,
+      items: items.map((it) => ({
+        ...it,
+        jumlahPasti:
+          Number(it.baik || 0) +
+          Number(it.kurang || 0) +
+          Number(it.buruk || 0),
+      })),
+      bersih: bersihChoice || 'Ya',
+      rapi: rapiChoice || 'Ya',
+      dilarang: dilarangChoice || 'Aman',
+      keteranganKamar: catatanTemuan.trim(),
+    };
+  };
 
-    if (mode === 'final') {
-      setStep('daftar_kamar');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-
-    if (rooms.length > 1) {
-      const idx = rooms.indexOf(selectedRoom);
-      const currentIdx = idx >= 0 ? idx : 0;
-      const delta = mode === 'prev' ? -1 : 1;
-      const nextIdx = (currentIdx + delta + rooms.length) % rooms.length;
-      setSelectedRoom(rooms[nextIdx]);
-    } else {
+  // [CEK KAMAR LAIN]: Simpan sementara di lokal aplikasi SAJA (TIDAK kirim ke Google Sheets)
+  const handleSaveAndPickAnotherRoom = () => {
+    if (!validateCurrentRoomForm()) return;
+    const cur = buildCurrentCheckObj();
+    if (cur) {
+      setPendingChecks((prev) => ({ ...prev, [cur.kamar]: cur }));
       onShowFeedback?.(
         'success',
-        `CEK ${selectedRoom.toUpperCase()} TERSIMPAN`,
-        'Hasil cek kamar tersimpan. Tekan Final untuk melihat Status Kamar.'
+        `${cur.kamar} Disimpan Sementara`,
+        'Pilih kamar berikutnya untuk dicek. Klik [SUBMIT SELURUH KAMAR] saat semua selesai.'
       );
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setActiveRoom(null);
+    setCheckUnlocked(false);
   };
 
-  const handleSaveRoomToDevice = (e: React.FormEvent) => {
-    e.preventDefault();
-    handleRoomAction('next');
-  };
-
-  const handleToggleSkipRoom = (roomName: string, goToList = false) => {
-    const isCurrentlySkipped = session.skippedRooms.includes(roomName);
-    let nextSkipped: string[];
-    const nextDrafts = { ...session.drafts };
-    const nextSent = session.sentRooms.filter((r) => r !== roomName);
-
-    if (isCurrentlySkipped) {
-      nextSkipped = session.skippedRooms.filter((r) => r !== roomName);
-    } else {
-      nextSkipped = [...session.skippedRooms, roomName];
-      delete nextDrafts[roomName];
+  // [SUBMIT SELURUH KAMAR]: Validasi & buka popup rekap konfirmasi sebelum kirim ke Sheets
+  const handleClickFinishOrSubmit = () => {
+    if (!namaPJ.trim()) {
+      triggerPjRequiredPopup();
+      return;
     }
-
-    setSession((prev) => ({
-      ...prev,
-      drafts: nextDrafts,
-      skippedRooms: nextSkipped,
-      sentRooms: nextSent,
-    }));
-
-    if (goToList) {
-      setStep('daftar_kamar');
+    if (activeRoom) {
+      if (!validateCurrentRoomForm()) return;
     }
-
-    onShowFeedback?.(
-      'success',
-      isCurrentlySkipped ? `${roomName} BATAL DILEWATI` : `${roomName} DILEWATI`,
-      isCurrentlySkipped
-        ? `${roomName} kembali masuk daftar belum dicek.`
-        : `${roomName} ditandai dilewati sementara.`
-    );
-  };
-
-  const handleSimpanFinalToDrive = async () => {
-    if (!requireIdentity()) return;
-    if (progress.draftChecks.length === 0) {
-      onValidationError(
-        'Minimal 1 kamar harus dicek terlebih dahulu sebelum Simpan Final.'
+    if (
+      (!activeRoom || items.length === 0) &&
+      Object.keys(pendingChecks).length === 0
+    ) {
+      onShowFeedback?.(
+        'error',
+        'Belum Ada Barang Dicek',
+        'Tambahkan atau cek minimal 1 barang di kamar sebelum submit.'
       );
       return;
     }
-
-    const normalizedChecks = progress.draftChecks.map((chk) => ({
-      ...chk,
-      periode: periode || todayISO(),
-      tanggal: periode || todayISO(),
-      petugas: petugas.trim(),
-    }));
-
-    setUploadingBatch(true);
-    const result = await onSaveAllChecks(
-      normalizedChecks,
-      isAdmin && syncCheckToInventaris,
-      progress.skippedRooms
-    );
-    setUploadingBatch(false);
-
-    if (result.ok) {
-      setShowFinalConfirmModal(false);
-      setLastDriveReport({
-        url: result.driveFileUrl,
-        name: result.driveFileName,
-        savedAt: new Date().toLocaleTimeString('id-ID', {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-        count: normalizedChecks.length,
-      });
-      setExpandedDraftRooms({});
-      setSession((prev) => {
-        const sentSet = new Set([
-          ...prev.sentRooms,
-          ...normalizedChecks.map((c) => c.kamar),
-        ]);
-        return {
-          ...prev,
-          drafts: {},
-          sentRooms: Array.from(sentSet),
-        };
-      });
-    }
+    setShowConfirmSubmitModal(true);
   };
 
-  const handleResetDailyProgress = () => {
-    setSession((prev) => ({
-      ...prev,
-      drafts: {},
-      skippedRooms: [],
-      sentRooms: [],
-    }));
-    setLastDriveReport(null);
-    if (rooms.length > 0) {
-      setSelectedRoom(rooms[0]);
+  // Gabungan seluruh kamar staged + kamar aktif untuk modal konfirmasi & submit batch
+  const checksToSubmit = useMemo(() => {
+    const map = { ...pendingChecks };
+    if (activeRoom) {
+      const cur = buildCurrentCheckObj();
+      if (cur) map[activeRoom] = cur;
     }
-    onShowFeedback?.(
-      'success',
-      'PROGRES CEK KAMAR DIRESET',
-      'Semua kamar siap dicek ulang dari awal.'
-    );
-  };
+    return Object.values(map);
+  }, [
+    pendingChecks,
+    activeRoom,
+    items,
+    tanggal,
+    namaPJ,
+    bersihChoice,
+    rapiChoice,
+    dilarangChoice,
+    catatanTemuan,
+  ]);
 
-  const roomSpecificItemNames = new Set(
-    inventaris
-      .filter(
-        (inv) =>
-          (inv.kelompok || '').trim().toLowerCase() ===
-          selectedRoom.trim().toLowerCase()
-      )
-      .map((inv) => inv.namaBarang.toLowerCase())
+  const totalCheckedUnitsToSubmit = checksToSubmit.reduce(
+    (sum, chk) =>
+      sum +
+      chk.items.reduce(
+        (s, it) =>
+          s + Number(it.baik || 0) + Number(it.kurang || 0) + Number(it.buruk || 0),
+        0
+      ),
+    0
   );
 
-  const visibleItems = items
-    .map((item, originalIndex) => ({ item, originalIndex }))
-    .filter(({ item }) => {
-      const matchSearch = item.barang
-        .toLowerCase()
-        .includes(searchItem.trim().toLowerCase());
-      if (!matchSearch) return false;
-      if (roomScopeOnly && roomSpecificItemNames.size > 0) {
-        return roomSpecificItemNames.has(item.barang.toLowerCase());
-      }
-      return true;
-    });
+  const handleConfirmSubmitYes = async () => {
+    if (!namaPJ.trim()) {
+      setShowConfirmSubmitModal(false);
+      triggerPjRequiredPopup();
+      return;
+    }
+    setSubmitting(true);
+    const res = await onSubmitChecksImmediate(checksToSubmit);
+    setSubmitting(false);
 
-  const filteredRooms = useMemo(() => {
-    const q = roomSearch.trim().toLowerCase();
-    return rooms.filter((r) => {
-      if (q && !r.toLowerCase().includes(q)) return false;
-      const isChecked =
-        Boolean(session.drafts[r]) || session.sentRooms.includes(r);
-      if (roomPickerFilter === 'belum') return !isChecked;
-      if (roomPickerFilter === 'sudah') return isChecked;
-      return true;
-    });
-  }, [rooms, roomSearch, roomPickerFilter, session.drafts, session.sentRooms]);
+    if (res.ok) {
+      setShowConfirmSubmitModal(false);
+      setPendingChecks({});
+      saveDailyCekSession({
+        tanggal: tanggal || todayISO(),
+        petugas: namaPJ,
+        drafts: {},
+        skippedRooms: [],
+        sentRooms: [],
+      });
+      setActiveRoom(null);
+      setCheckUnlocked(false);
+      onDoneToDashboard();
+    }
+  };
 
-  const roomStatusList = useMemo(() => {
-    return rooms.map((room) => {
-      const draft = session.drafts[room];
-      const isSkipped = !draft && session.skippedRooms.includes(room);
-      const isSent = !draft && !isSkipped && session.sentRooms.includes(room);
-      const latestSaved = roomChecks.find((c) => c.kamar === room);
-      const status: 'draft' | 'sent' | 'skipped' | 'belum' = draft
-        ? 'draft'
-        : isSent
-        ? 'sent'
-        : isSkipped
-        ? 'skipped'
-        : 'belum';
-      return {
-        room,
-        status,
-        draft,
-        latestSaved,
-      };
-    });
-  }, [rooms, session, roomChecks]);
-
-  const visibleRoomStatusList = useMemo(() => {
-    if (listFilter === 'sudah') {
-      return roomStatusList.filter(
-        (x) => x.status === 'draft' || x.status === 'sent'
+  const handleTabSelect = (tab: CekKamarTab) => {
+    if (!isAdmin && (tab === 'laporan' || tab === 'data_kamar')) {
+      onShowFeedback?.(
+        'error',
+        'Akses Ditolak, Hanya untuk Admin.',
+        'Tab Data Per Kamar dan Laporan & Balance hanya dapat dibuka oleh Admin.'
       );
+      return;
     }
-    if (listFilter === 'belum') {
-      return roomStatusList.filter(
-        (x) => x.status === 'belum' || x.status === 'skipped'
-      );
-    }
-    return roomStatusList;
-  }, [roomStatusList, listFilter]);
-
-  const isSelectedDrafted = Boolean(session.drafts[selectedRoom]);
-  const isSelectedSkipped =
-    !isSelectedDrafted && session.skippedRooms.includes(selectedRoom);
-  const isSelectedSent =
-    !isSelectedDrafted &&
-    !isSelectedSkipped &&
-    session.sentRooms.includes(selectedRoom);
-
-  const currentRoomIdx = rooms.indexOf(selectedRoom);
-
-  const renderAdminRoomManager = (targetRoom: string) => {
-    if (!isAdmin || !targetRoom || (!onRenameRoom && !onDeleteRoom)) {
-      return null;
-    }
-    return (
-      <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3">
-        {renamingRoom ? (
-          <div className="flex w-full flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={renameRoomDraft}
-              onChange={(e) => setRenameRoomDraft(e.target.value)}
-              placeholder="Nama ruangan baru..."
-              className="min-h-[40px] flex-1 rounded-lg border border-[#661278] bg-white px-3 text-xs font-bold text-slate-900 focus:outline-none sm:text-sm"
-            />
-            <button
-              type="button"
-              onClick={async () => {
-                const nextName = renameRoomDraft.trim();
-                if (!nextName) {
-                  onValidationError('Nama ruangan tidak boleh kosong.');
-                  return;
-                }
-                if (nextName !== targetRoom && onRenameRoom) {
-                  await onRenameRoom(targetRoom, nextName);
-                  setSelectedRoom(nextName);
-                  setManagingRoom(nextName);
-                }
-                setRenamingRoom(false);
-              }}
-              className="min-h-[40px] rounded-lg bg-[#588F0D] px-3.5 text-xs font-extrabold text-white hover:bg-[#46720A]"
-            >
-              Simpan Nama
-            </button>
-            <button
-              type="button"
-              onClick={() => setRenamingRoom(false)}
-              className="min-h-[40px] rounded-lg bg-slate-200 px-3 text-xs font-bold text-slate-700"
-            >
-              Batal
-            </button>
-          </div>
-        ) : confirmDeleteRoom ? (
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-rose-900">
-              Hapus ruangan &ldquo;{targetRoom}&rdquo;?
-            </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  if (onDeleteRoom) {
-                    await onDeleteRoom(targetRoom);
-                  }
-                  setConfirmDeleteRoom(false);
-                  setManagingRoom(null);
-                }}
-                className="min-h-[38px] rounded-lg bg-rose-600 px-3 text-xs font-extrabold text-white hover:bg-rose-700"
-              >
-                Ya, Hapus
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteRoom(false)}
-                className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700"
-              >
-                Batal
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">
-              Kelola Ruangan (Admin): <strong>{targetRoom}</strong>
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {onRenameRoom && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmDeleteRoom(false);
-                    setRenameRoomDraft(targetRoom);
-                    setRenamingRoom(true);
-                  }}
-                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
-                >
-                  <Edit2 className="h-3.5 w-3.5" />
-                  <span>Ubah Nama</span>
-                </button>
-              )}
-              {onDeleteRoom && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRenamingRoom(false);
-                    setConfirmDeleteRoom(true);
-                  }}
-                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Hapus Ruangan</span>
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    );
+    setActiveTab(tab);
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 sm:space-y-5">
-      {/* ==================== HEADER DIAM & NAVIGASI 4 LANGKAH ==================== */}
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 sm:rounded-3xl sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 sm:px-4 sm:text-sm"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="whitespace-nowrap">{backLabel}</span>
-          </button>
-
-          <div className="flex flex-wrap gap-2">
-            {onSyncSheet && (
-              <button
-                type="button"
-                disabled={syncingSheet}
-                onClick={handleSyncNow}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#661278] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 sm:px-4 sm:text-sm"
-              >
-                <RefreshCw
-                  className={`h-4 w-4 ${syncingSheet ? 'animate-spin' : ''}`}
-                />
-                <span className="whitespace-nowrap">
-                  {syncingSheet ? 'SINKRON...' : 'Sinkronkan'}
-                </span>
-              </button>
-            )}
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={onAddRoom}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#78B81E] px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-[#669F16] sm:px-4 sm:text-sm"
-              >
-                <Plus className="h-4 w-4" strokeWidth={2.5} />
-                <span className="whitespace-nowrap">+ Ruangan</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-slate-100 pt-3">
-          <div>
-            <h1 className="text-lg font-extrabold text-slate-900 sm:text-2xl">
-              Cek Kamar / GI
-            </h1>
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-600 sm:text-sm">
-              <span className="font-num font-semibold text-slate-700">
-                {periode || todayISO()}
-              </span>
-              <span aria-hidden="true">·</span>
+    <div className="mx-auto max-w-6xl space-y-5">
+      {/* MENU CEK KAMAR HEADER & TAB NAVIGASI */}
+      <div className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-xs sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab === 'cek_kamar' && activeRoom) {
+                  setActiveRoom(null);
+                  setCheckUnlocked(false);
+                  setAdminEditCheckMode(false);
+                } else {
+                  onBack();
+                }
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl border border-slate-200 bg-[#F7F9F4] px-3.5 py-2 text-xs font-extrabold text-slate-800 hover:bg-[#EEF7E2] sm:text-sm"
+            >
+              <ArrowLeft className="h-4 w-4" />
               <span>
-                Petugas:{' '}
-                <strong className="text-slate-900">
-                  {petugas.trim() || 'Belum diisi'}
-                </strong>
+                {activeTab === 'cek_kamar' && activeRoom
+                  ? 'Daftar Kamar'
+                  : 'Dashboard'}
               </span>
-              {rooms.length > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-num font-bold text-[#661278]">
-                    {progress.checkedTotalCount}/{rooms.length} kamar dicek
-                  </span>
-                </>
-              )}
+            </button>
+            <div>
+              <h1 className="text-lg font-extrabold text-[#2B5B0C] sm:text-2xl">
+                {isAdmin
+                  ? 'Cek Kamar & Data Per Kamar (Admin)'
+                  : 'Menu Cek Kamar'}
+              </h1>
+              <p className="text-xs font-medium text-slate-600 sm:text-sm">
+                {isAdmin
+                  ? 'Bandingkan Data Per Kamar hari sebelumnya dengan hasil cek Staff. Kamar yang tidak dicek hari ini dianggap lengkap.'
+                  : 'Pilih kamar yang wajib dicek, isi kondisi barang, lalu kirim seluruh kamar.'}
+              </p>
             </div>
           </div>
 
-          {(progress.draftedRooms.length > 0 ||
-            progress.skippedRooms.length > 0 ||
-            progress.sentRooms.length > 0) && (
-            <button
-              type="button"
-              onClick={handleResetDailyProgress}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-bold text-slate-600 hover:bg-slate-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span className="whitespace-nowrap">Reset Hari Ini</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && onToggleStaffVisible && (
+              <StaffVisibilityToggle
+                visible={staffVisible}
+                onToggle={onToggleStaffVisible}
+              />
+            )}
+            {Object.keys(pendingChecks).length > 0 &&
+              activeTab === 'cek_kamar' &&
+              !activeRoom && (
+                <button
+                  type="button"
+                  onClick={handleClickFinishOrSubmit}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-blue-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-blue-700 sm:text-sm"
+                >
+                  <Send className="h-4 w-4" />
+                  <span>
+                    SUBMIT SELURUH KAMAR ({Object.keys(pendingChecks).length})
+                  </span>
+                </button>
+              )}
+            {isAdmin && activeTab === 'cek_kamar' && !activeRoom && (
+              <>
+                <button
+                  type="button"
+                  onClick={onAddRoom}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl border border-[#478A16] bg-white px-3.5 py-2 text-xs font-extrabold text-[#2B5B0C] hover:bg-[#EEF7E2] sm:text-sm"
+                >
+                  <BedDouble className="h-4 w-4" />
+                  <span>+ Tambah Kamar</span>
+                </button>
+                {onSaveQuickBarang && (
+                  <button
+                    type="button"
+                    onClick={() => openQuickBarangModal()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#2B5B0C] sm:text-sm"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>+ Tambah Barang</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Bar 4 Langkah Urut */}
-        <div
-          role="tablist"
-          aria-label="Tahapan Cek Kamar"
-          className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1.5 sm:grid-cols-4"
-        >
-          {(
-            [
-              { key: 'identitas', label: '1. Identitas & Tanggal' },
-              { key: 'pilih_kamar', label: '2. Pilih Kamar' },
-              { key: 'cek_aset', label: '3. Isi Kamar' },
-              {
-                key: 'daftar_kamar',
-                label: `4. Status Kamar (${progress.draftChecks.length})`,
-              },
-            ] as const
-          ).map((item) => {
-            const active = step === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleGoToStep(item.key)}
-                className={`min-h-[42px] truncate rounded-lg px-2.5 py-2 text-xs font-extrabold transition-colors whitespace-nowrap sm:text-sm ${
-                  active
-                    ? 'bg-[#661278] text-white shadow-xs'
-                    : 'text-slate-700 hover:bg-white hover:text-slate-950'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+        {/* BARIS TAB NAVIGASI */}
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={() => handleTabSelect('cek_kamar')}
+            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 text-xs font-extrabold transition-colors sm:text-sm ${
+              activeTab === 'cek_kamar'
+                ? 'bg-[#478A16] text-white shadow-xs'
+                : 'bg-[#F7F9F4] text-slate-700 hover:bg-[#EEF7E2]'
+            }`}
+          >
+            <BedDouble className="h-4 w-4" />
+            <span>
+              {isAdmin ? '1. Cek Kamar & Approve' : '1. Cek Kamar'}
+            </span>
+          </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => handleTabSelect('data_kamar')}
+              className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 text-xs font-extrabold transition-colors sm:text-sm ${
+                activeTab === 'data_kamar'
+                  ? 'bg-[#478A16] text-white shadow-xs'
+                  : 'bg-[#F7F9F4] text-slate-700 hover:bg-[#EEF7E2]'
+              }`}
+            >
+              <Package className="h-4 w-4" />
+              <span>2. Data Per Kamar</span>
+            </button>
+          )}
+
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={() => handleTabSelect('laporan')}
+              className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 text-xs font-extrabold transition-colors sm:text-sm ${
+                activeTab === 'laporan'
+                  ? 'bg-[#478A16] text-white shadow-xs'
+                  : 'bg-[#F7F9F4] text-slate-700 hover:bg-[#EEF7E2]'
+              }`}
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>3. Laporan &amp; Balance</span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 rounded-2xl bg-slate-100 px-3 py-2 text-[11px] font-bold text-slate-500">
+              <Lock className="h-3.5 w-3.5" />
+              <span>Data Per Kamar &amp; Laporan Khusus Admin</span>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* ==================== LANGKAH 1: AWAL ISI TANGGAL & NAMA ==================== */}
-      {step === 'identitas' && (
-        <form
-          onSubmit={handleStartPilihKamar}
-          className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6"
-        >
-          <div>
-            <h2 className="text-base font-extrabold text-slate-900 sm:text-xl">
-              Isi Tanggal &amp; Nama Petugas
-            </h2>
-            <p className="mt-1 text-xs text-slate-600 sm:text-sm">
-              Isi tanggal pemeriksaan dan nama petugas hari ini satu kali sebelum memilih kamar yang akan dicek.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="cek-kamar-tanggal"
-                className="flex items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm"
-              >
-                <CalendarDays className="h-4 w-4 text-[#661278]" />
-                <span>Tanggal Cek (Hari Ini) *</span>
-              </label>
-              <input
-                id="cek-kamar-tanggal"
-                type="date"
-                value={periode}
-                onChange={(e) => setPeriode(e.target.value)}
-                className="mt-1.5 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none sm:text-base"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="cek-kamar-petugas"
-                className="flex items-center gap-1.5 text-xs font-bold text-slate-800 sm:text-sm"
-              >
-                <UserCheck className="h-4 w-4 text-[#661278]" />
-                <span>Nama Petugas *</span>
-              </label>
-              <input
-                id="cek-kamar-petugas"
-                ref={petugasInputRef}
-                type="text"
-                value={petugas}
-                onChange={(e) => setPetugas(e.target.value)}
-                placeholder="Ketik nama petugas yang mengecek..."
-                className="mt-1.5 min-h-[48px] w-full rounded-xl border-2 border-[#661278]/40 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 placeholder:text-slate-400 focus:border-[#661278] focus:bg-white focus:outline-none sm:text-base"
-              />
-            </div>
-          </div>
-
-          {rooms.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700 sm:text-sm">
-              <span>
-                Status hari ini:{' '}
-                <strong className="font-num text-[#661278]">
-                  {progress.draftedRooms.length} siap konfirmasi final
-                </strong>
-                {progress.sentRooms.length > 0 && (
-                  <>
-                    {' · '}
-                    <strong className="font-num text-blue-700">
-                      {progress.sentRooms.length} sudah terupload
-                    </strong>
-                  </>
-                )}
-                {' · '}
-                <span className="font-num">
-                  {progress.remainingRooms.length + progress.skippedRooms.length} belum dicek
-                </span>
-              </span>
-              {progress.draftChecks.length > 0 && hasPetugas && (
-                <button
-                  type="button"
-                  onClick={() => setStep('daftar_kamar')}
-                  className="font-extrabold text-[#661278] underline hover:text-[#4B0A59]"
-                >
-                  Lihat Status Kamar &amp; Final
-                </button>
-              )}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-[#661278] px-6 py-3.5 text-sm font-extrabold text-white transition-colors hover:bg-[#4B0A59] sm:rounded-2xl sm:text-base"
-          >
-            <span>Lanjut Pilih Kamar</span>
-            <ArrowRight className="h-5 w-5" />
-          </button>
-        </form>
+      {/* TAB DATA PER KAMAR TERINTEGRASI (KHUSUS ADMIN) */}
+      {activeTab === 'data_kamar' && isAdmin && (
+        <InventarisListScreen
+          mode="per_kamar"
+          items={inventaris}
+          roomChecks={roomChecks}
+          customColumns={customColumns}
+          rooms={rooms}
+          isAdmin={isAdmin}
+          embedded
+          onBack={() => setActiveTab('cek_kamar')}
+          onSyncSheet={onSyncSheet}
+          onAddNew={(defaultRoom) => openQuickBarangModal(defaultRoom)}
+          onQuickAddRoom={onAddRoom}
+          onEdit={(item) => onEditInventarisItem?.(item)}
+          onDelete={async (item) => {
+            if (onDeleteInventarisItem) {
+              await onDeleteInventarisItem(item);
+            }
+          }}
+          onAdjustOrDeleteBarang={onAdjustOrDeleteBarang}
+          onUploadRoomRows={onUploadRoomRows}
+          onShowFeedback={onShowFeedback}
+        />
       )}
 
-      {/* ==================== LANGKAH 2: PILIH KAMAR ==================== */}
-      {step === 'pilih_kamar' && (
-        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900 sm:text-xl">
-                Pilih Kamar yang Akan Diisi
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
-                Ketuk salah satu kamar untuk mulai mengisi. Kamar yang belum dicek hari ini tetap bisa diisi kapan saja.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setStep('identitas')}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span className="whitespace-nowrap">Ubah Identitas</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setStep('daftar_kamar')}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#661278] bg-[#F7EFFA] px-3.5 py-2 text-xs font-extrabold text-[#661278] hover:bg-[#EFE1F5]"
-              >
-                <ClipboardList className="h-4 w-4" />
-                <span className="whitespace-nowrap">
-                  Status Kamar ({progress.checkedTotalCount}/{rooms.length})
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {progress.sentRooms.length > 0 &&
-            progress.remainingRooms.length + progress.skippedRooms.length > 0 && (
-              <div className="flex flex-col justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 sm:flex-row sm:items-center">
-                <p className="text-xs font-bold text-amber-950 sm:text-sm">
-                  {progress.sentRooms.length} kamar sudah dikonfirmasi final hari ini. Masih ada{' '}
-                  <span className="font-num underline">
-                    {progress.remainingRooms.length + progress.skippedRooms.length} kamar belum dicek
-                  </span>{' '}
-                  — silakan ketuk kamar yang terlewat untuk cek susulan.
-                </p>
-                {roomPickerFilter !== 'belum' && (
-                  <button
-                    type="button"
-                    onClick={() => setRoomPickerFilter('belum')}
-                    className="min-h-[36px] shrink-0 rounded-lg bg-amber-600 px-3 text-xs font-extrabold text-white hover:bg-amber-700 whitespace-nowrap"
-                  >
-                    Tampilkan Belum Dicek
-                  </button>
-                )}
-              </div>
-            )}
-
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={roomSearch}
-                onChange={(e) => setRoomSearch(e.target.value)}
-                placeholder="Cari nama kamar / ruangan..."
-                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm font-medium text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
-              {(
-                [
-                  { key: 'semua', label: `Semua (${rooms.length})` },
-                  {
-                    key: 'belum',
-                    label: `Belum (${
-                      progress.remainingRooms.length +
-                      progress.skippedRooms.length
-                    })`,
-                  },
-                  {
-                    key: 'sudah',
-                    label: `Sudah (${progress.checkedTotalCount})`,
-                  },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setRoomPickerFilter(tab.key)}
-                  className={`min-h-[36px] rounded-lg px-2.5 text-xs font-extrabold transition-colors whitespace-nowrap ${
-                    roomPickerFilter === tab.key
-                      ? 'bg-white text-[#661278] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {rooms.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm font-bold text-slate-700">
-              Belum ada kamar / ruangan terdaftar.{' '}
-              {isAdmin && 'Klik "+ Ruangan" di atas untuk menambahkan.'}
-            </div>
-          ) : filteredRooms.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-center text-xs font-bold text-slate-600 sm:text-sm">
-              Tidak ada kamar yang cocok dengan filter saat ini.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredRooms.map((room) => {
-                const draft = session.drafts[room];
-                const isSkipped = !draft && session.skippedRooms.includes(room);
-                const isSent =
-                  !draft && !isSkipped && session.sentRooms.includes(room);
-                const isSelected = selectedRoom === room;
-
-                return (
-                  <div
-                    key={room}
-                    className={`flex flex-col justify-between rounded-2xl border p-3.5 transition-colors ${
-                      draft
-                        ? 'border-emerald-400 bg-emerald-50/50'
-                        : isSent
-                        ? 'border-blue-300 bg-blue-50/40'
-                        : isSkipped
-                        ? 'border-amber-300 bg-amber-50/50'
-                        : isSelected
-                        ? 'border-[#661278] bg-[#F7EFFA]/50'
-                        : 'border-slate-200 bg-white hover:border-[#661278]/50 hover:bg-slate-50'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleOpenRoomToCheck(room)}
-                      className="flex w-full items-start justify-between gap-2 text-left"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <BedDouble className="h-4 w-4 shrink-0 text-[#661278]" />
-                          <span className="truncate text-sm font-extrabold text-slate-900 sm:text-base">
-                            {room}
-                          </span>
-                        </div>
-                        <div className="text-xs font-semibold text-slate-600">
-                          {draft ? (
-                            <span className="text-emerald-800">
-                              Sudah diisi · Siap Konfirmasi Final
-                            </span>
-                          ) : isSent ? (
-                            <span className="text-blue-800">
-                              Sudah terupload hari ini (Ketuk jika ingin cek lagi)
-                            </span>
-                          ) : isSkipped ? (
-                            <span className="text-amber-800">
-                              Dilewati · Ketuk untuk isi sekarang
-                            </span>
-                          ) : (
-                            <span>Belum dicek · Ketuk untuk mulai</span>
-                          )}
-                        </div>
-                      </div>
-
-                      <span className="mt-0.5 shrink-0 text-slate-500">
-                        {draft || isSent ? (
-                          <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                        ) : isSkipped ? (
-                          <SkipForward className="h-5 w-5 text-amber-600" />
-                        ) : (
-                          <ChevronRight className="h-5 w-5 text-[#661278]" />
-                        )}
-                      </span>
-                    </button>
-
-                    {isAdmin && (onRenameRoom || onDeleteRoom) && (
-                      <div className="mt-3 flex items-center justify-end gap-2 border-t border-slate-200/70 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (managingRoom === room) {
-                              setManagingRoom(null);
-                              setRenamingRoom(false);
-                              setConfirmDeleteRoom(false);
-                            } else {
-                              setSelectedRoom(room);
-                              setManagingRoom(room);
-                              setRenamingRoom(false);
-                              setConfirmDeleteRoom(false);
-                            }
-                          }}
-                          className="text-[11px] font-bold text-slate-500 hover:text-[#661278]"
-                        >
-                          {managingRoom === room ? 'Tutup Kelola' : 'Kelola Ruangan'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {isAdmin && managingRoom && renderAdminRoomManager(managingRoom)}
-
-          {progress.draftChecks.length > 0 && (
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={() => setStep('daftar_kamar')}
-                className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#588F0D] px-5 py-3 text-sm font-extrabold text-white transition-colors hover:bg-[#46720A] sm:rounded-2xl sm:text-base"
-              >
-                <ClipboardList className="h-5 w-5 shrink-0" />
-                <span>
-                  Lanjut Status Kamar &amp; Final ({progress.draftChecks.length} Kamar)
-                </span>
-              </button>
-            </div>
-          )}
-        </section>
+      {/* TAB LAPORAN & HASIL BALANCE (KHUSUS ADMIN) */}
+      {activeTab === 'laporan' && isAdmin && (
+        <LaporanScreen
+          rooms={rooms}
+          inventaris={inventaris}
+          roomChecks={roomChecks}
+          pengajuan={pengajuan}
+          isAdmin={isAdmin}
+          activeUserName={activeUserName}
+          embedded
+          onBack={() => setActiveTab('cek_kamar')}
+          onAdminEditBalanceRow={onAdminEditBalanceRow}
+        />
       )}
 
-      {/* ==================== LANGKAH 3: CEK ASET DI DALAM KAMAR ==================== */}
-      {step === 'cek_aset' && (
+      {/* TAB 1: CEK KAMAR */}
+      {activeTab === 'cek_kamar' && (
         <>
-          {/* Header Kamar Statis (tidak ikut swipe) */}
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 sm:rounded-3xl sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStep('pilih_kamar')}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800 hover:bg-slate-100 sm:text-sm"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  <span className="whitespace-nowrap">Pilih Kamar Lain</span>
-                </button>
-                <div>
-                  <h2 className="text-base font-extrabold text-[#661278] sm:text-xl">
-                    {selectedRoom || 'Pilih Kamar'}
-                  </h2>
-                  <p className="text-xs text-slate-600">
-                    {isAdmin || showRoomItemQty
-                      ? 'Isi jumlah Baik, Sedang, dan Buruk — Jumlah Total dihitung otomatis.'
-                      : 'Isi kondisi Baik, Sedang, dan Buruk untuk setiap aset di kamar ini.'}
-                  </p>
-                </div>
+          {/* INFO KAMAR LAIN YANG SUDAH DISIMPAN SEMENTARA DI LOKAL */}
+          {Object.keys(pendingChecks).length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-blue-300 bg-blue-50 px-4 py-3">
+              <div className="text-xs font-bold text-blue-900 sm:text-sm">
+                Tersimpan sementara (belum dikirim ke Sheets):{' '}
+                <span className="font-extrabold">
+                  {Object.keys(pendingChecks).join(', ')}
+                </span>
               </div>
-
-              <div className="flex items-center gap-2">
-                {selectedRoom && (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSkipRoom(selectedRoom, false)}
-                    className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 text-xs font-bold transition-colors ${
-                      isSelectedSkipped
-                        ? 'border-amber-500 bg-amber-100 text-amber-950'
-                        : 'border-slate-300 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <SkipForward className="h-3.5 w-3.5" />
-                    <span className="whitespace-nowrap">
-                      {isSelectedSkipped ? 'Batal Lewati' : 'Lewati'}
-                    </span>
-                  </button>
-                )}
-                {rooms.length > 0 && (
-                  <span className="font-num text-xs font-bold text-slate-600 sm:text-sm">
-                    Kamar {currentRoomIdx + 1}/{rooms.length}
-                    {(isAdmin || showRoomItemQty) &&
-                      ` · ${visibleItems.length} barang`}
-                  </span>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={handleClickFinishOrSubmit}
+                className="rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-blue-700"
+              >
+                SUBMIT SELURUH KAMAR ({Object.keys(pendingChecks).length})
+              </button>
             </div>
+          )}
 
-            {isAdmin && selectedRoom && renderAdminRoomManager(selectedRoom)}
-          </div>
-
-          {/* Area Bawah: Bisa Digeser (Swipe Horizontal) untuk pindah kamar cepat */}
-          <div
-            onTouchStart={handleLowerTouchStart}
-            onTouchEnd={handleLowerTouchEnd}
-            className="space-y-4 sm:space-y-5"
-          >
-            {rooms.length > 1 && (
-              <section className="rounded-2xl border border-slate-200 bg-white p-3 sm:rounded-3xl sm:p-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-slate-600 sm:text-xs">
-                    Geser area bawah atau ketuk kamar untuk pindah cepat ({currentRoomIdx + 1}/{rooms.length})
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleStepRoom(-1)}
-                      aria-label="Kamar sebelumnya"
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      <span className="hidden sm:inline">Sebelumnya</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStepRoom(1)}
-                      aria-label="Kamar berikutnya"
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                    >
-                      <span className="hidden sm:inline">Berikutnya</span>
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
+          {!activeRoom ? (
+            isAdmin ? (
+              /* TAMPILAN KARTU CEK KAMAR KHUSUS ADMIN: HASIL STAFF VS DATA PER KAMAR */
+              <div className="space-y-4">
+                {/* Ringkasan Cepat + Filter */}
+                <section className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-xs sm:p-5">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="rounded-2xl border border-[#478A16]/20 bg-[#F7F9F4] p-3">
+                      <div className="text-[11px] font-bold text-slate-600">
+                        Total Ruangan
+                      </div>
+                      <div className="font-num mt-0.5 text-2xl font-extrabold text-[#2B5B0C]">
+                        {adminRoomMatchCards.length}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-3">
+                      <div className="text-[11px] font-bold text-blue-800">
+                        Dicek Staff Hari Ini
+                      </div>
+                      <div className="font-num mt-0.5 text-2xl font-extrabold text-blue-700">
+                        {adminRoomMatchCards.filter((c) => c.checkedToday).length}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[#7EC226]/30 bg-[#EEF7E2]/70 p-3">
+                      <div className="text-[11px] font-bold text-[#2B5B0C]">
+                        Disetujui / Dianggap Lengkap
+                      </div>
+                      <div className="font-num mt-0.5 text-2xl font-extrabold text-[#478A16]">
+                        {
+                          adminRoomMatchCards.filter(
+                            (c) =>
+                              !c.checkedToday || c.approvalStatus === 'approved'
+                          ).length
+                        }
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[#8A22A7]/25 bg-[#F5EDFD] p-3">
+                      <div className="text-[11px] font-bold text-[#681882]">
+                        Perlu Rapat / Selisih
+                      </div>
+                      <div className="font-num mt-0.5 text-2xl font-extrabold text-[#681882]">
+                        {adminRoomMatchCards.filter((c) => c.hasIssue).length}
+                      </div>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex snap-x snap-mandatory gap-1.5 overflow-x-auto pb-1">
-                  {rooms.map((room) => {
-                    const active = selectedRoom === room;
-                    const hasDraft = Boolean(session.drafts[room]);
-                    const isSkipped =
-                      !hasDraft && session.skippedRooms.includes(room);
-                    const isSent =
-                      !hasDraft &&
-                      !isSkipped &&
-                      session.sentRooms.includes(room);
+                  <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#478A16]" />
+                      <input
+                        type="text"
+                        value={adminSearch}
+                        onChange={(e) => setAdminSearch(e.target.value)}
+                        placeholder="Cari nama kamar, nama petugas PJ, atau catatan..."
+                        className="min-h-[44px] w-full rounded-2xl border border-[#478A16]/25 bg-[#F7F9F4] pl-10 pr-4 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-[#478A16] focus:bg-white focus:outline-none"
+                      />
+                    </div>
 
-                    return (
-                      <button
-                        key={room}
-                        ref={active ? activeChipRef : undefined}
-                        type="button"
-                        onClick={() => {
-                          setSelectedRoom(room);
-                        }}
-                        className={`inline-flex min-h-[38px] shrink-0 snap-center items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-colors whitespace-nowrap ${
-                          active
-                            ? 'border-[#661278] bg-[#661278] text-white'
-                            : hasDraft
-                            ? 'border-emerald-500 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                            : isSent
-                            ? 'border-blue-400 bg-blue-50 text-blue-900 hover:bg-blue-100'
-                            : isSkipped
-                            ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        {hasDraft || isSent ? (
-                          <Check className="h-3.5 w-3.5 shrink-0" />
-                        ) : isSkipped ? (
-                          <SkipForward className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <BedDouble className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span>{room}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            <form
-              onSubmit={handleSaveRoomToDevice}
-              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-3.5 sm:rounded-3xl sm:p-6"
-            >
-              {/* Filter & Search Baris Ringkas */}
-              <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {roomSpecificItemNames.size > 0 && (
-                    <>
+                    <div className="flex flex-wrap gap-1 rounded-2xl border border-[#478A16]/15 bg-[#F7F9F4] p-1">
                       <button
                         type="button"
-                        onClick={() => setRoomScopeOnly(true)}
-                        className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-extrabold whitespace-nowrap ${
-                          roomScopeOnly
-                            ? 'border-[#661278] bg-[#661278] text-white'
-                            : 'border-slate-300 bg-slate-50 text-slate-700'
+                        onClick={() => setAdminFilter('semua')}
+                        className={`min-h-[36px] rounded-xl px-3 text-xs font-extrabold transition-colors ${
+                          adminFilter === 'semua'
+                            ? 'bg-[#478A16] text-white'
+                            : 'text-slate-700 hover:bg-white'
                         }`}
                       >
-                        Khusus {selectedRoom}
-                        {(isAdmin || showRoomItemQty) &&
-                          ` (${roomSpecificItemNames.size})`}
+                        Semua ({adminRoomMatchCards.length})
                       </button>
                       <button
                         type="button"
-                        onClick={() => setRoomScopeOnly(false)}
-                        className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-extrabold whitespace-nowrap ${
-                          !roomScopeOnly
-                            ? 'border-[#661278] bg-[#661278] text-white'
-                            : 'border-slate-300 bg-slate-50 text-slate-700'
+                        onClick={() => setAdminFilter('sudah')}
+                        className={`min-h-[36px] rounded-xl px-3 text-xs font-extrabold transition-colors ${
+                          adminFilter === 'sudah'
+                            ? 'bg-blue-600 text-white'
+                            : 'text-blue-700 hover:bg-blue-50'
                         }`}
                       >
-                        Semua
-                        {isAdmin || showRoomItemQty
-                          ? ` (${items.length})`
-                          : ''}
+                        Dicek Hari Ini (
+                        {adminRoomMatchCards.filter((c) => c.checkedToday).length})
                       </button>
-                    </>
-                  )}
+                      <button
+                        type="button"
+                        onClick={() => setAdminFilter('belum')}
+                        className={`min-h-[36px] rounded-xl px-3 text-xs font-extrabold transition-colors ${
+                          adminFilter === 'belum'
+                            ? 'bg-teal-700 text-white'
+                            : 'text-teal-800 hover:bg-teal-50'
+                        }`}
+                      >
+                        Tidak Dicek / Lengkap (
+                        {adminRoomMatchCards.filter((c) => !c.checkedToday).length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminFilter('selisih')}
+                        className={`min-h-[36px] rounded-xl px-3 text-xs font-extrabold transition-colors ${
+                          adminFilter === 'selisih'
+                            ? 'bg-[#8A22A7] text-white'
+                            : 'text-[#681882] hover:bg-[#F5EDFD]'
+                        }`}
+                      >
+                        Perlu Rapat / Selisih (
+                        {adminRoomMatchCards.filter((c) => c.hasIssue).length})
+                      </button>
+                    </div>
+                  </div>
+                </section>
 
-                  {isSelectedDrafted && (
-                    <span className="text-xs font-bold text-emerald-700">
-                      · Sudah dicek di perangkat (siap Simpan Final)
-                    </span>
-                  )}
-                  {isSelectedSkipped && (
-                    <span className="text-xs font-bold text-amber-700">
-                      · Ditandai dilewati hari ini
-                    </span>
-                  )}
-                  {isSelectedSent && (
-                    <span className="text-xs font-bold text-blue-700">
-                      · Sudah terkirim ke Drive &amp; Sheet hari ini
-                    </span>
-                  )}
-                </div>
-
-                <div className="relative w-full sm:w-60">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={searchItem}
-                    onChange={(e) => setSearchItem(e.target.value)}
-                    placeholder="Cari barang di kamar..."
-                    className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-8 pr-3 text-xs font-medium focus:border-[#661278] focus:bg-white focus:outline-none sm:text-sm"
-                  />
-                </div>
-              </div>
-
-              {/* TABEL CEK ASET DENGAN KOP ATAS STICKY */}
-              {items.length === 0 ? (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm font-bold text-slate-700">
-                  Belum ada data aset di kamar ini. Tambahkan jenis barang di bawah jika ada.
-                </div>
-              ) : (
-                <div
-                  data-room-table-scroll="true"
-                  className="max-h-[58vh] overflow-auto rounded-xl border border-slate-300 sm:max-h-[64vh]"
-                >
-                  <table className="w-full border-collapse text-center text-xs sm:text-sm">
-                    <thead>
-                      <tr className="bg-[#661278] font-bold text-white">
-                        <th className="sticky top-0 left-0 z-30 min-w-[115px] max-w-[160px] border border-[#4B0A59] bg-[#661278] px-2.5 py-2.5 text-left whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.3)] sm:min-w-[175px]">
-                          Nama Aset
-                        </th>
-                        <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-1.5 py-2.5 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
-                          Baik
-                        </th>
-                        <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-1.5 py-2.5 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
-                          Sedang
-                        </th>
-                        <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-1.5 py-2.5 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
-                          Buruk
-                        </th>
-                        {(isAdmin || showRoomItemQty) && (
-                          <>
-                            <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2.5 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
-                              Jumlah Total
-                            </th>
-                            <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2.5 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
-                              Jumlah Hari Sebelumnya
-                            </th>
-                          </>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleItems.map(({ item, originalIndex }, rIdx) => {
-                        const jumlahTotal =
-                          Number(item.baik || 0) +
-                          Number(item.kurang || 0) +
-                          Number(item.buruk || 0);
-                        return (
-                          <tr
-                            key={item.barang}
-                            className={
-                              rIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
-                            }
-                          >
-                            <td className="sticky left-0 z-10 min-w-[115px] max-w-[160px] border border-slate-200 bg-[#AED6F1] px-2.5 py-1.5 text-left font-extrabold text-slate-950 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.14)] sm:min-w-[175px]">
-                              <div className="truncate" title={item.barang}>
-                                {item.barang}
-                              </div>
-                            </td>
-
-                            {/* Baik */}
-                            <td className="border border-slate-200 bg-[#58D68D]/25 p-1">
-                              <div className="inline-flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  aria-label={`Kurangi Baik ${item.barang}`}
-                                  onClick={() =>
-                                    updateConditionRow(originalIndex, {
-                                      baik: Math.max(
-                                        0,
-                                        Number(item.baik || 0) - 1
-                                      ),
-                                    })
-                                  }
-                                  className="flex h-8 w-7 items-center justify-center rounded-md border border-emerald-300 bg-white text-xs font-extrabold text-emerald-900 hover:bg-emerald-50"
-                                >
-                                  -
-                                </button>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  aria-label={`Baik ${item.barang}`}
-                                  value={item.baik}
-                                  onChange={(e) =>
-                                    updateConditionRow(originalIndex, {
-                                      baik: Math.max(0, Number(e.target.value)),
-                                    })
-                                  }
-                                  className="font-num h-8 w-10 rounded-md border border-emerald-400 bg-white px-0.5 text-center text-xs font-extrabold text-emerald-950 focus:outline-none sm:w-12 sm:text-sm"
-                                />
-                                <button
-                                  type="button"
-                                  aria-label={`Tambah Baik ${item.barang}`}
-                                  onClick={() =>
-                                    updateConditionRow(originalIndex, {
-                                      baik: Number(item.baik || 0) + 1,
-                                    })
-                                  }
-                                  className="flex h-8 w-7 items-center justify-center rounded-md border border-emerald-300 bg-white text-xs font-extrabold text-emerald-900 hover:bg-emerald-50"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </td>
-
-                            {/* Sedang */}
-                            <td className="border border-slate-200 bg-[#F4D03F]/25 p-1">
-                              <div className="inline-flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  aria-label={`Kurangi Sedang ${item.barang}`}
-                                  onClick={() =>
-                                    updateConditionRow(originalIndex, {
-                                      kurang: Math.max(
-                                        0,
-                                        Number(item.kurang || 0) - 1
-                                      ),
-                                    })
-                                  }
-                                  className="flex h-8 w-7 items-center justify-center rounded-md border border-amber-300 bg-white text-xs font-extrabold text-amber-900 hover:bg-amber-50"
-                                >
-                                  -
-                                </button>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  aria-label={`Sedang ${item.barang}`}
-                                  value={item.kurang}
-                                  onChange={(e) =>
-                                    updateConditionRow(originalIndex, {
-                                      kurang: Math.max(
-                                        0,
-                                        Number(e.target.value)
-                                      ),
-                                    })
-                                  }
-                                  className="font-num h-8 w-10 rounded-md border border-amber-400 bg-white px-0.5 text-center text-xs font-bold text-slate-900 focus:outline-none sm:w-12 sm:text-sm"
-                                />
-                                <button
-                                  type="button"
-                                  aria-label={`Tambah Sedang ${item.barang}`}
-                                  onClick={() =>
-                                    updateConditionRow(originalIndex, {
-                                      kurang: Number(item.kurang || 0) + 1,
-                                    })
-                                  }
-                                  className="flex h-8 w-7 items-center justify-center rounded-md border border-amber-300 bg-white text-xs font-extrabold text-amber-900 hover:bg-amber-50"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </td>
-
-                            {/* Buruk */}
-                            <td className="border border-slate-200 bg-[#EC7063]/20 p-1">
-                              <div className="inline-flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  aria-label={`Kurangi Buruk ${item.barang}`}
-                                  onClick={() =>
-                                    updateConditionRow(originalIndex, {
-                                      buruk: Math.max(
-                                        0,
-                                        Number(item.buruk || 0) - 1
-                                      ),
-                                    })
-                                  }
-                                  className="flex h-8 w-7 items-center justify-center rounded-md border border-rose-300 bg-white text-xs font-extrabold text-rose-900 hover:bg-rose-50"
-                                >
-                                  -
-                                </button>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  aria-label={`Buruk ${item.barang}`}
-                                  value={item.buruk}
-                                  onChange={(e) =>
-                                    updateConditionRow(originalIndex, {
-                                      buruk: Math.max(
-                                        0,
-                                        Number(e.target.value)
-                                      ),
-                                    })
-                                  }
-                                  className="font-num h-8 w-10 rounded-md border border-rose-400 bg-white px-0.5 text-center text-xs font-bold text-slate-900 focus:outline-none sm:w-12 sm:text-sm"
-                                />
-                                <button
-                                  type="button"
-                                  aria-label={`Tambah Buruk ${item.barang}`}
-                                  onClick={() =>
-                                    updateConditionRow(originalIndex, {
-                                      buruk: Number(item.buruk || 0) + 1,
-                                    })
-                                  }
-                                  className="flex h-8 w-7 items-center justify-center rounded-md border border-rose-300 bg-white text-xs font-extrabold text-rose-900 hover:bg-rose-50"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </td>
-
-                            {/* Jumlah Total & Jumlah Hari Sebelumnya */}
-                            {(isAdmin || showRoomItemQty) && (
-                              <>
-                                <td className="border border-slate-200 bg-blue-50/70 px-2 py-1">
-                                  <div className="font-num inline-flex min-h-[34px] min-w-[44px] items-center justify-center rounded-lg border border-blue-300 bg-white px-2 text-xs font-extrabold text-[#661278] sm:text-sm">
-                                    {jumlahTotal}
-                                  </div>
-                                </td>
-
-                                <td className="border border-slate-200 bg-[#FAD7A0]/35 p-1">
-                                  {isAdmin ? (
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      aria-label={`Jumlah Hari Sebelumnya ${item.barang}`}
-                                      value={item.jumlahMentah}
-                                      onChange={(e) =>
-                                        updateConditionRow(originalIndex, {
-                                          jumlahMentah: Math.max(
-                                            0,
-                                            Number(e.target.value)
-                                          ),
-                                        })
-                                      }
-                                      className="font-num min-h-[34px] w-14 rounded-lg border border-amber-300 bg-white px-1 text-center text-xs font-bold text-slate-900 focus:border-amber-600 focus:outline-none sm:w-16 sm:text-sm"
-                                    />
+                {/* Grid Kartu Kamar Admin yang Mudah Dipahami */}
+                {filteredAdminRooms.length === 0 ? (
+                  <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center text-sm font-semibold text-slate-600">
+                    Tidak ada kamar yang cocok dengan filter atau pencarian saat ini.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {filteredAdminRooms.map((card) => {
+                      const hasCheck = Boolean(card.latestCheck);
+                      const isApproved =
+                        hasCheck && card.approvalStatus === 'approved';
+                      const needsMeeting =
+                        hasCheck &&
+                        !isApproved &&
+                        (card.mismatchCount > 0 ||
+                          card.approvalStatus === 'needs_review');
+                      const statusBorder = isApproved
+                        ? 'border-[#478A16]'
+                        : needsMeeting
+                        ? 'border-[#8A22A7]/40'
+                        : card.checkedToday
+                        ? 'border-blue-300'
+                        : 'border-slate-200';
+                      return (
+                        <div
+                          key={card.roomName}
+                          className={`flex flex-col justify-between rounded-3xl border-2 ${statusBorder} bg-white p-4 shadow-xs transition-all hover:shadow-md`}
+                        >
+                          <div className="space-y-3">
+                            {/* Header Kartu: Status + Nama Kamar + Ubah/Hapus */}
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {isApproved ? (
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#478A16] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      Disetujui Admin
+                                    </span>
+                                  ) : card.checkedToday ? (
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      Dicek Staff Hari Ini
+                                    </span>
                                   ) : (
-                                    <span className="font-num inline-flex min-h-[34px] w-12 items-center justify-center rounded-lg bg-white/80 px-1 text-xs font-bold text-slate-700 sm:w-16 sm:text-sm">
-                                      {item.jumlahMentah}
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#EEF7E2] px-2.5 py-0.5 text-[11px] font-extrabold text-[#2B5B0C]">
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      Tidak Dicek · Dianggap Lengkap
                                     </span>
                                   )}
-                                </td>
-                              </>
-                            )}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                                  {needsMeeting && (
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#F5EDFD] px-2 py-0.5 text-[10px] font-extrabold text-[#681882]">
+                                      Perlu Rapat
+                                    </span>
+                                  )}
+                                </div>
+                                <h3 className="mt-1.5 truncate text-base font-extrabold text-slate-900">
+                                  {card.roomName}
+                                </h3>
+                              </div>
 
-              {/* Tambah Jenis Barang Baru yang Ditemukan di Kamar */}
-              {(isAdmin || allowStaffAddRoomItem) && (
-                <div className="space-y-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-3">
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <input
-                      type="text"
-                      value={extraBarang}
-                      onChange={(e) => setExtraBarang(e.target.value)}
-                      placeholder={`Tambah jenis barang baru ditemukan di ${
-                        selectedRoom || 'kamar'
-                      }...`}
-                      className="min-h-[42px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-medium focus:border-[#661278] focus:outline-none sm:text-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddExtraItem}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-100 px-3.5 py-2 text-xs font-extrabold text-blue-900 hover:bg-blue-200 sm:text-sm"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span className="whitespace-nowrap">
-                        Tambah Barang Kamar
-                      </span>
-                    </button>
+                              {(onRenameRoom || onDeleteRoom) && (
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {onRenameRoom && (
+                                    <button
+                                      type="button"
+                                      title={`Ubah nama ${card.roomName}`}
+                                      onClick={() => {
+                                        setAdminConfirmDeleteRoom(null);
+                                        setAdminEditingRoom(card.roomName);
+                                        setAdminEditRoomValue(card.roomName);
+                                      }}
+                                      className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-[#F7F9F4] text-slate-600 hover:bg-[#EEF7E2]"
+                                    >
+                                      <Edit2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  {onDeleteRoom && (
+                                    <button
+                                      type="button"
+                                      title={`Hapus ${card.roomName}`}
+                                      onClick={() => {
+                                        setAdminEditingRoom(null);
+                                        setAdminConfirmDeleteRoom(card.roomName);
+                                      }}
+                                      className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-red-200 bg-white text-red-600 hover:bg-red-50"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Inline Rename / Delete Kamar */}
+                            {adminEditingRoom === card.roomName && onRenameRoom && (
+                              <div className="space-y-1.5 rounded-2xl border border-[#478A16]/30 bg-[#F7F9F4] p-2.5">
+                                <input
+                                  type="text"
+                                  value={adminEditRoomValue}
+                                  onChange={(e) =>
+                                    setAdminEditRoomValue(e.target.value)
+                                  }
+                                  className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900"
+                                />
+                                <div className="flex gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const next = adminEditRoomValue.trim();
+                                      if (next && next !== card.roomName) {
+                                        await onRenameRoom(card.roomName, next);
+                                      }
+                                      setAdminEditingRoom(null);
+                                    }}
+                                    className="flex-1 rounded-xl bg-[#478A16] py-1.5 text-xs font-extrabold text-white"
+                                  >
+                                    Simpan Nama
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAdminEditingRoom(null)}
+                                    className="rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-slate-700"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {adminConfirmDeleteRoom === card.roomName &&
+                              onDeleteRoom && (
+                                <div className="space-y-1.5 rounded-2xl border border-red-300 bg-red-50 p-2.5">
+                                  <p className="text-xs font-bold text-red-900">
+                                    Hapus ruangan &ldquo;{card.roomName}&rdquo;?
+                                  </p>
+                                  <div className="flex gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await onDeleteRoom(card.roomName);
+                                        setAdminConfirmDeleteRoom(null);
+                                      }}
+                                      className="flex-1 rounded-xl bg-red-600 py-1.5 text-xs font-extrabold text-white"
+                                    >
+                                      Ya, Hapus
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setAdminConfirmDeleteRoom(null)
+                                      }
+                                      className="rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-slate-700"
+                                    >
+                                      Batal
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                            {/* Kotak Hasil Cek Staff */}
+                            <div className="rounded-2xl border border-slate-200 bg-[#F7F9F4] p-3">
+                              <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
+                                Data Cek dari Staff
+                              </div>
+                              {hasCheck ? (
+                                <div className="mt-1.5 space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-bold text-slate-800">
+                                    <span>PJ: {card.latestPJ || '-'}</span>
+                                    <span className="font-num text-slate-500">
+                                      {card.latestDate}
+                                      {card.latestJam ? ` · ${card.latestJam}` : ''}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1 text-[11px] font-extrabold">
+                                    <span
+                                      className={`rounded-md px-2 py-0.5 ${
+                                        card.bersih === 'Ya'
+                                          ? 'bg-[#EEF7E2] text-[#2B5B0C]'
+                                          : 'bg-amber-100 text-amber-900'
+                                      }`}
+                                    >
+                                      Bersih: {card.bersih}
+                                    </span>
+                                    <span
+                                      className={`rounded-md px-2 py-0.5 ${
+                                        card.rapi === 'Ya'
+                                          ? 'bg-[#EEF7E2] text-[#2B5B0C]'
+                                          : 'bg-amber-100 text-amber-900'
+                                      }`}
+                                    >
+                                      Rapi: {card.rapi}
+                                    </span>
+                                    <span
+                                      className={`rounded-md px-2 py-0.5 ${
+                                        card.dilarang === 'Aman'
+                                          ? 'bg-[#EEF7E2] text-[#2B5B0C]'
+                                          : 'bg-red-100 text-red-800'
+                                      }`}
+                                    >
+                                      Dilarang: {card.dilarang}
+                                    </span>
+                                  </div>
+                                  {card.catatan && (
+                                    <div className="rounded-xl border border-amber-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">
+                                      Catatan: {card.catatan}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="mt-1 text-xs font-semibold text-[#2B5B0C]">
+                                  Tidak dipilih pada cek Staff — dianggap barang lengkap sesuai Data Per Kamar hari ini.
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Kotak Pencocokan Data Master vs Hasil Cek Staff */}
+                            <div className="rounded-2xl border border-[#478A16]/20 bg-white p-3">
+                              <div className="grid grid-cols-2 gap-2 text-xs">
+                                <div className="rounded-xl bg-[#F7F9F4] p-2">
+                                  <div className="text-[10px] font-bold text-slate-500">
+                                    Data Per Kamar
+                                  </div>
+                                  <div className="font-num mt-0.5 text-sm font-extrabold text-[#2B5B0C]">
+                                    {card.masterTotalUnits} unit
+                                  </div>
+                                  <div className="text-[10px] font-semibold text-slate-500">
+                                    {card.masterJenisCount} jenis barang
+                                  </div>
+                                </div>
+                                <div className="rounded-xl bg-[#F7F9F4] p-2">
+                                  <div className="text-[10px] font-bold text-slate-500">
+                                    Hasil Cek Staff
+                                  </div>
+                                  <div className="font-num mt-0.5 text-sm font-extrabold text-slate-900">
+                                    {hasCheck ? `${card.staffTotalUnits} unit` : 'Lengkap'}
+                                  </div>
+                                  <div className="font-num text-[10px] font-semibold text-slate-500">
+                                    {hasCheck
+                                      ? `B:${card.staffBaik} · K:${card.staffKurang} · R:${card.staffBuruk}`
+                                      : 'Sesuai data kamar'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="mt-2">
+                                {!hasCheck ? (
+                                  <div className="rounded-xl bg-[#EEF7E2] px-2.5 py-1.5 text-center text-[11px] font-extrabold text-[#2B5B0C]">
+                                    Dianggap Lengkap (Tidak Wajib Cek Hari Ini)
+                                  </div>
+                                ) : isApproved ? (
+                                  <div className="rounded-xl bg-[#EEF7E2] px-2.5 py-1.5 text-center text-[11px] font-extrabold text-[#2B5B0C]">
+                                    Sudah Di-Approve Admin ({card.approvedBy || 'Admin'})
+                                  </div>
+                                ) : card.mismatchCount === 0 ? (
+                                  <div className="rounded-xl bg-blue-50 px-2.5 py-1.5 text-center text-[11px] font-extrabold text-blue-800">
+                                    Data Cocok · Siap Di-Approve Admin
+                                  </div>
+                                ) : (
+                                  <div className="rounded-xl bg-[#F5EDFD] px-2.5 py-1.5 text-center text-[11px] font-extrabold text-[#681882]">
+                                    Selisih {card.mismatchCount} Barang · Perlu Rapat / Penggalian Info
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Tombol Aksi Bawah Kartu */}
+                          <div className="mt-3 flex flex-wrap gap-2 pt-1">
+                            {hasCheck &&
+                              !isApproved &&
+                              card.mismatchCount === 0 &&
+                              onApproveRoomCheck && (
+                                <button
+                                  type="button"
+                                  disabled={approvingRoomKey === card.roomName}
+                                  onClick={() =>
+                                    handleAdminApprovalAction(card, 'approved', false)
+                                  }
+                                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-2xl bg-[#478A16] px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#2B5B0C] disabled:opacity-60"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>
+                                    {approvingRoomKey === card.roomName
+                                      ? 'Menyimpan...'
+                                      : 'Approve'}
+                                  </span>
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveRoom(card.roomName);
+                                setAdminEditCheckMode(false);
+                                setCheckUnlocked(false);
+                              }}
+                              className={`inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-extrabold shadow-xs ${
+                                needsMeeting
+                                  ? 'bg-[#8A22A7] text-white hover:bg-[#681882]'
+                                  : isApproved || !hasCheck
+                                  ? 'border border-[#478A16]/35 bg-[#F7F9F4] text-[#2B5B0C] hover:bg-[#EEF7E2]'
+                                  : 'bg-[#478A16] text-white hover:bg-[#2B5B0C]'
+                              }`}
+                            >
+                              <span>
+                                {needsMeeting
+                                  ? 'Rapat & ACC'
+                                  : 'Lihat Detail & Cocokkan'}
+                              </span>
+                            </button>
+                            {onSaveQuickBarang && (
+                              <button
+                                type="button"
+                                title={`Tambah barang ke ${card.roomName}`}
+                                onClick={() => openQuickBarangModal(card.roomName)}
+                                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-2xl border border-[#478A16]/35 bg-[#EEF7E2] px-3 py-2 text-xs font-extrabold text-[#2B5B0C] hover:bg-[#D9EEBE]"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                <span>Barang</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* TAMPILAN STAFF: KARTU 4 KE SAMPING SEDERHANA */
+              <div className="rounded-3xl border border-[#478A16]/15 bg-white p-3.5 shadow-sm sm:p-6">
+                <RoomCardsGrid
+                  summaries={roomSummaries}
+                  onSelectRoom={(rm) => {
+                    setActiveRoom(rm);
+                    setCheckUnlocked(false);
+                  }}
+                  showSearch
+                  isAdmin={isAdmin}
+                  onRenameRoom={onRenameRoom}
+                  onDeleteRoom={onDeleteRoom}
+                  title="Pilih Kamar untuk Dicek"
+                />
+              </div>
+            )
+          ) : isAdmin && !adminEditCheckMode ? (
+            /* TAMPILAN DETAIL ADMIN: COCOKKAN DATA PER KAMAR VS HASIL CEK STAFF */
+            <div className="space-y-5">
+              {/* Header Detail Kamar Admin */}
+              <section className="rounded-3xl border-2 border-[#478A16]/25 bg-white p-4 shadow-sm sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#EEF7E2] text-[#478A16]">
+                      <BedDouble className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-extrabold text-[#2B5B0C] sm:text-xl">
+                          Cocokkan Data: {activeRoom}
+                        </h2>
+                        {activeAdminCard?.approvalStatus === 'approved' ? (
+                          <span className="rounded-lg bg-[#478A16] px-2.5 py-0.5 text-xs font-extrabold text-white">
+                            Disetujui Admin
+                          </span>
+                        ) : activeAdminCard?.checkedToday ? (
+                          <span className="rounded-lg bg-blue-600 px-2.5 py-0.5 text-xs font-extrabold text-white">
+                            Sudah Dicek Hari Ini
+                          </span>
+                        ) : activeAdminCard?.latestCheck ? (
+                          <span className="rounded-lg bg-[#EEF7E2] px-2.5 py-0.5 text-xs font-extrabold text-[#2B5B0C]">
+                            Tidak Dicek Hari Ini · Cek Terakhir: {activeAdminCard.latestDate}
+                          </span>
+                        ) : (
+                          <span className="rounded-lg bg-[#EEF7E2] px-2.5 py-0.5 text-xs font-extrabold text-[#2B5B0C]">
+                            Tidak Dicek · Dianggap Lengkap
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600 sm:text-sm">
+                        Perbandingan antara Data Per Kamar (hari sebelumnya / Master) dan hasil cek Staff.
+                      </p>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    {onSaveQuickBarang && (
+                      <button
+                        type="button"
+                        onClick={() => openQuickBarangModal(activeRoom)}
+                        className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] sm:text-sm"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>+ Tambah Barang</span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setShowTemplateInput((p) => !p)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-emerald-200"
+                      onClick={() => {
+                        setAdminEditCheckMode(true);
+                        if (namaPJ.trim()) setCheckUnlocked(true);
+                      }}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[#8A22A7]/30 bg-[#F5EDFD] px-4 py-2 text-xs font-extrabold text-[#681882] hover:bg-[#EAD6FA] sm:text-sm"
                     >
-                      <FileSpreadsheet className="h-4 w-4" />
-                      <span>
-                        {showTemplateInput
-                          ? 'Tutup Form Barang Baru'
-                          : isAdmin
-                          ? `+ Input Barang "${
-                              selectedRoom || 'Kamar'
-                            }" & Inventaris Total`
-                          : `+ Input Jenis Barang Baru (${
-                              selectedRoom || 'Kamar'
-                            })`}
-                      </span>
+                      <Edit2 className="h-4 w-4" />
+                      <span>Isi / Edit Cek Kamar</span>
                     </button>
+                  </div>
+                </div>
 
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => downloadSpreadsheetTemplateXlsx(rooms)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        <span>Template Excel</span>
-                      </button>
-                    )}
+                {/* Info Cek Staff Terbaru */}
+                <div className="mt-4 rounded-2xl border border-slate-200 bg-[#F7F9F4] p-4">
+                  <div className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                    Ringkasan Hasil Cek Staff
+                  </div>
+                  {activeAdminCard?.latestCheck ? (
+                    <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div>
+                        <div className="text-[11px] font-bold text-slate-500">
+                          Petugas (PJ) &amp; Waktu
+                        </div>
+                        <div className="text-sm font-extrabold text-slate-900">
+                          {activeAdminCard.latestPJ || '-'}
+                        </div>
+                        <div className="font-num text-xs font-semibold text-slate-600">
+                          {activeAdminCard.latestDate}
+                          {activeAdminCard.latestJam
+                            ? ` · ${activeAdminCard.latestJam} WIB`
+                            : ''}
+                        </div>
+                      </div>
 
-                    {isAdmin && onOpenImportTemplate && (
-                      <button
-                        type="button"
-                        onClick={onOpenImportTemplate}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-extrabold text-blue-900 hover:bg-blue-100"
-                      >
-                        <FileSpreadsheet className="h-3.5 w-3.5" />
-                        <span>Upload / Cocokkan Excel</span>
-                      </button>
+                      <div>
+                        <div className="text-[11px] font-bold text-slate-500">
+                          Kebersihan &amp; Kerapian
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1.5 text-xs font-extrabold">
+                          <span
+                            className={`rounded-lg px-2.5 py-1 ${
+                              activeAdminCard.bersih === 'Ya'
+                                ? 'bg-[#EEF7E2] text-[#2B5B0C]'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            Bersih: {activeAdminCard.bersih}
+                          </span>
+                          <span
+                            className={`rounded-lg px-2.5 py-1 ${
+                              activeAdminCard.rapi === 'Ya'
+                                ? 'bg-[#EEF7E2] text-[#2B5B0C]'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            Rapi: {activeAdminCard.rapi}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[11px] font-bold text-slate-500">
+                          Barang Dilarang
+                        </div>
+                        <div className="mt-1">
+                          <span
+                            className={`inline-block rounded-lg px-2.5 py-1 text-xs font-extrabold ${
+                              activeAdminCard.dilarang === 'Aman'
+                                ? 'bg-[#EEF7E2] text-[#2B5B0C]'
+                                : 'bg-red-100 text-red-800'
+                            }`}
+                          >
+                            {activeAdminCard.dilarang}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[11px] font-bold text-slate-500">
+                          Catatan Temuan Staff
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-slate-800">
+                          {activeAdminCard.catatan || 'Tidak ada catatan temuan.'}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-1.5 text-sm font-semibold text-[#2B5B0C]">
+                      Kamar ini tidak dipilih pada pengecekan Staff, sehingga hari ini dianggap barangnya sudah lengkap sesuai Data Per Kamar.
+                    </p>
+                  )}
+                </div>
+
+                {/* Panel Persetujuan (Approve) & Penggalian Informasi Rapat */}
+                {activeAdminCard?.latestCheck && onApproveRoomCheck && (
+                  <div
+                    className={`mt-4 rounded-2xl border-2 p-4 ${
+                      activeAdminCard.approvalStatus === 'approved'
+                        ? 'border-[#478A16] bg-[#EEF7E2]/60'
+                        : activeAdminCard.mismatchCount === 0
+                        ? 'border-blue-300 bg-blue-50/60'
+                        : 'border-[#8A22A7]/35 bg-[#F5EDFD]/70'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-extrabold text-slate-900">
+                          {activeAdminCard.approvalStatus === 'approved'
+                            ? `Persetujuan Admin: SUDAH APPROVE (${activeAdminCard.approvedBy || 'Admin'})`
+                            : activeAdminCard.mismatchCount === 0
+                            ? 'Hasil Cek Cocok dengan Data Per Kamar'
+                            : `Jumlah Tidak Cocok (${activeAdminCard.mismatchCount} barang selisih/rusak) — Perlu Rapat Penggalian Info`}
+                        </div>
+                        <p className="mt-0.5 text-xs font-medium text-slate-700">
+                          {activeAdminCard.approvalStatus === 'approved'
+                            ? `Disetujui pada ${activeAdminCard.approvedAt || '-'}. Data kamar ini telah disetujui.`
+                            : activeAdminCard.mismatchCount === 0
+                            ? 'Jumlah hasil cek Staff sudah sama persis dengan Data Per Kamar hari sebelumnya. Silakan klik Approve untuk menyetujui.'
+                            : 'Bahas pada rapat hari berikutnya mengapa barang di kamar ini kurang atau lebih. Setelah masalah selesai & ACC, tuliskan hasil rapat lalu klik ACC & Approve.'}
+                        </p>
+                      </div>
+
+                      {activeAdminCard.approvalStatus !== 'approved' &&
+                        activeAdminCard.mismatchCount === 0 && (
+                          <button
+                            type="button"
+                            disabled={approvingRoomKey === activeRoom}
+                            onClick={() =>
+                              handleAdminApprovalAction(
+                                activeAdminCard,
+                                'approved',
+                                false
+                              )
+                            }
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl bg-[#478A16] px-5 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-[#2B5B0C] disabled:opacity-60 sm:text-sm"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            <span>
+                              {approvingRoomKey === activeRoom
+                                ? 'Menyimpan...'
+                                : 'Approve (Data Cocok)'}
+                            </span>
+                          </button>
+                        )}
+                    </div>
+
+                    {(activeAdminCard.mismatchCount > 0 ||
+                      activeAdminCard.approvalStatus === 'needs_review' ||
+                      Boolean(activeAdminCard.approvalNote)) && (
+                      <div className="mt-3 space-y-2.5 border-t border-slate-200/80 pt-3">
+                        <label className="block text-xs font-extrabold text-[#681882]">
+                          Catatan Penggalian Informasi / Hasil Rapat (Alasan Barang Kurang / Lebih):
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={meetingNoteDraft}
+                          onChange={(e) => setMeetingNoteDraft(e.target.value)}
+                          placeholder="Contoh: 1 kipas dipindah ke Aula Dalam saat acara / 1 galon pecah dan sudah diganti pada rapat tgl..."
+                          className="w-full rounded-xl border border-[#8A22A7]/30 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#8A22A7] focus:outline-none sm:text-sm"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={approvingRoomKey === activeRoom}
+                            onClick={() =>
+                              handleAdminApprovalAction(
+                                activeAdminCard,
+                                'needs_review',
+                                false
+                              )
+                            }
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#8A22A7]/40 bg-white px-3.5 py-2 text-xs font-extrabold text-[#681882] hover:bg-[#EAD6FA]/50 disabled:opacity-60"
+                          >
+                            <MessageSquareText className="h-4 w-4" />
+                            <span>Simpan Catatan Rapat (Belum ACC)</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={approvingRoomKey === activeRoom}
+                            onClick={() =>
+                              handleAdminApprovalAction(
+                                activeAdminCard,
+                                'approved',
+                                true
+                              )
+                            }
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#2B5B0C] disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            <span>
+                              ACC &amp; Approve (Update Data Kamar &amp; Global)
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={approvingRoomKey === activeRoom}
+                            onClick={() =>
+                              handleAdminApprovalAction(
+                                activeAdminCard,
+                                'approved',
+                                false
+                              )
+                            }
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#478A16] bg-[#EEF7E2] px-4 py-2 text-xs font-extrabold text-[#2B5B0C] hover:bg-[#D9EEBE] disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            <span>ACC &amp; Approve (Pertahankan Data Master)</span>
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
+                )}
+              </section>
 
-                  {showTemplateInput && (
-                    <div className="space-y-3 rounded-xl border border-[#661278]/30 bg-white p-3">
-                      <div className="text-xs font-extrabold text-[#661278] sm:text-sm">
-                        Tambah Jenis Barang Baru di {selectedRoom || 'Kamar'} (Total = Baik + Sedang + Buruk)
+              {/* Tabel Pencocokan Barang: Master Data Kamar vs Hasil Cek Staff */}
+              <section className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-sm sm:p-6">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
+                      Pencocokan Barang di {activeRoom}
+                    </h3>
+                    <p className="text-xs text-slate-600">
+                      Cocokkan jumlah di Data Kamar (Master) dengan hasil hitung fisik dari Staff.
+                    </p>
+                  </div>
+                  <div className="font-num flex flex-wrap gap-2 text-xs font-extrabold">
+                    <span className="rounded-xl bg-[#EEF7E2] px-3 py-1.5 text-[#2B5B0C]">
+                      Master: {activeAdminCard?.masterTotalUnits || 0} unit
+                    </span>
+                    <span className="rounded-xl bg-blue-50 px-3 py-1.5 text-blue-800">
+                      Cek Staff:{' '}
+                      {activeAdminCard?.latestCheck
+                        ? `${activeAdminCard.staffTotalUnits} unit`
+                        : 'Belum Ada'}
+                    </span>
+                  </div>
+                </div>
+
+                {!activeAdminCard || activeAdminCard.compareRows.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-[#F7F9F4] p-6 text-center text-sm font-semibold text-slate-600">
+                    Belum ada barang yang tercatat di kamar {activeRoom}. Gunakan formulir tambah barang cepat di bawah untuk memasukkan barang pertama.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                    <table className="w-full min-w-[740px] border-collapse text-left text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-[#2B5B0C] text-white">
+                          <th className="px-3.5 py-3">Nama Barang</th>
+                          <th className="px-3.5 py-3 text-center">
+                            Data Kamar (Master)
+                          </th>
+                          <th className="px-3.5 py-3 text-center">
+                            Hasil Cek Staff
+                          </th>
+                          <th className="px-3.5 py-3 text-center">
+                            Status Pencocokan
+                          </th>
+                          <th className="px-3.5 py-3 text-right">Aksi Cepat</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {activeAdminCard.compareRows.map((row) => (
+                          <tr key={row.namaBarang} className="bg-white hover:bg-[#F7F9F4]">
+                            <td className="px-3.5 py-3 font-extrabold text-slate-900">
+                              {row.namaBarang}
+                              {!row.hasMaster && (
+                                <span className="ml-2 rounded-md bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
+                                  Temuan Baru Staff
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="px-3.5 py-3 text-center">
+                              {row.hasMaster ? (
+                                <div>
+                                  <div className="font-num text-sm font-extrabold text-[#2B5B0C]">
+                                    Total: {row.masterTotal}
+                                  </div>
+                                  <div className="font-num text-[11px] font-semibold text-slate-500">
+                                    B:{row.masterBaik} · K:{row.masterKurang} · R:
+                                    {row.masterBuruk}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-xs font-semibold text-slate-400">
+                                  Belum ada di Master
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="px-3.5 py-3 text-center">
+                              {activeAdminCard.latestCheck ? (
+                                row.hasStaff ? (
+                                  <div>
+                                    <div className="font-num text-sm font-extrabold text-slate-900">
+                                      Total: {row.staffTotal}
+                                    </div>
+                                    <div className="font-num text-[11px] font-semibold text-slate-500">
+                                      B:{row.staffBaik} · K:{row.staffKurang} · R:
+                                      {row.staffBuruk}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs font-semibold text-red-600">
+                                    Tidak dihitung (0)
+                                  </span>
+                                )
+                              ) : (
+                                <span className="text-xs font-semibold text-slate-400">
+                                  -
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="px-3.5 py-3 text-center">
+                              {row.status === 'belum_dicek' && (
+                                <span className="inline-block rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+                                  Belum Dicek Staff
+                                </span>
+                              )}
+                              {row.status === 'cocok' && (
+                                <span className="inline-block rounded-lg bg-[#EEF7E2] px-2.5 py-1 text-xs font-extrabold text-[#2B5B0C]">
+                                  Cocok / Sama
+                                </span>
+                              )}
+                              {row.status === 'rusak' && (
+                                <span className="inline-block rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-900">
+                                  Jumlah Sama (Ada Rusak: {row.staffBuruk})
+                                </span>
+                              )}
+                              {row.status === 'bertambah' && (
+                                <span className="inline-block rounded-lg bg-blue-100 px-2.5 py-1 text-xs font-extrabold text-blue-800">
+                                  Bertambah (+{row.selisih})
+                                </span>
+                              )}
+                              {row.status === 'berkurang' && (
+                                <span className="inline-block rounded-lg bg-red-100 px-2.5 py-1 text-xs font-extrabold text-red-800">
+                                  Kurang / Selisih ({row.selisih})
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="px-3.5 py-3 text-right">
+                              <div className="flex justify-end gap-1.5">
+                                {activeAdminCard.latestCheck &&
+                                  onSaveQuickBarang &&
+                                  row.status !== 'cocok' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleSyncStaffItemToMaster(row)
+                                      }
+                                      className="rounded-xl bg-[#EEF7E2] px-2.5 py-1.5 text-[11px] font-extrabold text-[#2B5B0C] hover:bg-[#D9EEBE]"
+                                    >
+                                      Samakan ke Master
+                                    </button>
+                                  )}
+                                {row.masterItem && onEditInventarisItem && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onEditInventarisItem(row.masterItem!)
+                                    }
+                                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                                  >
+                                    Edit Master
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* Tambah Barang Cepat Langsung di Kamar Ini */}
+                {onSaveQuickBarang && (
+                  <form
+                    onSubmit={handleSaveInlineRoomBarang}
+                    className="mt-4 rounded-2xl border border-[#478A16]/25 bg-[#F7F9F4] p-4"
+                  >
+                    <div className="text-xs font-extrabold text-[#2B5B0C] sm:text-sm">
+                      + Tambah Barang Cepat ke {activeRoom} (Langsung Masuk Data Kamar &amp; Global)
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-6">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-600">
+                          Nama Barang
+                        </label>
+                        <input
+                          type="text"
+                          list="katalog-barang-nai-admin"
+                          value={inlineRoomItemName}
+                          onChange={(e) => setInlineRoomItemName(e.target.value)}
+                          placeholder="Ketik atau pilih nama barang..."
+                          className="mt-0.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:outline-none"
+                        />
+                        <datalist id="katalog-barang-nai-admin">
+                          {catalogNames.map((nm) => (
+                            <option key={nm} value={nm} />
+                          ))}
+                        </datalist>
                       </div>
-                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-                        <div className="col-span-3 sm:col-span-2">
-                          <label className="block text-[11px] font-bold text-slate-700">
-                            Nama Barang *
-                          </label>
+                      <div>
+                        <label className="block text-[10px] font-bold text-[#2B5B0C]">
+                          Baik
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={inlineRoomItemBaik}
+                          onChange={(e) =>
+                            setInlineRoomItemBaik(Math.max(0, Number(e.target.value)))
+                          }
+                          className="font-num mt-0.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-800">
+                          Kurang Baik
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={inlineRoomItemKurang}
+                          onChange={(e) =>
+                            setInlineRoomItemKurang(
+                              Math.max(0, Number(e.target.value))
+                            )
+                          }
+                          className="font-num mt-0.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-red-700">
+                          Rusak
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={inlineRoomItemBuruk}
+                          onChange={(e) =>
+                            setInlineRoomItemBuruk(Math.max(0, Number(e.target.value)))
+                          }
+                          className="font-num mt-0.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
+                        />
+                      </div>
+                      <div className="flex items-end">
+                        <button
+                          type="submit"
+                          disabled={inlineRoomItemSaving}
+                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#478A16] px-3 text-xs font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60"
+                        >
+                          <Save className="h-4 w-4" />
+                          <span>
+                            {inlineRoomItemSaving ? 'Menyimpan...' : 'Simpan Barang'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
+              </section>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {isAdmin && adminEditCheckMode && (
+                <div className="flex items-center justify-between rounded-2xl border border-[#8A22A7]/25 bg-[#F5EDFD] px-4 py-3">
+                  <span className="text-xs font-extrabold text-[#681882] sm:text-sm">
+                    Mode Input / Edit Cek Kamar Manual untuk {activeRoom}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAdminEditCheckMode(false)}
+                    className="rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-[#681882] shadow-xs hover:bg-[#EAD6FA]"
+                  >
+                    Kembali ke Ringkasan Cocokkan
+                  </button>
+                </div>
+              )}
+              {/* BLOK 1: TANGGAL & NAMA PJ (HANYA 2 FIELD — TANPA NO HP & JABATAN) */}
+              <section className="rounded-3xl border-2 border-[#478A16]/25 bg-white p-4 shadow-sm sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF7E2] text-[#478A16]">
+                      <BedDouble className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
+                        1. Tanggal &amp; Nama PJ ({activeRoom})
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        Isi Tanggal dan Nama PJ yang melakukan pengecekan (wajib diisi).
+                      </p>
+                    </div>
+                  </div>
+                  {isPjValid && (
+                    <span className="inline-flex items-center gap-1 rounded-xl bg-[#EEF7E2] px-3 py-1 text-xs font-extrabold text-[#2B5B0C]">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Identitas Lengkap
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 sm:text-sm">
+                      <CalendarDays className="h-4 w-4 text-[#478A16]" />
+                      <span>Tanggal Cek *</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={tanggal}
+                      onChange={(e) => setTanggal(e.target.value)}
+                      className="mt-1.5 min-h-[48px] w-full rounded-2xl border-2 border-slate-200 bg-[#F7F9F4] px-3.5 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 sm:text-sm">
+                      <UserCheck className="h-4 w-4 text-[#478A16]" />
+                      <span>Nama PJ * (Wajib Diisi)</span>
+                    </label>
+                    <input
+                      ref={namaPjInputRef}
+                      type="text"
+                      value={namaPJ}
+                      onChange={(e) => {
+                        setNamaPJ(e.target.value);
+                        if (!e.target.value.trim()) setCheckUnlocked(false);
+                      }}
+                      placeholder="Ketik nama lengkap PJ yang mengecek..."
+                      className={`mt-1.5 min-h-[48px] w-full rounded-2xl border-2 px-3.5 text-sm font-bold text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none ${
+                        namaPJ.trim()
+                          ? 'border-[#478A16]/50 bg-white focus:border-[#478A16]'
+                          : 'border-red-400 bg-red-50/50 focus:border-red-600'
+                      }`}
+                    />
+                    {!namaPJ.trim() && (
+                      <p className="mt-1.5 flex items-center gap-1 text-xs font-extrabold text-red-600">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>Nama PJ WAJIB diisi, tidak bisa dilewati.</span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleMulaiCekClick}
+                    aria-disabled={!namaPJ.trim()}
+                    className={`inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-extrabold transition-colors sm:text-base ${
+                      !namaPJ.trim()
+                        ? 'cursor-not-allowed border-2 border-red-300 bg-red-100 text-red-700'
+                        : checkUnlocked
+                        ? 'bg-[#EEF7E2] text-[#2B5B0C] ring-2 ring-[#478A16]'
+                        : 'bg-[#478A16] text-white shadow-sm hover:bg-[#2B5B0C]'
+                    }`}
+                  >
+                    {!namaPJ.trim() ? (
+                      <Lock className="h-4 w-4" />
+                    ) : (
+                      <CheckCircle2 className="h-5 w-5" />
+                    )}
+                    <span>{checkUnlocked ? 'CEK KAMAR AKTIF' : 'MULAI CEK'}</span>
+                  </button>
+
+                  {!namaPJ.trim() && (
+                    <span className="text-xs font-bold text-red-600">
+                      Isi Nama PJ di atas untuk membuka pengisian barang &amp; tombol submit.
+                    </span>
+                  )}
+                </div>
+              </section>
+
+              {/* BLOK 2: DAFTAR BARANG & KONDISI */}
+              <section
+                className={`rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-sm transition-opacity sm:p-6 ${
+                  !namaPJ.trim() || !checkUnlocked ? 'opacity-75' : 'opacity-100'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
+                      2. Cek Barang di {activeRoom}
+                    </h2>
+                    <p className="text-xs text-slate-600 sm:text-sm">
+                      Isi jumlah nyata di lapangan: <strong>Baik</strong>,{' '}
+                      <strong>Kurang Baik</strong>, dan{' '}
+                      <strong>Perlu Diganti / Rusak</strong>.
+                      {!isAdmin && (
+                        <span className="ml-1 font-bold text-[#2B5B0C]">
+                          (Stok sebelumnya disembunyikan agar hasil hitung objektif.)
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                {!namaPJ.trim() || !checkUnlocked ? (
+                  <div className="mt-4 rounded-2xl border-2 border-dashed border-slate-300 bg-[#F7F9F4] p-6 text-center">
+                    <Lock className="mx-auto h-8 w-8 text-slate-400" />
+                    <p className="mt-2 text-sm font-extrabold text-slate-800">
+                      {!namaPJ.trim()
+                        ? 'Nama PJ belum diisi'
+                        : 'Klik tombol [MULAI CEK] di atas untuk mengisi jumlah barang'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-4 space-y-4">
+                    {/* Form tambah barang di kamar ini */}
+                    <div className="rounded-2xl border border-[#478A16]/25 bg-[#F7F9F4] p-3.5 sm:p-4">
+                      <div className="text-xs font-extrabold text-[#2B5B0C] sm:text-sm">
+                        + Tambah / Pilih Barang untuk Dicek di {activeRoom}
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-6">
+                        <div className="sm:col-span-2">
                           <input
                             type="text"
-                            value={tplNama}
-                            onChange={(e) => setTplNama(e.target.value)}
-                            placeholder="Contoh: Lemari"
-                            className="mt-0.5 min-h-[38px] w-full rounded-lg border border-slate-300 px-2.5 text-xs font-bold"
+                            list="katalog-barang-nai"
+                            value={newItemName}
+                            onChange={(e) => setNewItemName(e.target.value)}
+                            placeholder="Ketik atau pilih nama barang..."
+                            className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:outline-none"
                           />
+                          <datalist id="katalog-barang-nai">
+                            {catalogNames.map((nm) => (
+                              <option key={nm} value={nm} />
+                            ))}
+                          </datalist>
                         </div>
                         <div>
-                          <label className="block text-[11px] font-bold text-slate-700">
-                            Tgl Cek
-                          </label>
-                          <input
-                            type="date"
-                            value={tplDate}
-                            onChange={(e) => setTplDate(e.target.value)}
-                            className="mt-0.5 min-h-[38px] w-full rounded-lg border border-slate-300 px-1.5 text-[11px] font-semibold"
-                          />
-                        </div>
-                        {isAdmin && (
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-700">
-                              Stock Awal
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              value={tplStock}
-                              onChange={(e) =>
-                                setTplStock(Math.max(0, Number(e.target.value)))
-                              }
-                              className="font-num mt-0.5 min-h-[38px] w-full rounded-lg border border-amber-300 bg-[#FAD7A0]/45 px-2 text-xs font-extrabold"
-                            />
-                          </div>
-                        )}
-                        <div>
-                          <label className="block text-[11px] font-bold text-emerald-900">
+                          <label className="block text-[10px] font-bold text-[#2B5B0C]">
                             Baik
                           </label>
                           <input
                             type="number"
                             min={0}
-                            value={tplBaik}
-                            onChange={(e) =>
-                              setTplBaik(Math.max(0, Number(e.target.value)))
-                            }
-                            className="font-num mt-0.5 min-h-[38px] w-full rounded-lg border border-emerald-300 bg-[#58D68D]/30 px-2 text-xs font-extrabold"
+                            value={newItemBaik}
+                            onChange={(e) => setNewItemBaik(Number(e.target.value))}
+                            className="font-num min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-bold text-amber-900">
-                            Sdg / Brk
+                          <label className="block text-[10px] font-bold text-amber-800">
+                            Kurang Baik
                           </label>
-                          <div className="mt-0.5 grid grid-cols-2 gap-1">
-                            <input
-                              type="number"
-                              min={0}
-                              value={tplKurang}
-                              aria-label="Sedang"
-                              onChange={(e) =>
-                                setTplKurang(
-                                  Math.max(0, Number(e.target.value))
-                                )
-                              }
-                              className="font-num min-h-[38px] w-full rounded-lg border border-amber-300 bg-[#F4D03F]/30 px-1 text-center text-xs font-bold"
-                            />
-                            <input
-                              type="number"
-                              min={0}
-                              value={tplBuruk}
-                              aria-label="Buruk"
-                              onChange={(e) =>
-                                setTplBuruk(Math.max(0, Number(e.target.value)))
-                              }
-                              className="font-num min-h-[38px] w-full rounded-lg border border-rose-300 bg-[#EC7063]/25 px-1 text-center text-xs font-bold"
-                            />
+                          <input
+                            type="number"
+                            min={0}
+                            value={newItemKurang}
+                            onChange={(e) => setNewItemKurang(Number(e.target.value))}
+                            className="font-num min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-red-700">
+                            Perlu Diganti
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={newItemBuruk}
+                            onChange={(e) => setNewItemBuruk(Number(e.target.value))}
+                            className="font-num min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
+                          />
+                        </div>
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            onClick={handleAddItemToRoomCheck}
+                            className="min-h-[42px] w-full rounded-xl bg-[#478A16] px-3 text-xs font-extrabold text-white hover:bg-[#2B5B0C]"
+                          >
+                            + Tambah
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Daftar Barang di Kamar */}
+                    {items.length === 0 ? (
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-sm font-semibold text-slate-600">
+                        Kamar ini belum memiliki barang tercatat. Tambahkan barang di atas jika ada barang fisik di {activeRoom}, atau lanjutkan mengisi 3 pertanyaan kondisi kamar di bawah.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {items.map((it, idx) => {
+                          const totalHasil =
+                            Number(it.baik || 0) +
+                            Number(it.kurang || 0) +
+                            Number(it.buruk || 0);
+                          const selisih = totalHasil - Number(it.jumlahMentah || 0);
+                          const ket = determineCekKeterangan(
+                            selisih,
+                            Number(it.buruk || 0)
+                          );
+                          return (
+                            <div
+                              key={`${it.barang}-${idx}`}
+                              className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                                    {it.barang}
+                                  </h3>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                                    <span>
+                                      Total Dicek:{' '}
+                                      <strong className="font-num text-[#2B5B0C]">
+                                        {totalHasil}
+                                      </strong>
+                                    </span>
+                                    {/* Mode Staff TIDAK menampilkan Stok Awal, Selisih, atau Keterangan */}
+                                    {isAdmin && (
+                                      <>
+                                        <span>·</span>
+                                        <span>
+                                          Stok Awal:{' '}
+                                          <strong className="font-num text-slate-900">
+                                            {it.jumlahMentah}
+                                          </strong>
+                                        </span>
+                                        <span>·</span>
+                                        <span>
+                                          Selisih:{' '}
+                                          <strong
+                                            className={`font-num ${
+                                              selisih === 0
+                                                ? 'text-[#478A16]'
+                                                : selisih > 0
+                                                ? 'text-blue-700'
+                                                : 'text-red-700'
+                                            }`}
+                                          >
+                                            {selisih > 0 ? `+${selisih}` : selisih}
+                                          </strong>
+                                        </span>
+                                        <span
+                                          className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
+                                            ket === 'Sama'
+                                              ? 'bg-[#EEF7E2] text-[#2B5B0C]'
+                                              : ket === 'Bertambah'
+                                              ? 'bg-blue-100 text-blue-800'
+                                              : ket === 'Rusak'
+                                              ? 'bg-amber-100 text-amber-900'
+                                              : 'bg-red-100 text-red-800'
+                                          }`}
+                                        >
+                                          {ket}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="mt-3 grid grid-cols-3 gap-2">
+                                <div className="rounded-xl border border-[#7EC226]/40 bg-[#EEF7E2]/60 p-2">
+                                  <label className="block text-[11px] font-extrabold text-[#2B5B0C]">
+                                    Baik
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={it.baik}
+                                    onChange={(e) =>
+                                      handleUpdateQty(idx, 'baik', Number(e.target.value))
+                                    }
+                                    className="font-num mt-1 min-h-[42px] w-full rounded-lg border border-[#478A16]/30 bg-white px-2.5 text-base font-extrabold text-[#2B5B0C] focus:border-[#478A16] focus:outline-none"
+                                  />
+                                </div>
+
+                                <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-2">
+                                  <label className="block text-[11px] font-extrabold text-amber-900">
+                                    Kurang Baik
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={it.kurang}
+                                    onChange={(e) =>
+                                      handleUpdateQty(
+                                        idx,
+                                        'kurang',
+                                        Number(e.target.value)
+                                      )
+                                    }
+                                    className="font-num mt-1 min-h-[42px] w-full rounded-lg border border-amber-300 bg-white px-2.5 text-base font-extrabold text-amber-900 focus:border-amber-600 focus:outline-none"
+                                  />
+                                </div>
+
+                                <div className="rounded-xl border border-red-300 bg-red-50/70 p-2">
+                                  <label className="block text-[11px] font-extrabold text-red-900">
+                                    Perlu Diganti / Rusak
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={it.buruk}
+                                    onChange={(e) =>
+                                      handleUpdateQty(
+                                        idx,
+                                        'buruk',
+                                        Number(e.target.value)
+                                      )
+                                    }
+                                    className="font-num mt-1 min-h-[42px] w-full rounded-lg border border-red-300 bg-white px-2.5 text-base font-extrabold text-red-900 focus:border-red-600 focus:outline-none"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* BLOK 3: 3 PERTANYAAN WAJIB KAMAR + KOTAK CATATAN TEMUAN */}
+                    <div className="space-y-4 rounded-3xl border-2 border-[#478A16]/25 bg-[#F7F9F4] p-4 sm:p-5">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-[#2B5B0C] sm:text-base">
+                          3. Pemeriksaan Kebersihan, Kerapian &amp; Catatan Kamar *
+                        </h3>
+                        <p className="text-xs text-slate-600">
+                          Ketiga pertanyaan wajib dipilih sebelum dapat lanjut ke kamar lain atau submit.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        {/* Kamar Bersih? */}
+                        <div className="rounded-2xl border border-slate-200 bg-white p-3">
+                          <div className="text-xs font-extrabold text-slate-800">
+                            Kamar Bersih? *
+                          </div>
+                          <div className="mt-2 grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setBersihChoice('Ya')}
+                              className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors ${
+                                bersihChoice === 'Ya'
+                                  ? 'border-[#478A16] bg-[#478A16] text-white'
+                                  : 'border-slate-200 bg-[#F7F9F4] text-slate-700 hover:bg-[#EEF7E2]'
+                              }`}
+                            >
+                              YA
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBersihChoice('Belum')}
+                              className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors ${
+                                bersihChoice === 'Belum'
+                                  ? 'border-amber-600 bg-amber-600 text-white'
+                                  : 'border-slate-200 bg-[#F7F9F4] text-slate-700 hover:bg-amber-50'
+                              }`}
+                            >
+                              BELUM
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Kamar Rapi? */}
+                        <div className="rounded-2xl border border-slate-200 bg-white p-3">
+                          <div className="text-xs font-extrabold text-slate-800">
+                            Kamar Rapi? *
+                          </div>
+                          <div className="mt-2 grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setRapiChoice('Ya')}
+                              className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors ${
+                                rapiChoice === 'Ya'
+                                  ? 'border-[#478A16] bg-[#478A16] text-white'
+                                  : 'border-slate-200 bg-[#F7F9F4] text-slate-700 hover:bg-[#EEF7E2]'
+                              }`}
+                            >
+                              YA
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRapiChoice('Belum')}
+                              className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors ${
+                                rapiChoice === 'Belum'
+                                  ? 'border-amber-600 bg-amber-600 text-white'
+                                  : 'border-slate-200 bg-[#F7F9F4] text-slate-700 hover:bg-amber-50'
+                              }`}
+                            >
+                              BELUM
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Ada Barang yang Dilarang? */}
+                        <div className="rounded-2xl border border-slate-200 bg-white p-3">
+                          <div className="text-xs font-extrabold text-slate-800">
+                            Ada Barang yang Dilarang? *
+                          </div>
+                          <div className="mt-2 grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDilarangChoice('Aman')}
+                              className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors ${
+                                dilarangChoice === 'Aman'
+                                  ? 'border-[#478A16] bg-[#478A16] text-white'
+                                  : 'border-slate-200 bg-[#F7F9F4] text-slate-700 hover:bg-[#EEF7E2]'
+                              }`}
+                            >
+                              AMAN
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDilarangChoice('Ada')}
+                              className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors ${
+                                dilarangChoice === 'Ada'
+                                  ? 'border-red-600 bg-red-600 text-white'
+                                  : 'border-slate-200 bg-[#F7F9F4] text-slate-700 hover:bg-red-50'
+                              }`}
+                            >
+                              ADA
+                            </button>
                           </div>
                         </div>
                       </div>
 
-                      {isAdmin && (
-                        <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
-                          <input
-                            type="checkbox"
-                            checked={tplAlsoInventaris}
-                            onChange={(e) =>
-                              setTplAlsoInventaris(e.target.checked)
-                            }
-                            className="h-4 w-4 accent-emerald-600"
-                          />
+                      {/* Kotak Catatan Temuan */}
+                      <div>
+                        <label className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                          <MessageSquareText className="h-4 w-4 text-[#478A16]" />
                           <span>
-                            Sekaligus masukkan ke Inventaris Total (Menu 1) &amp; Google Sheet
+                            Catatan Temuan di Kamar{' '}
+                            {needsMandatoryNote ? (
+                              <span className="text-red-600">* (WAJIB diisi karena ada temuan)</span>
+                            ) : (
+                              <span className="font-semibold text-slate-500">(Opsional jika bersih, rapi &amp; aman)</span>
+                            )}
                           </span>
                         </label>
-                      )}
+                        <textarea
+                          rows={3}
+                          value={catatanTemuan}
+                          onChange={(e) => setCatatanTemuan(e.target.value)}
+                          placeholder="Tuliskan temuan kondisi kamar, kebersihan, barang terlarang, atau kerusakan..."
+                          className={`mt-1.5 w-full rounded-2xl border-2 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none ${
+                            needsMandatoryNote && !catatanTemuan.trim()
+                              ? 'border-red-400 focus:border-red-600'
+                              : 'border-slate-200 focus:border-[#478A16]'
+                          }`}
+                        />
+                      </div>
+                    </div>
 
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-num text-xs font-extrabold text-[#1E8449]">
-                          {(isAdmin || showRoomItemQty) &&
-                            `Jumlah Total: ${
-                              Number(tplBaik || 0) +
-                              Number(tplKurang || 0) +
-                              Number(tplBuruk || 0)
-                            }`}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={savingTpl}
-                          onClick={handleSaveTemplateItem}
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
-                        >
-                          <Save className="h-3.5 w-3.5" />
-                          <span>
-                            {savingTpl ? 'MENYIMPAN...' : 'SIMPAN BARANG'}
+                    {/* RINGKASAN HASIL CEK KAMAR & GLOBAL */}
+                    <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                      <div className="rounded-2xl border border-[#478A16]/30 bg-[#EEF7E2]/70 p-4">
+                        <div className="text-xs font-extrabold text-[#2B5B0C]">
+                          Total Kondisi Barang: {activeRoom}
+                        </div>
+                        <div className="font-num mt-1 text-2xl font-extrabold text-[#2B5B0C]">
+                          {roomTotals.total} unit
+                        </div>
+                        <div className="font-num mt-1 flex flex-wrap gap-3 text-xs font-bold">
+                          <span className="text-[#2B5B0C]">Baik: {roomTotals.baik}</span>
+                          <span className="text-amber-800">
+                            Kurang Baik: {roomTotals.kurang}
                           </span>
-                        </button>
+                          <span className="text-red-800">
+                            Perlu Diganti: {roomTotals.buruk}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </div>
-              )}
 
-              {/* Bersih, Rapi, Dilarang, Keterangan */}
-              {(isAdmin || showConditionChecks) && (
-                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 sm:text-xs">
-                        Bersih?
-                      </label>
-                      <div className="mt-1 grid grid-cols-2 gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setBersih('Ya')}
-                          className={`min-h-[38px] rounded-lg border text-xs font-bold ${
-                            bersih === 'Ya'
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-slate-300 bg-white text-slate-700'
-                          }`}
-                        >
-                          Ya
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBersih('Tidak')}
-                          className={`min-h-[38px] rounded-lg border text-xs font-bold ${
-                            bersih === 'Tidak'
-                              ? 'border-rose-600 bg-rose-600 text-white'
-                              : 'border-slate-300 bg-white text-slate-700'
-                          }`}
-                        >
-                          Belum
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 sm:text-xs">
-                        Rapi?
-                      </label>
-                      <div className="mt-1 grid grid-cols-2 gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setRapi('Ya')}
-                          className={`min-h-[38px] rounded-lg border text-xs font-bold ${
-                            rapi === 'Ya'
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-slate-300 bg-white text-slate-700'
-                          }`}
-                        >
-                          Ya
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRapi('Tidak')}
-                          className={`min-h-[38px] rounded-lg border text-xs font-bold ${
-                            rapi === 'Tidak'
-                              ? 'border-rose-600 bg-rose-600 text-white'
-                              : 'border-slate-300 bg-white text-slate-700'
-                          }`}
-                        >
-                          Belum
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 sm:text-xs">
-                        Dilarang?
-                      </label>
-                      <div className="mt-1 grid grid-cols-2 gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setDilarang('Tidak Ada')}
-                          className={`min-h-[38px] rounded-lg border text-[11px] font-bold ${
-                            dilarang === 'Tidak Ada'
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-slate-300 bg-white text-slate-700'
-                          }`}
-                        >
-                          Aman
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDilarang('Ada')}
-                          className={`min-h-[38px] rounded-lg border text-[11px] font-bold ${
-                            dilarang === 'Ada'
-                              ? 'border-rose-600 bg-rose-600 text-white'
-                              : 'border-slate-300 bg-white text-slate-700'
-                          }`}
-                        >
-                          Ada!
-                        </button>
-                      </div>
+                      {isAdmin && (
+                        <div className="rounded-2xl border border-slate-200 bg-[#F7F9F4] p-4">
+                          <div className="text-xs font-extrabold text-slate-700">
+                            Proyeksi Total Global Keseluruhan
+                          </div>
+                          <div className="font-num mt-1 text-2xl font-extrabold text-slate-900">
+                            {projectedGlobalTotals.total} unit
+                          </div>
+                          <div className="font-num mt-1 flex flex-wrap gap-3 text-xs font-bold">
+                            <span className="text-[#2B5B0C]">
+                              Baik: {projectedGlobalTotals.baik}
+                            </span>
+                            <span className="text-amber-800">
+                              Kurang Baik: {projectedGlobalTotals.kurang}
+                            </span>
+                            <span className="text-red-800">
+                              Perlu Diganti: {projectedGlobalTotals.buruk}
+                            </span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
+                )}
 
-                  <input
-                    type="text"
-                    value={keteranganKamar}
-                    onChange={(e) => setKeteranganKamar(e.target.value)}
-                    placeholder="Catatan keterangan kamar (opsional)..."
-                    className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-medium focus:border-[#661278] focus:outline-none sm:text-sm"
-                  />
+                {/* TOMBOL AKSI: [CEK KAMAR LAIN] & [SUBMIT SELURUH KAMAR] */}
+                <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={handleSaveAndPickAnotherRoom}
+                    aria-disabled={!isActiveRoomReady}
+                    className={`inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl border-2 px-4 py-3 text-sm font-extrabold transition-colors ${
+                      !isActiveRoomReady
+                        ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
+                        : 'border-[#478A16] bg-white text-[#2B5B0C] hover:bg-[#EEF7E2]'
+                    }`}
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>CEK KAMAR LAIN (Simpan Sementara)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleClickFinishOrSubmit}
+                    aria-disabled={!isActiveRoomReady && Object.keys(pendingChecks).length === 0}
+                    className={`inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-extrabold shadow-sm transition-colors ${
+                      !namaPJ.trim() || (!isActiveRoomReady && Object.keys(pendingChecks).length === 0)
+                        ? 'cursor-not-allowed bg-red-100 text-red-700 ring-1 ring-red-300'
+                        : 'bg-[#478A16] text-white hover:bg-[#2B5B0C]'
+                    }`}
+                  >
+                    {!namaPJ.trim() ? (
+                      <Lock className="h-4 w-4" />
+                    ) : (
+                      <Send className="h-4 w-4" />
+                    )}
+                    <span>SUBMIT SELURUH KAMAR</span>
+                  </button>
                 </div>
-              )}
-
-              {/* Tiga Tombol Utama: Sebelumnya, Selanjutnya (Simpan & Lanjut), dan Final (Simpan & Status Kamar) */}
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                <button
-                  type="button"
-                  disabled={!selectedRoom || rooms.length <= 1}
-                  onClick={() => handleRoomAction('prev')}
-                  className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 border-[#661278] bg-white px-4 py-3 text-sm font-extrabold text-[#661278] transition-colors hover:bg-[#F7EFFA] disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-[54px] sm:rounded-2xl sm:text-base"
-                >
-                  <ChevronLeft className="h-5 w-5 shrink-0" />
-                  <span>Sebelumnya</span>
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={!selectedRoom}
-                  className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl bg-[#661278] px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-[#4B0A59] disabled:opacity-60 sm:min-h-[54px] sm:rounded-2xl sm:text-base"
-                >
-                  <span>Selanjutnya</span>
-                  <ChevronRight className="h-5 w-5 shrink-0" />
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!selectedRoom}
-                  onClick={() => handleRoomAction('final')}
-                  className="col-span-2 flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[#588F0D] px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-[#46720A] disabled:opacity-60 sm:col-span-1 sm:min-h-[54px] sm:rounded-2xl sm:text-base"
-                >
-                  <CheckCircle2 className="h-5 w-5 shrink-0" />
-                  <span>Final</span>
-                </button>
-              </div>
-            </form>
-          </div>
+              </section>
+            </div>
+          )}
         </>
       )}
 
-      {/* ==================== LANGKAH 4: STATUS KAMAR (UBAH / ISI LAGI / SELESAIKAN FINAL) ==================== */}
-      {step === 'daftar_kamar' && (
-        <div className="space-y-4 sm:space-y-5">
-          {/* Banner Sukses Upload + Pengingat jika masih ada kamar yang lupa dicek */}
-          {lastDriveReport && (
-            <div className="space-y-3">
-              <div className="flex flex-col justify-between gap-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 sm:flex-row sm:items-center sm:rounded-3xl">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                    <FolderCheck className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-extrabold text-emerald-950 sm:text-base">
-                      Konfirmasi Final Berhasil ({lastDriveReport.count} Kamar)
-                    </h3>
-                    <p className="mt-0.5 text-xs text-emerald-900 sm:text-sm">
-                      Tersimpan ke Spreadsheet &amp; Google Drive pada pukul{' '}
-                      {lastDriveReport.savedAt}
-                      {lastDriveReport.name ? ` · ${lastDriveReport.name}` : ''}.
-                    </p>
-                  </div>
-                </div>
-                {lastDriveReport.url && (
-                  <a
-                    href={lastDriveReport.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-800 whitespace-nowrap"
-                  >
-                    <span>Buka di Drive</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                )}
-              </div>
-
-              {progress.remainingRooms.length + progress.skippedRooms.length >
-                0 && (
-                <div className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center">
-                  <div className="flex items-start gap-2.5">
-                    <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-                    <div>
-                      <p className="text-xs font-extrabold text-amber-950 sm:text-sm">
-                        Masih ada{' '}
-                        {progress.remainingRooms.length +
-                          progress.skippedRooms.length}{' '}
-                        kamar belum dicek hari ini
-                      </p>
-                      <p className="mt-0.5 text-xs text-amber-900">
-                        {[...progress.remainingRooms, ...progress.skippedRooms].join(
-                          ', '
-                        )}
-                        . Jika ada yang terlewat, tekan Isi Lagi untuk mengecek kamar tersebut.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRoomPickerFilter('belum');
-                      setStep('pilih_kamar');
-                    }}
-                    className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#661278] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#4B0A59] whitespace-nowrap"
-                  >
-                    <BedDouble className="h-4 w-4" />
-                    <span>Isi Lagi Kamar Belum Dicek</span>
-                  </button>
-                </div>
-              )}
+      {/* POPUP WAJIB ISI NAMA PJ */}
+      {showPjAlertPopup && (
+        <div
+          onClick={() => setShowPjAlertPopup(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in w-full max-w-sm rounded-3xl border-2 border-red-400 bg-white p-6 text-center shadow-2xl"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-100 text-red-600">
+              <ShieldAlert className="h-7 w-7" />
             </div>
-          )}
-
-          {/* Panel Ringkas Status Kamar */}
-          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-6">
-            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900 sm:text-xl">
-                  Status Kamar
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
-                  Periksa status kamar di bawah, lalu pilih <strong>Selesaikan Final</strong>, <strong>Isi Lagi</strong>, atau <strong>Ubah</strong>.
-                </p>
-              </div>
-
-              <div className="font-num text-xs font-bold text-slate-600 sm:text-sm">
-                {periode} · {petugas.trim() || '-'}
-              </div>
-            </div>
-
-            {/* 3 Angka Status (bisa diklik untuk filter cepat) */}
-            <div className="grid grid-cols-3 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setListFilter('sudah')}
-                className={`rounded-xl border p-3 text-center transition-colors ${
-                  listFilter === 'sudah'
-                    ? 'border-emerald-500 bg-emerald-100/70'
-                    : 'border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/50'
-                }`}
-              >
-                <div className="text-xs font-bold text-emerald-900">
-                  Sudah Dicek
-                </div>
-                <div className="font-num mt-0.5 text-xl font-extrabold text-emerald-700 sm:text-2xl">
-                  {progress.draftedRooms.length + progress.sentRooms.length}
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setListFilter('belum')}
-                className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-center transition-colors hover:bg-amber-100/50"
-              >
-                <div className="text-xs font-bold text-amber-900">
-                  Dilewati
-                </div>
-                <div className="font-num mt-0.5 text-xl font-extrabold text-amber-700 sm:text-2xl">
-                  {progress.skippedRooms.length}
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setListFilter('belum')}
-                className={`rounded-xl border p-3 text-center transition-colors ${
-                  listFilter === 'belum'
-                    ? 'border-[#661278] bg-[#F7EFFA]'
-                    : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
-                }`}
-              >
-                <div className="text-xs font-bold text-slate-700">
-                  Belum Dicek
-                </div>
-                <div className="font-num mt-0.5 text-xl font-extrabold text-[#661278] sm:text-2xl">
-                  {progress.remainingRooms.length}
-                </div>
-              </button>
-            </div>
-
-            {/* Filter Daftar Kamar */}
-            <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1">
-              {(
-                [
-                  { key: 'semua', label: `Semua (${rooms.length})` },
-                  {
-                    key: 'sudah',
-                    label: `Sudah Dicek (${progress.checkedTotalCount})`,
-                  },
-                  {
-                    key: 'belum',
-                    label: `Belum Dicek (${
-                      progress.remainingRooms.length +
-                      progress.skippedRooms.length
-                    })`,
-                  },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setListFilter(tab.key)}
-                  className={`min-h-[38px] flex-1 rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors whitespace-nowrap sm:flex-none ${
-                    listFilter === tab.key
-                      ? 'bg-white text-[#661278] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Tabel Tunggal Status & Keterangan Semua Kamar */}
-            {rooms.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-center text-sm font-bold text-slate-700">
-                Belum ada kamar terdaftar.
-              </div>
-            ) : (
-              <div className="max-h-[44vh] overflow-auto rounded-xl border border-slate-200">
-                <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-[#661278] text-white">
-                      <th className="sticky top-0 z-10 bg-[#661278] px-3 py-2.5 font-bold">
-                        Kamar
-                      </th>
-                      <th className="sticky top-0 z-10 bg-[#661278] px-3 py-2.5 font-bold">
-                        Status
-                      </th>
-                      <th className="sticky top-0 z-10 bg-[#661278] px-3 py-2.5 font-bold">
-                        Keterangan Diisi
-                      </th>
-                      <th className="sticky top-0 z-10 bg-[#661278] px-3 py-2.5 text-right font-bold">
-                        Aksi
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleRoomStatusList.map(
-                      ({ room, status, draft, latestSaved }) => (
-                        <tr
-                          key={room}
-                          className={`border-t border-slate-200 ${
-                            status === 'draft'
-                              ? 'bg-emerald-50/45'
-                              : status === 'sent'
-                              ? 'bg-blue-50/35'
-                              : status === 'skipped'
-                              ? 'bg-amber-50/35'
-                              : 'bg-white'
-                          }`}
-                        >
-                          <td className="px-3 py-2.5 font-extrabold text-slate-900 whitespace-nowrap">
-                            {room}
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap">
-                            {status === 'draft' ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
-                                <HardDrive className="h-3.5 w-3.5" />
-                                <span>Siap Upload Final</span>
-                              </span>
-                            ) : status === 'sent' ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-blue-800">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>Terupload</span>
-                              </span>
-                            ) : status === 'skipped' ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-amber-800">
-                                <SkipForward className="h-3.5 w-3.5" />
-                                <span>Dilewati</span>
-                              </span>
-                            ) : (
-                              <span className="font-bold text-rose-700">
-                                Belum Dicek
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-2.5 text-slate-600">
-                            {draft ? (
-                              <div className="space-y-0.5">
-                                <div className="whitespace-nowrap">
-                                  {draft.items.length} aset
-                                  {(isAdmin || showConditionChecks) &&
-                                    ` · Bersih: ${draft.bersih} · Rapi: ${draft.rapi} · Dilarang: ${draft.dilarang}`}
-                                </div>
-                                {draft.keteranganKamar && (
-                                  <div className="text-[11px] font-semibold text-slate-800">
-                                    Catatan: {draft.keteranganKamar}
-                                  </div>
-                                )}
-                              </div>
-                            ) : latestSaved ? (
-                              <div className="space-y-0.5 whitespace-nowrap">
-                                <span>
-                                  {latestSaved.periode} · {latestSaved.petugas || '-'}
-                                  {(isAdmin || showConditionChecks) &&
-                                    ` · Bersih: ${latestSaved.bersih}`}
-                                </span>
-                                {latestSaved.keteranganKamar && (
-                                  <div className="text-[11px] font-semibold text-slate-700">
-                                    Catatan: {latestSaved.keteranganKamar}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="whitespace-nowrap">
-                                Belum ada catatan hari ini
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenRoomToCheck(room)}
-                                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-extrabold transition-colors ${
-                                  status === 'draft'
-                                    ? 'border border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100'
-                                    : status === 'sent'
-                                    ? 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
-                                    : 'bg-[#661278] text-white hover:bg-[#4B0A59]'
-                                }`}
-                              >
-                                {status === 'draft'
-                                  ? 'Ubah'
-                                  : status === 'sent'
-                                  ? 'Ubah'
-                                  : progress.sentRooms.length > 0
-                                  ? 'Isi Susulan'
-                                  : 'Isi Kamar'}
-                              </button>
-                              {status !== 'draft' && status !== 'sent' && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleToggleSkipRoom(room, false)
-                                  }
-                                  className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                                >
-                                  {status === 'skipped'
-                                    ? 'Batal Lewat'
-                                    : 'Lewati'}
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {/* TIGA TOMBOL UTAMA DI STATUS KAMAR: UBAH, ISI LAGI, SELESAIKAN FINAL */}
-            <div className="grid grid-cols-2 gap-2.5 pt-1 sm:grid-cols-3">
-              <button
-                type="button"
-                disabled={rooms.length === 0}
-                onClick={() => {
-                  const targetRoom =
-                    progress.draftedRooms[progress.draftedRooms.length - 1] ||
-                    selectedRoom ||
-                    rooms[0];
-                  if (targetRoom) {
-                    handleOpenRoomToCheck(targetRoom);
-                  }
-                }}
-                className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border border-amber-400 bg-amber-50 px-4 py-3 text-sm font-extrabold text-amber-950 transition-colors hover:bg-amber-100 disabled:opacity-50 sm:min-h-[54px] sm:rounded-2xl sm:text-base"
-              >
-                <Edit2 className="h-4 w-4 shrink-0" />
-                <span>Ubah</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (
-                    progress.draftChecks.length === 0 &&
-                    progress.remainingRooms.length +
-                      progress.skippedRooms.length >
-                      0
-                  ) {
-                    setRoomPickerFilter('belum');
-                  } else {
-                    setRoomPickerFilter('semua');
-                  }
-                  setStep('pilih_kamar');
-                }}
-                className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 border-[#661278] bg-[#F7EFFA] px-4 py-3 text-sm font-extrabold text-[#661278] transition-colors hover:bg-[#EFE1F5] sm:min-h-[54px] sm:rounded-2xl sm:text-base"
-              >
-                <BedDouble className="h-5 w-5 shrink-0" />
-                <span>Isi Lagi</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={uploadingBatch || !progress.readyToSend}
-                onClick={() => setShowFinalConfirmModal(true)}
-                className={`col-span-2 flex min-h-[52px] items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-extrabold transition-colors sm:col-span-1 sm:min-h-[54px] sm:rounded-2xl sm:text-base ${
-                  progress.readyToSend
-                    ? 'bg-[#588F0D] text-white hover:bg-[#46720A]'
-                    : 'cursor-not-allowed bg-slate-200 text-slate-500'
-                }`}
-              >
-                <CloudUpload className="h-5 w-5 shrink-0" />
-                <span>
-                  {progress.draftChecks.length === 0
-                    ? 'Selesaikan Final'
-                    : `Selesaikan Final (${progress.draftChecks.length})`}
-                </span>
-              </button>
-            </div>
-          </section>
-
-          {/* Riwayat Terupload Sebelumnya (Opsional, Ringkas) */}
-          {roomChecks.length > 0 && (
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-              <button
-                type="button"
-                onClick={() => setShowPastHistory((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 text-left"
-              >
-                <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                  Riwayat Tersimpan Sebelumnya ({roomChecks.length})
-                </h3>
-                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#661278]">
-                  <span>{showPastHistory ? 'Tutup' : 'Lihat'}</span>
-                  {showPastHistory ? (
-                    <ChevronUp className="h-4 w-4" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4" />
-                  )}
-                </span>
-              </button>
-
-              {showPastHistory && (
-                <div className="mt-3 max-h-[36vh] overflow-auto rounded-xl border border-slate-200">
-                  <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                    <thead>
-                      <tr className="bg-slate-100 text-slate-700">
-                        <th className="sticky top-0 z-10 bg-slate-100 px-3 py-2 font-bold shadow-[inset_0_-1px_0_#CBD5E1]">
-                          Kamar
-                        </th>
-                        <th className="sticky top-0 z-10 bg-slate-100 px-3 py-2 font-bold shadow-[inset_0_-1px_0_#CBD5E1]">
-                          Tanggal
-                        </th>
-                        <th className="sticky top-0 z-10 bg-slate-100 px-3 py-2 font-bold shadow-[inset_0_-1px_0_#CBD5E1]">
-                          Petugas
-                        </th>
-                        <th className="sticky top-0 z-10 bg-slate-100 px-3 py-2 font-bold shadow-[inset_0_-1px_0_#CBD5E1]">
-                          Keterangan
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {roomChecks.slice(0, 15).map((chk) => (
-                        <tr
-                          key={chk.id}
-                          className="border-t border-slate-200 bg-white"
-                        >
-                          <td className="px-3 py-2 font-extrabold text-slate-900 whitespace-nowrap">
-                            {chk.kamar}
-                          </td>
-                          <td className="font-num px-3 py-2 text-slate-600 whitespace-nowrap">
-                            {chk.periode}
-                          </td>
-                          <td className="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap">
-                            {chk.petugas}
-                          </td>
-                          <td className="px-3 py-2 text-slate-600">
-                            Bersih: {chk.bersih} · Rapi: {chk.rapi} · Dilarang:{' '}
-                            {chk.dilarang}
-                            {chk.keteranganKamar
-                              ? ` · Catatan: ${chk.keteranganKamar}`
-                              : ''}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          )}
+            <h3 className="mt-3 text-lg font-extrabold text-slate-900">
+              Isi Nama PJ dulu untuk lanjut cek.
+            </h3>
+            <p className="mt-1.5 text-xs font-medium text-slate-600">
+              Nama PJ wajib diisi agar petugas penanggung jawab tercatat di Spreadsheet.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setShowPjAlertPopup(false);
+                window.setTimeout(() => namaPjInputRef.current?.focus(), 60);
+              }}
+              className="mt-5 min-h-[46px] w-full rounded-2xl bg-red-600 px-4 text-sm font-extrabold text-white hover:bg-red-700"
+            >
+              Isi Nama PJ Sekarang
+            </button>
+          </div>
         </div>
       )}
 
-      {/* ==================== POP-UP KONFIRMASI CEK FINAL (KETERANGAN KAMAR YANG DIISI) ==================== */}
-      {showFinalConfirmModal && (
+      {/* POPUP REKAP KONFIRMASI SUBMIT SELURUH KAMAR */}
+      {showConfirmSubmitModal && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-konfirmasi-final-title"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-3 sm:items-center sm:p-4"
+          onClick={() => !submitting && setShowConfirmSubmitModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]"
         >
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl">
-            {/* Header Modal */}
-            <div className="flex items-start justify-between gap-3 bg-[#661278] px-4 py-3.5 text-white sm:px-6 sm:py-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in w-full max-w-4xl overflow-hidden rounded-3xl border-2 border-[#478A16] bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between bg-[#478A16] px-5 py-4 text-white">
               <div>
-                <h3
-                  id="modal-konfirmasi-final-title"
-                  className="text-base font-extrabold sm:text-lg"
-                >
-                  Konfirmasi Cek Final
+                <h3 className="text-base font-extrabold sm:text-lg">
+                  Yakin submit hasil cek?
                 </h3>
-                <p className="mt-0.5 text-xs text-purple-100 sm:text-sm">
-                  {periode || todayISO()} · Petugas: {petugas.trim() || '-'} ·{' '}
-                  {progress.draftChecks.length} kamar siap upload
+                <p className="text-xs text-emerald-100">
+                  Periksa seluruh kamar yang akan dikirim ke Google Spreadsheet &amp; Google Drive.
                 </p>
               </div>
               <button
                 type="button"
-                disabled={uploadingBatch}
-                onClick={() => setShowFinalConfirmModal(false)}
-                aria-label="Tutup konfirmasi"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25 disabled:opacity-50"
+                disabled={submitting}
+                onClick={() => setShowConfirmSubmitModal(false)}
+                className="rounded-lg p-1 hover:bg-white/15"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {/* Isi Modal: Ringkasan Keterangan Setiap Kamar yang Diisi */}
-            <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
-              <p className="text-xs font-semibold text-slate-600 sm:text-sm">
-                Berikut ringkasan keterangan kamar yang sudah diisi. Jika ada yang salah tekan <strong>Edit</strong>; jika sudah sesuai tekan <strong>Betul — Upload Final</strong>.
-              </p>
-
-              <div className="space-y-2.5">
-                {progress.draftChecks.map((chk) => {
-                  const totalBaik = chk.items.reduce(
-                    (s, it) => s + Number(it.baik || 0),
-                    0
-                  );
-                  const totalKurang = chk.items.reduce(
-                    (s, it) => s + Number(it.kurang || 0),
-                    0
-                  );
-                  const totalBuruk = chk.items.reduce(
-                    (s, it) => s + Number(it.buruk || 0),
-                    0
-                  );
-                  const totalAll = totalBaik + totalKurang + totalBuruk;
-                  const isExpanded = Boolean(expandedDraftRooms[chk.kamar]);
-
-                  return (
-                    <div
-                      key={chk.kamar}
-                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-3.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <BedDouble className="h-4 w-4 shrink-0 text-[#661278]" />
-                            <span className="text-sm font-extrabold text-slate-900">
-                              {chk.kamar}
-                            </span>
-                          </div>
-
-                          {(isAdmin || showConditionChecks) && (
-                            <div className="text-xs font-semibold text-slate-700">
-                              Bersih: <strong>{chk.bersih}</strong> · Rapi:{' '}
-                              <strong>{chk.rapi}</strong> · Barang Dilarang:{' '}
-                              <strong>{chk.dilarang}</strong>
-                            </div>
-                          )}
-
-                          <div className="text-xs text-slate-700">
-                            <span className="font-bold">Keterangan kamar:</span>{' '}
-                            {chk.keteranganKamar ? (
-                              <span className="font-semibold text-slate-900">
-                                {chk.keteranganKamar}
-                              </span>
-                            ) : (
-                              <span className="italic text-slate-500">
-                                Tidak ada catatan tambahan
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="font-num text-xs text-slate-600">
-                            {chk.items.length} aset
-                            {(isAdmin || showRoomItemQty) &&
-                              ` · Baik: ${totalBaik} · Sedang: ${totalKurang} · Buruk: ${totalBuruk} · Total: ${totalAll}`}
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 flex-col items-end gap-1.5">
-                          <button
-                            type="button"
-                            disabled={uploadingBatch}
-                            onClick={() => {
-                              setShowFinalConfirmModal(false);
-                              handleOpenRoomToCheck(chk.kamar);
-                            }}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-400 bg-amber-50 px-2.5 text-xs font-extrabold text-amber-950 hover:bg-amber-100"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                            <span>Edit</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedDraftRooms((prev) => ({
-                                ...prev,
-                                [chk.kamar]: !isExpanded,
-                              }))
-                            }
-                            className="text-[11px] font-bold text-[#661278] hover:underline"
-                          >
-                            {isExpanded ? 'Tutup rincian' : 'Lihat rincian aset'}
-                          </button>
-                        </div>
-                      </div>
-
-                      {isExpanded && (
-                        <div className="mt-2.5 max-h-40 overflow-auto rounded-lg border border-slate-200 bg-white">
-                          <table className="w-full border-collapse text-left text-[11px]">
-                            <thead>
-                              <tr className="bg-slate-100 text-slate-700">
-                                <th className="px-2.5 py-1.5 font-bold">Aset</th>
-                                <th className="px-2 py-1.5 text-center font-bold">
-                                  Baik
-                                </th>
-                                <th className="px-2 py-1.5 text-center font-bold">
-                                  Sedang
-                                </th>
-                                <th className="px-2 py-1.5 text-center font-bold">
-                                  Buruk
-                                </th>
-                                {(isAdmin || showRoomItemQty) && (
-                                  <th className="px-2 py-1.5 text-center font-bold">
-                                    Total
-                                  </th>
-                                )}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {chk.items.map((it) => (
-                                <tr
-                                  key={it.barang}
-                                  className="border-t border-slate-100"
-                                >
-                                  <td className="px-2.5 py-1 font-semibold text-slate-800">
-                                    {it.barang}
-                                  </td>
-                                  <td className="font-num px-2 py-1 text-center font-bold text-emerald-700">
-                                    {it.baik}
-                                  </td>
-                                  <td className="font-num px-2 py-1 text-center font-bold text-amber-700">
-                                    {it.kurang}
-                                  </td>
-                                  <td className="font-num px-2 py-1 text-center font-bold text-rose-700">
-                                    {it.buruk}
-                                  </td>
-                                  {(isAdmin || showRoomItemQty) && (
-                                    <td className="font-num px-2 py-1 text-center font-extrabold text-slate-900">
-                                      {it.jumlahPasti}
-                                    </td>
-                                  )}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+            <div className="max-h-[78vh] space-y-4 overflow-y-auto p-5 text-sm">
+              <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-[#F7F9F4] p-3.5 text-xs sm:grid-cols-4">
+                <div>
+                  <span className="text-slate-500 font-bold block">Tanggal</span>
+                  <span className="font-num font-extrabold text-slate-900">
+                    {tanggal || todayISO()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-bold block">Nama PJ</span>
+                  <span className="font-extrabold text-slate-900">{namaPJ.trim()}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-bold block">Jumlah Kamar</span>
+                  <span className="font-num font-extrabold text-[#2B5B0C]">
+                    {checksToSubmit.length} kamar
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-bold block">Total Barang Dicek</span>
+                  <span className="font-num font-extrabold text-[#478A16]">
+                    {totalCheckedUnitsToSubmit} unit
+                  </span>
+                </div>
               </div>
 
-              {progress.remainingRooms.length + progress.skippedRooms.length >
-                0 && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-                  <strong>Catatan:</strong> Masih ada{' '}
-                  {progress.remainingRooms.length + progress.skippedRooms.length}{' '}
-                  kamar yang belum dicek hari ini (
-                  {[...progress.remainingRooms, ...progress.skippedRooms].join(
-                    ', '
-                  )}
-                  ). Jika ada yang terlupa, Anda tetap bisa mengecek kamar tersebut setelah konfirmasi final ini.
-                </div>
-              )}
+              {/* Tabel Rekap Lengkap Termasuk Stok Awal, Selisih, Keterangan & Kondisi Kamar */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                <table className="w-full min-w-[780px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="bg-[#2B5B0C] text-white">
+                      <th className="px-3 py-2.5">Ruangan</th>
+                      <th className="px-3 py-2.5">Nama Barang</th>
+                      <th className="px-3 py-2.5 text-right">Stok Awal</th>
+                      <th className="px-3 py-2.5 text-right">Baik</th>
+                      <th className="px-3 py-2.5 text-right">Krg Baik</th>
+                      <th className="px-3 py-2.5 text-right">Rusak</th>
+                      <th className="px-3 py-2.5 text-right">Selisih</th>
+                      <th className="px-3 py-2.5 text-center">Keterangan</th>
+                      <th className="px-3 py-2.5">Kondisi Kamar &amp; Catatan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {checksToSubmit.flatMap((chk) => {
+                      if (chk.items.length === 0) {
+                        return [
+                          <tr key={chk.kamar} className="bg-white">
+                            <td className="px-3 py-2 font-bold text-[#2B5B0C]">
+                              {chk.kamar}
+                            </td>
+                            <td colSpan={7} className="px-3 py-2 text-slate-500 italic">
+                              Tidak ada item barang
+                            </td>
+                            <td className="px-3 py-2 text-[11px]">
+                              B:{chk.bersih} | R:{chk.rapi} | L:{chk.dilarang}
+                              {chk.keteranganKamar ? ` · ${chk.keteranganKamar}` : ''}
+                            </td>
+                          </tr>,
+                        ];
+                      }
+                      return chk.items.map((it, idx) => {
+                        const tot =
+                          Number(it.baik || 0) +
+                          Number(it.kurang || 0) +
+                          Number(it.buruk || 0);
+                        const sel = tot - Number(it.jumlahMentah || 0);
+                        const ket = determineCekKeterangan(sel, Number(it.buruk || 0));
+                        return (
+                          <tr key={`${chk.kamar}-${it.barang}-${idx}`} className="bg-white">
+                            <td className="px-3 py-2 font-bold text-[#2B5B0C]">
+                              {chk.kamar}
+                            </td>
+                            <td className="px-3 py-2 font-bold text-slate-900">
+                              {it.barang}
+                            </td>
+                            <td className="font-num px-3 py-2 text-right font-semibold">
+                              {it.jumlahMentah}
+                            </td>
+                            <td className="font-num px-3 py-2 text-right font-bold text-[#478A16]">
+                              {it.baik}
+                            </td>
+                            <td className="font-num px-3 py-2 text-right font-bold text-amber-700">
+                              {it.kurang}
+                            </td>
+                            <td className="font-num px-3 py-2 text-right font-bold text-red-700">
+                              {it.buruk}
+                            </td>
+                            <td
+                              className={`font-num px-3 py-2 text-right font-extrabold ${
+                                sel === 0
+                                  ? 'text-[#478A16]'
+                                  : sel > 0
+                                  ? 'text-blue-700'
+                                  : 'text-red-700'
+                              }`}
+                            >
+                              {sel > 0 ? `+${sel}` : sel}
+                            </td>
+                            <td className="px-3 py-2 text-center font-extrabold">
+                              {ket}
+                            </td>
+                            <td className="px-3 py-2 text-[11px]">
+                              B:{chk.bersih} | R:{chk.rapi} | L:{chk.dilarang}
+                              {chk.keteranganKamar ? ` · ${chk.keteranganKamar}` : ''}
+                            </td>
+                          </tr>
+                        );
+                      });
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
-              {isAdmin && (
-                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/50 px-3 py-2.5 text-xs font-bold text-emerald-950">
-                  <input
-                    type="checkbox"
-                    checked={syncCheckToInventaris}
-                    onChange={(e) =>
-                      setSyncCheckToInventaris(e.target.checked)
-                    }
-                    className="h-4 w-4 accent-emerald-600"
-                  />
-                  <span>
-                    Sekaligus perbarui barang kamar ke Inventaris Total (Menu 1)
-                  </span>
+              <p className="text-xs text-slate-600">
+                Semua kamar di atas akan dikirim sekaligus ke Google Spreadsheet. Kamar yang tidak dicek hari ini otomatis tetap menggunakan data terakhirnya.
+              </p>
+
+              <div className="flex flex-col gap-2 pt-2 sm:flex-row">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setShowConfirmSubmitModal(false)}
+                  className="min-h-[48px] flex-1 rounded-2xl border-2 border-slate-300 bg-white px-4 text-sm font-extrabold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  BATAL / CEK LAGI
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleConfirmSubmitYes}
+                  className="min-h-[48px] flex-1 rounded-2xl bg-[#478A16] px-4 text-sm font-extrabold text-white shadow-sm hover:bg-[#2B5B0C] disabled:opacity-60"
+                >
+                  {submitting ? 'MENYIMPAN...' : 'YA, SUBMIT'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TAMBAH BARANG CEPAT (MUDAH UNTUK ADMIN) */}
+      {quickBarangModalOpen && (
+        <div
+          onClick={() => !quickBarangSaving && setQuickBarangModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in w-full max-w-md overflow-hidden rounded-3xl border border-[#478A16]/25 bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between bg-gradient-to-r from-[#2B5B0C] via-[#478A16] to-[#8A22A7] px-5 py-4 text-white">
+              <div>
+                <h3 className="text-base font-extrabold">
+                  Tambah Barang Per Kamar
+                </h3>
+                <p className="text-xs text-[#EEF7E2]">
+                  Otomatis masuk Data Per Kamar &amp; Inventaris Global.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={quickBarangSaving}
+                onClick={() => setQuickBarangModalOpen(false)}
+                className="rounded-lg p-1 hover:bg-white/15"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitQuickBarangModal} className="space-y-4 p-5">
+              <div>
+                <label className="block text-xs font-extrabold text-slate-800">
+                  1. Pilih Kamar / Ruangan *
                 </label>
-              )}
-            </div>
+                <select
+                  value={quickBarangRoom}
+                  onChange={(e) => setQuickBarangRoom(e.target.value)}
+                  required
+                  className="mt-1 min-h-[46px] w-full rounded-2xl border-2 border-[#478A16]/30 bg-[#F7F9F4] px-3.5 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
+                >
+                  {rooms.map((rm) => (
+                    <option key={rm} value={rm}>
+                      {rm}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            {/* Footer Aksi Modal */}
-            <div className="grid grid-cols-1 gap-2.5 border-t border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={uploadingBatch}
-                onClick={() => setShowFinalConfirmModal(false)}
-                className="flex min-h-[48px] items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-xs font-extrabold text-slate-700 hover:bg-slate-100 disabled:opacity-50 sm:text-sm"
-              >
-                Kembali / Cek Lagi
-              </button>
+              <div>
+                <label className="block text-xs font-extrabold text-slate-800">
+                  2. Nama Barang *
+                </label>
+                <input
+                  type="text"
+                  list="katalog-barang-quick-modal"
+                  value={quickBarangName}
+                  onChange={(e) => setQuickBarangName(e.target.value)}
+                  placeholder="Contoh: Kasur Busa / Kursi / Kipas Angin..."
+                  required
+                  autoFocus
+                  className="mt-1 min-h-[46px] w-full rounded-2xl border-2 border-slate-200 bg-[#F7F9F4] px-3.5 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
+                />
+                <datalist id="katalog-barang-quick-modal">
+                  {catalogNames.map((nm) => (
+                    <option key={nm} value={nm} />
+                  ))}
+                </datalist>
+              </div>
 
-              <button
-                type="button"
-                disabled={uploadingBatch || !progress.readyToSend}
-                onClick={handleSimpanFinalToDrive}
-                className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#588F0D] px-4 text-xs font-extrabold text-white hover:bg-[#46720A] disabled:opacity-60 sm:text-sm"
-              >
-                <CloudUpload className="h-4 w-4 shrink-0" />
-                <span>
-                  {uploadingBatch
-                    ? 'MENGUPLOAD KE DRIVE & SHEET...'
-                    : `Betul — Upload Final (${progress.draftChecks.length} Kamar)`}
+              <div>
+                <div className="mb-1.5 text-xs font-extrabold text-slate-800">
+                  3. Jumlah Kondisi Barang
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-[#7EC226]/40 bg-[#EEF7E2]/60 p-2">
+                    <label className="block text-[11px] font-extrabold text-[#2B5B0C]">
+                      Baik
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={quickBarangBaik}
+                      onChange={(e) =>
+                        setQuickBarangBaik(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[40px] w-full rounded-lg border border-[#478A16]/30 bg-white px-2.5 text-sm font-extrabold text-[#2B5B0C]"
+                    />
+                  </div>
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-2">
+                    <label className="block text-[11px] font-extrabold text-amber-900">
+                      Krg Baik
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={quickBarangKurang}
+                      onChange={(e) =>
+                        setQuickBarangKurang(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[40px] w-full rounded-lg border border-amber-300 bg-white px-2.5 text-sm font-extrabold text-amber-900"
+                    />
+                  </div>
+                  <div className="rounded-xl border border-red-300 bg-red-50 p-2">
+                    <label className="block text-[11px] font-extrabold text-red-900">
+                      Rusak
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={quickBarangBuruk}
+                      onChange={(e) =>
+                        setQuickBarangBuruk(Math.max(0, Number(e.target.value)))
+                      }
+                      className="font-num mt-1 min-h-[40px] w-full rounded-lg border border-red-300 bg-white px-2.5 text-sm font-extrabold text-red-900"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between rounded-2xl bg-[#EEF7E2] px-4 py-2.5 text-xs font-extrabold text-[#2B5B0C]">
+                <span>Total Otomatis:</span>
+                <span className="font-num text-lg">
+                  {Math.max(0, quickBarangBaik) +
+                    Math.max(0, quickBarangKurang) +
+                    Math.max(0, quickBarangBuruk)}{' '}
+                  unit
                 </span>
-              </button>
-            </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={quickBarangSaving}
+                  onClick={() => setQuickBarangModalOpen(false)}
+                  className="min-h-[46px] flex-1 rounded-2xl border border-slate-300 bg-white text-xs font-extrabold text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={quickBarangSaving}
+                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#478A16] px-4 text-xs font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>{quickBarangSaving ? 'Menyimpan...' : 'Simpan Barang'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

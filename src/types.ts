@@ -1,14 +1,19 @@
 export type MenuScreen =
   | 'home'
   | 'inventaris'
+  | 'data_kamar'
   | 'inventaris_form'
   | 'room_gi'
+  | 'cek_barang'
   | 'hasil_cek'
+  | 'laporan'
+  | 'opname'
   | 'pengajuan'
   | 'pengajuan_form'
-  | 'opname'
   | 'data_transfer'
   | 'settings';
+
+export type CekKamarTab = 'cek_kamar' | 'data_kamar' | 'laporan';
 
 export interface CustomColumn {
   id: string;
@@ -19,7 +24,7 @@ export interface CustomColumn {
 export interface InventarisItem {
   id: string;
   nomor: number;
-  kelompok?: string;
+  kelompok?: string; // Nama Ruangan / Kamar (wajib ada)
   inspectionDate: string;
   namaBarang: string;
   stock: number;
@@ -28,8 +33,8 @@ export interface InventarisItem {
   tanggalKeluar: string;
   qtyOut: number;
   baik: number;
-  kurang: number;
-  buruk: number;
+  kurang: number; // Kurang Baik
+  buruk: number;  // Perlu Diganti / Rusak
   totalStock: number;
   customValues?: Record<string, string>;
   _overwriteExisting?: boolean;
@@ -37,39 +42,65 @@ export interface InventarisItem {
 
 export interface RoomItemCheck {
   barang: string;
-  jumlahMentah: number;
-  jumlahPasti: number;
+  jumlahMentah: number; // Stok Awal sebelum cek
+  jumlahPasti: number;  // Total hasil cek = baik + kurang + buruk
   baik: number;
-  kurang: number;
-  buruk: number;
+  kurang: number;       // Kurang Baik
+  buruk: number;        // Perlu Diganti / Rusak
+  editedBy?: string;
+  editedAt?: string;
+  editReason?: string;
 }
+
+export type KamarBersihOption = 'Ya' | 'Belum' | 'Tidak';
+export type KamarRapiOption = 'Ya' | 'Belum' | 'Tidak';
+export type BarangDilarangOption = 'Aman' | 'Ada' | 'Tidak Ada';
 
 export interface RoomGICheck {
   id: string;
-  periode: string; // YYYY-MM-DD (harian)
-  petugas: string;
+  periode: string; // YYYY-MM-DD (tanggal cek)
+  petugas: string; // Nama PJ / Petugas (wajib)
+  noHp?: string;
+  jabatan?: string;
+  jamCek?: string; // Jam submit cek, misal "09:42"
   kamar: string;
   tanggal: string;
   items: RoomItemCheck[];
-  bersih: 'Ya' | 'Tidak';
-  rapi: 'Ya' | 'Tidak';
-  dilarang: 'Tidak Ada' | 'Ada';
-  keteranganKamar: string;
+  bersih: KamarBersihOption;
+  rapi: KamarRapiOption;
+  dilarang: BarangDilarangOption;
+  keteranganKamar: string; // Catatan Temuan
+  editedBy?: string;
+  editedAt?: string;
+  editReason?: string;
+  approvalStatus?: 'pending' | 'needs_review' | 'approved';
+  approvedBy?: string;
+  approvedAt?: string;
+  approvalNote?: string;
 }
 
-export type PengajuanStatus = 'PENGAJUAN' | 'ACC' | 'SELESAI';
+export type PengajuanStatus =
+  | 'Menunggu'
+  | 'Disetujui'
+  | 'Ditolak'
+  | 'Sudah Dibeli'
+  | 'PENGAJUAN'
+  | 'ACC'
+  | 'SELESAI';
 
 export interface PengajuanItem {
   id: string;
   tanggal: string;
+  ruangan?: string;
+  namaPengaju?: string;
   namaBarang: string;
   jumlah: number;
   estimasiHarga: number;
   jumlahHarga: number;
   description: string;
   fotoBarang: string; // 01_Barang
-  fotoShopee: string; // 02_Shopee
-  fotoNota: string;   // 03_Nota (diupload setelah ACC / beli)
+  fotoShopee: string; // 02_Shopee / Harga Online
+  fotoNota: string;   // 03_Nota
   status: PengajuanStatus;
   customValues?: Record<string, string>;
 }
@@ -84,12 +115,12 @@ export interface OpnameItemDef {
 export interface OpnameEntry {
   id: string;
   group: OpnameGroup;
-  kategori: string; // nama barang opname, e.g. Sabun Mandi
+  kategori: string;
   tanggal: string;
   namaPJ: string;
   keteranganSTP: string;
-  jumlah: number; // keluar / terpakai
-  stock: number;  // masuk / tambah
+  jumlah: number;
+  stock: number;
   totalSebelumnya: number;
   totalKeseluruhan: number;
   useCustomBase?: boolean;
@@ -105,32 +136,37 @@ export interface HasilCekApiData {
 }
 
 export interface StaffFeatureConfig {
-  // 5 Kartu Menu Dashboard Staff
   showInventaris: boolean;
   showRoomGi: boolean;
   showHasilCek: boolean;
   showPengajuan: boolean;
   showOpname: boolean;
-  // Fitur Dashboard & Pencarian
   showDashboardSearch: boolean;
-  // Sub-fitur di dalam Menu 1: Inventaris Total
   showInventarisSummary: boolean;
   showInventarisDiagram: boolean;
   showInventarisStockCols: boolean;
-  // Sub-fitur di dalam Menu 2: Cek Kamar / GI
   showRoomItemQty: boolean;
   allowStaffAddRoomItem: boolean;
   showRoomConditionChecks: boolean;
-  // Sub-fitur di dalam Menu 3: Hasil Cek
   showHasilCekDiagram: boolean;
   showHasilCekNeraca: boolean;
-  // Sub-fitur di dalam Menu 4: Pengajuan
   allowStaffCreatePengajuan: boolean;
   allowStaffAccOrNota: boolean;
   showPengajuanHarga: boolean;
-  // Sub-fitur di dalam Menu 5: Stok Opname
   showOpnameStokAwal: boolean;
   showOpnameRekap: boolean;
+}
+
+export interface AppUserAccount {
+  id: string;
+  name: string;
+  role: 'admin' | 'staff';
+}
+
+export interface AppPreferences {
+  foundationName: string;
+  activeUserName: string;
+  users: AppUserAccount[];
 }
 
 export interface AppDataState {

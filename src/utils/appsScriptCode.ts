@@ -7,27 +7,27 @@ export function buildAppsScriptCode(
 ): string {
   return `/**
  * ============================================================================
- * SISTEM ASET YAYASAN NAWASENA ARSA INDONESIA - GOOGLE APPS SCRIPT (Code.gs)
+ * SISTEM INVENTARIS ASET YAYASAN NAWASENA ARSA INDONESIA - GOOGLE APPS SCRIPT
  * ============================================================================
  * Spreadsheet ID : ${spreadsheetId}
  * Folder Drive   : ${driveFolderId}
  *
- * FITUR SPREADSHEET BERWARNA & KOP RESMI:
- * - Baris 1-3: KOP Resmi Yayasan + Keterangan Fungsi Sheet + Legenda Warna
- * - Baris 4  : Pemisah rapi
- * - Baris 5  : Header Kolom Biru Tua (Dibekukan / Freeze 5 baris teratas)
- * - Baris 6+ : Data rapi, zebra ganjil-genap, warna khusus per kolom, & peringatan merah
- * - Google Drive: Upload foto pengajuan urut otomatis (01_Barang, 02_Shopee, 03_Nota)
+ * SHEET UTAMA:
+ * - Data Per Kamar    : Ruangan | Nama Barang | Baik | Kurang Baik | Perlu Diganti / Rusak | Total
+ * - Inventaris Global : Otomatis dihitung ulang dari seluruh Data Per Kamar
+ * - Cek Kamar         : Tanggal | Nama PJ | Ruangan | Nama Barang | Stok Awal | Hasil Cek Baik | Hasil Cek Kurang Baik | Hasil Cek Perlu Diganti / Rusak | Selisih | Keterangan
+ * - Hasil Pengecekan  : Rekap Balance / Selisih per Ruangan & Barang
+ * - List Pengajuan    : Daftar pengajuan + foto Drive
+ * - Stok Opname       : Log harian stok opname + Ringkasan Opname
  *
  * CARA PASANG:
- * 1. Buka Google Spreadsheet Anda -> menu "Ekstensi" -> "Apps Script".
- * 2. Hapus semua kode lama, tempel kode ini, lalu Simpan (Ctrl+S).
- * 3. Pilih fungsi "setupSpreadsheet" di atas -> klik "Jalankan" (Run) sekali
- *    untuk langsung mempercantik tampilan KOP & warna semua sheet.
+ * 1. Buka Google Spreadsheet -> Ekstensi -> Apps Script.
+ * 2. Hapus kode lama, tempel kode ini, lalu Simpan (Ctrl+S).
+ * 3. Pilih fungsi "setupSpreadsheet" -> klik "Jalankan" (Run) sekali.
  * 4. Klik "Terapkan" (Deploy) -> "Deployment baru" -> "Aplikasi web".
  *    - Jalankan sebagai: "Saya" (Me)
  *    - Yang memiliki akses: "Siapa saja" (Anyone)
- * 5. Salin URL Web App (/exec) dan tempel di Mode Admin aplikasi.
+ * 5. Salin URL Web App (/exec) dan tempel di menu Pengaturan Aplikasi.
  * ============================================================================
  */
 
@@ -38,21 +38,48 @@ const HEADER_ROW = 5;
 const DATA_START_ROW = 6;
 const KOP_MARKER = 'YAYASAN NAWASENA ARSA INDONESIA';
 
-const BASE_INVENTARIS_HEADERS = [
-  'Nomor', 'Inspection Date', 'Nama Barang', 'Stock',
-  'Tanggal Masuk', 'In', 'Tanggal Keluar', 'Out',
-  'Baik', 'Kurang', 'Buruk', 'Total Stock'
+const DEFAULT_ROOMS = [
+  'Kamar 1',
+  'Kamar 2',
+  'Kamar 3 - Kamar Cewek',
+  'Kamar Intervensi Krisis',
+  'Ruang Konseling',
+  'Office',
+  'Ruang Laktasi',
+  'Resepsionis Depan + Samping',
+  'Resepsionis Dalam',
+  'Ruang Meeting',
+  'Aula Luar - Depan',
+  'Aula Dalam',
+  'Pantry',
+  'Gudang'
 ];
 
-const ROOM_GI_HEADERS = [
-  'KAMAR', 'Barang', 'Jumlah Mentah', 'Jumlah Pasti',
-  'Baik', 'Kurang', 'Buruk', 'Keterangan Kamar',
-  'Periode', 'Petugas', 'Bersih', 'Rapi', 'Dilarang', 'Tanggal Cek'
+const DATA_KAMAR_HEADERS = [
+  'Nomor', 'Ruangan', 'Nama Barang', 'Baik', 'Kurang Baik', 'Perlu Diganti / Rusak', 'Total', 'Tanggal Update'
+];
+
+const INVENTARIS_GLOBAL_HEADERS = [
+  'Nama Barang', 'Total Baik', 'Total Kurang Baik', 'Total Perlu Diganti / Rusak', 'Total Keseluruhan'
+];
+
+const CEK_KAMAR_HEADERS = [
+  'Tanggal', 'Nama PJ', 'Ruangan', 'Nama Barang', 'Stok Awal',
+  'Hasil Cek Baik', 'Hasil Cek Kurang Baik', 'Hasil Cek Perlu Diganti / Rusak',
+  'Selisih', 'Keterangan', 'Kamar Bersih?', 'Kamar Rapi?', 'Ada Barang yang Dilarang?',
+  'Catatan Temuan', 'Diedit Oleh', 'Tanggal Edit', 'Alasan Edit'
 ];
 
 const BASE_PENGAJUAN_HEADERS = [
-  'Tanggal', 'Nama Barang', 'Jumlah', 'Estimasi Harga', 'Jumlah Harga',
-  'Description', '01_Foto_Barang', '02_Foto_Shopee', '03_Foto_Nota', 'Status'
+  'Tanggal Pengajuan',
+  'Nama Petugas',
+  'Nama Barang',
+  'Jumlah',
+  'Estimasi Harga',
+  'Jumlah Harga',
+  'Link Foto Barang',
+  'Link Foto Barang di Toko Online',
+  'Status'
 ];
 
 const OPNAME_HEADERS = [
@@ -60,41 +87,46 @@ const OPNAME_HEADERS = [
   'Keterangan STP', 'Jumlah', 'Stock', 'Total Keseluruhan'
 ];
 
-const DEFAULT_ROOMS = [
-  'Kamar 1', 'Kamar 2', 'Kamar 3',
-  'Rg. Konseling', 'Rg. Kesehatan', 'Rg. Laktasi', 'Gudang'
-];
-
 const SHEET_KOP_META = {
-  'Inventaris Total': {
-    title: '1. INVENTARIS TOTAL ASET YAYASAN',
-    subtitle: 'Daftar induk seluruh barang yayasan · Total Stock = Baik + Kurang + Buruk (otomatis)',
-    legend: 'Legenda: Biru = Nama Barang | Kuning = Stock | Hijau = Baik | Oranye = Kurang | Merah = Buruk / Peringatan Stock Kosong'
+  'Data Per Kamar': {
+    title: '1. DATA INVENTARIS PER KAMAR / RUANGAN',
+    subtitle: 'Data barang dikumpulkan per ruangan · Total = Baik + Kurang Baik + Perlu Diganti / Rusak',
+    legend: 'Warna: Hijau = Baik | Kuning = Kurang Baik | Merah = Perlu Diganti / Rusak | Hijau Tua = Total'
   },
-  'Room GI': {
-    title: '2. LAPORAN CEK KAMAR HARIAN (ROOM GI)',
-    subtitle: 'Catatan harian hasil pemeriksaan barang, kebersihan, kerapian, dan barang dilarang per ruangan',
-    legend: 'Legenda: Biru = Kamar | Kuning = Jumlah Mentah | Hijau = Jumlah Pasti & Baik | Oranye = Kurang | Merah = Buruk'
+  'Inventaris Global': {
+    title: '2. DATA INVENTARIS GLOBAL (OTOMATIS)',
+    subtitle: 'Rekap otomatis penjumlahan seluruh barang dari semua ruangan (tidak diinput manual)',
+    legend: 'Dihitung ulang otomatis setiap kali Data Per Kamar atau Cek Kamar diperbarui'
+  },
+  'Cek Kamar': {
+    title: '3. RIWAYAT CEK BARANG PER KAMAR',
+    subtitle: 'Catatan pemeriksaan barang per ruangan lengkap dengan Nama PJ, Stok Awal, Selisih, dan Keterangan',
+    legend: 'Keterangan: Sama (Hijau) | Bertambah (Biru) | Rusak (Kuning) | Hilang (Merah)'
   },
   'Hasil Pengecekan': {
-    title: '3. HASIL PENGECEKAN INVENTARIS (REKAP SELISIH)',
-    subtitle: 'Perbandingan otomatis Total Hasil Cek seluruh ruangan terhadap Inventaris Awal yayasan',
-    legend: 'Status Warna: Hijau (pas) = Sama | Biru (menambah) = Lebih banyak | Kuning (mengurang) = Selisih kurang, perlu dicek'
+    title: '4. HASIL PENGECEKAN KAMAR (BALANCE)',
+    subtitle: 'Perbandingan Total Hasil Cek ruangan terhadap Inventaris Awal yayasan',
+    legend: 'Status: Hijau (pas/BALANCE) | Biru (menambah) | Kuning/Merah (mengurang/TIDAK BALANCE)'
+  },
+  'Pengajuan Barang': {
+    title: '5. AJUKAN BARANG / DAFTAR PENGAJUAN PEMBELIAN',
+    subtitle: 'Usulan barang baru atau pengganti beserta link foto Google Drive (Folder ID: ${driveFolderId})',
+    legend: 'Status: Kuning = Menunggu | Biru = Disetujui | Hijau = Sudah Dibeli | Merah = Ditolak'
   },
   'List Pengajuan': {
-    title: '4. DAFTAR PENGAJUAN PEMBELIAN BARANG',
-    subtitle: 'Pengajuan kebutuhan baru lengkap dengan dokumentasi urut di Google Drive (01_Barang, 02_Shopee, 03_Nota)',
-    legend: 'Status: Oranye = PENGAJUAN (Menunggu ACC) | Biru = ACC (Disetujui) | Hijau = SELESAI (Nota Sudah Diupload)'
+    title: '5. DAFTAR PENGAJUAN PEMBELIAN BARANG',
+    subtitle: 'Pengajuan kebutuhan barang lengkap dengan dokumentasi Google Drive',
+    legend: 'Status: Oranye = PENGAJUAN | Biru = ACC | Hijau = SELESAI'
   },
   'Stok Opname': {
-    title: '5. LOG HARIAN STOK OPNAME (RESIDENT & RUMAH TANGGA)',
-    subtitle: 'Catatan harian barang keluar & masuk · Rumus: Total Baru = Total Sebelumnya - Jumlah + Stock',
-    legend: 'Kategori: Ungu = Kebutuhan Resident (Anak) | Oranye = Kebutuhan Rumah Tangga | Hijau Tua = Sisa Stock Akhir'
+    title: '6. LOG HARIAN STOK OPNAME',
+    subtitle: 'Catatan harian barang keluar & masuk kebutuhan Resident dan Rumah Tangga',
+    legend: 'Ungu = Resident | Oranye = Rumah Tangga | Hijau Tua = Sisa Stock Akhir'
   },
   'Ringkasan Opname': {
     title: 'RINGKASAN SISA STOCK OPNAME TERKINI',
-    subtitle: 'Pantauan cepat sisa stock terakhir seluruh barang kebutuhan Resident dan Rumah Tangga',
-    legend: 'Hijau Tua = Stock Aman Tersedia | Merah Muda = Stock Habis (0), Segera Ajukan Pembelian'
+    subtitle: 'Pantauan sisa stock terakhir seluruh barang opname',
+    legend: 'Hijau Tua = Stock Tersedia | Merah Muda = Stock Habis (0)'
   }
 };
 
@@ -112,7 +144,7 @@ function doGet(e) {
       case 'getInventaris':
         return jsonResponse({ ok: true, data: state.inventaris, customColumns: state.customColumns });
       case 'getCekKamar':
-        return jsonResponse({ ok: true, data: readRoomGIChecks() });
+        return jsonResponse({ ok: true, data: readCekKamarRows() });
       case 'getHasilCek':
         return jsonResponse({ ok: true, data: readHasilCekMatrix() });
       case 'getPengajuan':
@@ -156,7 +188,10 @@ function doPost(e) {
 
       case 'deleteBarang':
       case 'delete_inventaris':
-        return jsonResponse(handleDeleteInventaris(payload.namaBarang, payload.nomor));
+        return jsonResponse(handleDeleteInventaris(payload.namaBarang, payload.nomor, payload.kelompok || payload.ruangan));
+
+      case 'clearRoomData':
+        return jsonResponse(handleClearRoomData(payload.roomName || payload.ruangan));
 
       case 'addKolomBaru':
       case 'add_custom_column':
@@ -178,6 +213,10 @@ function doPost(e) {
       case 'save_room_gi':
         return jsonResponse(handleSaveRoomGI(payload.check || payload, { saveToDrive: payload.saveToDrive === true }));
 
+      case 'editCekKamarRow':
+      case 'updateCekKamarRow':
+        return jsonResponse(handleEditCekKamarRow(payload));
+
       case 'saveRoomChecksToDrive':
         return jsonResponse(saveRoomGICheckReportToDrive(payload.roomChecks || [], payload.skippedRooms || []));
 
@@ -190,13 +229,20 @@ function doPost(e) {
         return jsonResponse(handleSavePengajuan(pengItem, payload.customColumns || []));
       }
 
+      case 'addPengajuanBatch':
+      case 'save_pengajuan_batch': {
+        const items = Array.isArray(payload.items) ? payload.items : [];
+        const results = items.map(it => handleSavePengajuan(it, payload.customColumns || []));
+        return jsonResponse({ ok: true, count: results.length, results: results });
+      }
+
       case 'updateStatusPengajuan':
       case 'update_pengajuan_status':
-        return jsonResponse(handleUpdatePengajuanStatus(payload.namaBarang, payload.tanggal, payload.status));
+        return jsonResponse(handleUpdatePengajuanStatus(payload.namaBarang, payload.tanggal, payload.status, payload.namaPetugas || payload.namaPengaju));
 
       case 'uploadNota':
       case 'upload_nota':
-        return jsonResponse(handleUploadNota(payload.namaBarang, payload.tanggal, payload.fotoNotaBase64 || payload.fotoNota, payload.status));
+        return jsonResponse(handleUploadNota(payload.namaBarang, payload.tanggal, payload.fotoNotaBase64 || payload.fotoNota, payload.status, payload.namaPetugas || payload.namaPengaju));
 
       case 'addJenisStock':
       case 'add_opname_item':
@@ -224,102 +270,14 @@ function doPost(e) {
   }
 }
 
-function handleImportDataBatch(payload) {
-  const customCols = payload.customColumns || [];
-  const ss = getSS();
-  let count = 0;
-  let hasInv = false;
-  let hasRoom = false;
-  let hasOpname = false;
-  const touchedItemNames = [];
-
-  if (Array.isArray(payload.rooms)) {
-    for (let i = 0; i < payload.rooms.length; i++) {
-      const rm = String(payload.rooms[i] || '').trim();
-      if (rm) {
-        handleAddRoom(rm);
-        count++;
-      }
-    }
-  }
-  if (Array.isArray(payload.inventaris)) {
-    for (let i = 0; i < payload.inventaris.length; i++) {
-      const invItem = payload.inventaris[i];
-      handleSaveInventaris(invItem, customCols, { skipPostSync: true });
-      if (invItem && invItem.namaBarang) touchedItemNames.push(invItem.namaBarang);
-      if (invItem && invItem.kelompok && invItem.kelompok !== 'Pelayanan Residen/Klien') {
-        handleAddRoom(invItem.kelompok);
-      }
-      hasInv = true;
-      count++;
-    }
-  }
-  if (Array.isArray(payload.roomChecks)) {
-    for (let i = 0; i < payload.roomChecks.length; i++) {
-      const chk = payload.roomChecks[i];
-      handleSaveRoomGI(chk, { skipPostSync: true });
-      if (chk && Array.isArray(chk.items)) {
-        for (let j = 0; j < chk.items.length; j++) {
-          if (chk.items[j] && chk.items[j].barang) touchedItemNames.push(chk.items[j].barang);
-        }
-      }
-      hasRoom = true;
-      count++;
-    }
-  }
-  if (Array.isArray(payload.pengajuan)) {
-    for (let i = 0; i < payload.pengajuan.length; i++) {
-      handleSavePengajuan(payload.pengajuan[i], customCols);
-      count++;
-    }
-  }
-  if (Array.isArray(payload.opnameEntries)) {
-    for (let i = 0; i < payload.opnameEntries.length; i++) {
-      handleSaveOpname(payload.opnameEntries[i], { skipRingkasanStyle: true });
-      hasOpname = true;
-      count++;
-    }
-  }
-
-  if (hasInv) {
-    const invSheet = ss.getSheetByName('Inventaris Total');
-    if (invSheet) formatInventarisSheet(invSheet);
-  }
-  if (touchedItemNames.length > 0) {
-    syncBarangListToHasilPengecekan(touchedItemNames, true);
-  }
-  if (hasInv || hasRoom) {
-    const hasil = ss.getSheetByName('Hasil Pengecekan');
-    if (hasil) updateHasilPengecekanFormulas(hasil);
-  }
-  if (hasOpname) {
-    const ringkasan = ss.getSheetByName('Ringkasan Opname');
-    if (ringkasan) styleRingkasanOpname(ringkasan);
-  }
-
-  let driveResult = {};
-  if (hasRoom && payload.saveToDrive !== false) {
-    driveResult = saveRoomGICheckReportToDrive(payload.roomChecks, payload.skippedRooms || []);
-  }
-
-  return Object.assign({ ok: true, importedCount: count }, driveResult);
-}
-
-function jsonResponse(obj) {
-  return ContentService
-    .createTextOutput(JSON.stringify(obj))
-    .setMimeType(ContentService.MimeType.JSON);
-}
-
-/**
- * Jalankan fungsi ini sekali secara manual di editor Apps Script
- * untuk langsung membuat & merapikan KOP berwarna di seluruh sheet.
- */
 function setupSpreadsheet() {
   ensureAllSheetsInitialized();
   const ss = getSS();
-  const invSheet = ss.getSheetByName('Inventaris Total');
-  if (invSheet) formatInventarisSheet(invSheet);
+  const dk = ss.getSheetByName('Data Per Kamar');
+  if (dk) formatDataPerKamarSheet(dk);
+  rebuildInventarisGlobalSheet();
+  const ck = ss.getSheetByName('Cek Kamar');
+  if (ck) formatCekKamarSheet(ck);
   const hasilSheet = ss.getSheetByName('Hasil Pengecekan');
   if (hasilSheet) updateHasilPengecekanFormulas(hasilSheet);
   const ringkasanSheet = ss.getSheetByName('Ringkasan Opname');
@@ -329,31 +287,36 @@ function setupSpreadsheet() {
 function ensureAllSheetsInitialized() {
   const ss = getSS();
 
-  // 1. Inventaris Total
-  let invSheet = ss.getSheetByName('Inventaris Total');
-  if (!invSheet) invSheet = ss.insertSheet('Inventaris Total');
-  ensureKopAndHeaders(invSheet, BASE_INVENTARIS_HEADERS);
+  // 1. Data Per Kamar
+  let dkSheet = ss.getSheetByName('Data Per Kamar');
+  if (!dkSheet) dkSheet = ss.insertSheet('Data Per Kamar');
+  ensureKopAndHeaders(dkSheet, DATA_KAMAR_HEADERS);
 
-  // 2. Room GI
-  let roomSheet = ss.getSheetByName('Room GI');
-  if (!roomSheet) roomSheet = ss.insertSheet('Room GI');
-  ensureKopAndHeaders(roomSheet, ROOM_GI_HEADERS);
+  // 2. Inventaris Global
+  let globalSheet = ss.getSheetByName('Inventaris Global');
+  if (!globalSheet) globalSheet = ss.insertSheet('Inventaris Global');
+  ensureKopAndHeaders(globalSheet, INVENTARIS_GLOBAL_HEADERS);
 
-  // 3. Hasil Pengecekan
+  // 3. Cek Kamar
+  let ckSheet = ss.getSheetByName('Cek Kamar');
+  if (!ckSheet) ckSheet = ss.insertSheet('Cek Kamar');
+  ensureKopAndHeaders(ckSheet, CEK_KAMAR_HEADERS);
+
+  // 4. Hasil Pengecekan
   let hasilSheet = ss.getSheetByName('Hasil Pengecekan');
   if (!hasilSheet) {
     hasilSheet = ss.insertSheet('Hasil Pengecekan');
-    rebuildHasilPengecekanSheet(DEFAULT_ROOMS, ['Kasur Besar', 'Kasur Kecil', 'Bantal', 'Guling', 'Sprei Besar']);
+    rebuildHasilPengecekanSheet(DEFAULT_ROOMS, []);
   } else {
     ensureKopOnly(hasilSheet, Math.max(hasilSheet.getLastColumn(), 2));
   }
 
-  // 4. List Pengajuan
-  let pengSheet = ss.getSheetByName('List Pengajuan');
-  if (!pengSheet) pengSheet = ss.insertSheet('List Pengajuan');
+  // 5. Pengajuan Barang
+  let pengSheet = ss.getSheetByName('Pengajuan Barang');
+  if (!pengSheet) pengSheet = ss.insertSheet('Pengajuan Barang');
   ensureKopAndHeaders(pengSheet, BASE_PENGAJUAN_HEADERS);
 
-  // 5. Stok Opname & Ringkasan Opname
+  // 6. Stok Opname & Ringkasan Opname
   let opSheet = ss.getSheetByName('Stok Opname');
   if (!opSheet) opSheet = ss.insertSheet('Stok Opname');
   ensureKopAndHeaders(opSheet, OPNAME_HEADERS);
@@ -378,15 +341,26 @@ function ensureKopAndHeaders(sheet, defaultHeaders) {
 
   const firstCell = String(sheet.getRange(1, 1).getValue() || '');
   if (firstCell.indexOf(KOP_MARKER) === -1) {
-    // Migrasi aman: sisipkan 4 baris KOP di atas header lama
     sheet.insertRowsBefore(1, 4);
   }
   const numCols = Math.max(sheet.getLastColumn(), defaultHeaders.length);
   applyKopBanner(sheet, numCols);
-  if (!sheet.getRange(HEADER_ROW, 1).getValue()) {
+  const existingHeaders = sheet.getRange(HEADER_ROW, 1, 1, numCols).getValues()[0].map(h => String(h || '').trim());
+  const sheetName = sheet.getName();
+  if (sheetName === 'Cek Kamar' || sheetName === 'Pengajuan Barang') {
     sheet.getRange(HEADER_ROW, 1, 1, defaultHeaders.length).setValues([defaultHeaders]);
+  } else if (!existingHeaders[0]) {
+    sheet.getRange(HEADER_ROW, 1, 1, defaultHeaders.length).setValues([defaultHeaders]);
+  } else {
+    defaultHeaders.forEach(h => {
+      if (existingHeaders.indexOf(h) === -1) {
+        const nextCol = sheet.getLastColumn() + 1;
+        sheet.getRange(HEADER_ROW, nextCol).setValue(h);
+        existingHeaders.push(h);
+      }
+    });
   }
-  styleTableHeaderRow(sheet, numCols);
+  styleTableHeaderRow(sheet, Math.max(sheet.getLastColumn(), defaultHeaders.length));
 }
 
 function ensureKopOnly(sheet, numCols) {
@@ -402,22 +376,19 @@ function applyKopBanner(sheet, numCols) {
   const cols = Math.max(numCols, 3);
   const meta = SHEET_KOP_META[sheet.getName()] || {
     title: sheet.getName().toUpperCase(),
-    subtitle: 'Sistem Pendataan Aset Yayasan Nawasena Arsa Indonesia',
-    legend: 'Data tersinkron otomatis dari Aplikasi Sistem Aset'
+    subtitle: 'Sistem Pendataan Barang Yayasan Nawasena Arsa Indonesia',
+    legend: 'Data tersinkron otomatis dari Aplikasi Inventaris Nawasena'
   };
 
   const nowStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd MMM yyyy HH:mm');
-
-  // Unmerge baris 1-4 dulu agar aman saat jumlah kolom bertambah dinamis
   try {
     sheet.getRange(1, 1, 4, sheet.getMaxColumns()).breakApart();
   } catch (e) {}
 
-  // Baris 1: KOP UTAMA
   const r1 = sheet.getRange(1, 1, 1, cols);
   r1.merge();
   sheet.getRange(1, 1).setValue(KOP_MARKER + '   |   ' + meta.title);
-  r1.setBackground('#0F3D5E')
+  r1.setBackground('#1B5E20')
     .setFontColor('#FFFFFF')
     .setFontWeight('bold')
     .setFontSize(13)
@@ -425,12 +396,11 @@ function applyKopBanner(sheet, numCols) {
     .setVerticalAlignment('middle');
   sheet.setRowHeight(1, 42);
 
-  // Baris 2: KETERANGAN FUNGSI SHEET
   const r2 = sheet.getRange(2, 1, 1, cols);
   r2.merge();
   sheet.getRange(2, 1).setValue(meta.subtitle);
-  r2.setBackground('#D6EAF8')
-    .setFontColor('#154360')
+  r2.setBackground('#E8F5E9')
+    .setFontColor('#1B5E20')
     .setFontWeight('bold')
     .setFontStyle('italic')
     .setFontSize(10)
@@ -439,12 +409,11 @@ function applyKopBanner(sheet, numCols) {
     .setWrap(true);
   sheet.setRowHeight(2, 28);
 
-  // Baris 3: LEGENDA WARNA & UPDATE TERAKHIR
   const r3 = sheet.getRange(3, 1, 1, cols);
   r3.merge();
   sheet.getRange(3, 1).setValue(meta.legend + '   •   Update Terakhir: ' + nowStr + ' WIB');
-  r3.setBackground('#FEF9E7')
-    .setFontColor('#7D6608')
+  r3.setBackground('#FAF8F2')
+    .setFontColor('#5D4037')
     .setFontWeight('bold')
     .setFontSize(9)
     .setHorizontalAlignment('center')
@@ -452,10 +421,9 @@ function applyKopBanner(sheet, numCols) {
     .setWrap(true);
   sheet.setRowHeight(3, 24);
 
-  // Baris 4: PEMISAH RAPI
   const r4 = sheet.getRange(4, 1, 1, cols);
   r4.setBackground('#FFFFFF')
-    .setBorder(false, false, true, false, false, false, '#0F3D5E', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+    .setBorder(false, false, true, false, false, false, '#2E7D32', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   sheet.setRowHeight(4, 10);
 }
 
@@ -463,18 +431,17 @@ function styleTableHeaderRow(sheet, numCols) {
   const cols = Math.max(numCols, 1);
   const range = sheet.getRange(HEADER_ROW, 1, 1, cols);
   range
-    .setBackground('#1A5276')
+    .setBackground('#2E7D32')
     .setFontColor('#FFFFFF')
     .setFontWeight('bold')
     .setFontSize(10)
     .setHorizontalAlignment('center')
     .setVerticalAlignment('middle')
     .setWrap(true)
-    .setBorder(true, true, true, true, true, true, '#0F3D5E', SpreadsheetApp.BorderStyle.SOLID);
+    .setBorder(true, true, true, true, true, true, '#1B5E20', SpreadsheetApp.BorderStyle.SOLID);
   sheet.setRowHeight(HEADER_ROW, 36);
   sheet.setFrozenRows(HEADER_ROW);
 
-  // Lebar kolom minimal yang nyaman dibaca
   for (let c = 1; c <= cols; c++) {
     if (sheet.getColumnWidth(c) < 120) {
       sheet.setColumnWidth(c, 130);
@@ -482,13 +449,19 @@ function styleTableHeaderRow(sheet, numCols) {
   }
 }
 
+function jsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
 // ============================================================================
-// MENU 1: INVENTARIS TOTAL & KOLOM DINAMIS
+// DATA PER KAMAR & INVENTARIS GLOBAL OTOMATIS
 // ============================================================================
 
 function handleAddCustomColumn(col) {
   const ss = getSS();
-  const sheetName = col.target === 'pengajuan' ? 'List Pengajuan' : 'Inventaris Total';
+  const sheetName = col.target === 'pengajuan' ? 'Pengajuan Barang' : 'Data Per Kamar';
   const sheet = ss.getSheetByName(sheetName);
   const lastCol = sheet.getLastColumn();
   const headers = sheet.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0];
@@ -503,16 +476,39 @@ function handleAddCustomColumn(col) {
   return { ok: true };
 }
 
+function handleClearRoomData(roomName) {
+  const cleanRoom = String(roomName || '').trim().toLowerCase();
+  if (!cleanRoom) return { ok: false, error: 'Nama ruangan kosong' };
+  const ss = getSS();
+  const sheet = ss.getSheetByName('Data Per Kamar');
+  if (!sheet || sheet.getLastRow() < DATA_START_ROW) return { ok: true };
+
+  const headers = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+  const idxRoom = headers.indexOf('Ruangan');
+  if (idxRoom === -1) return { ok: true };
+
+  const rows = sheet.getRange(DATA_START_ROW, 1, sheet.getLastRow() - DATA_START_ROW + 1, headers.length).getValues();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (String(rows[i][idxRoom] || '').trim().toLowerCase() === cleanRoom) {
+      sheet.deleteRow(DATA_START_ROW + i);
+    }
+  }
+  formatDataPerKamarSheet(sheet);
+  rebuildInventarisGlobalSheet();
+  return { ok: true };
+}
+
 function handleSaveInventaris(item, customColumns, options) {
   const skipPostSync = Boolean(options && options.skipPostSync);
   const ss = getSS();
-  const sheet = ss.getSheetByName('Inventaris Total');
-
-  let headers = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
-  if (item.kelompok && headers.indexOf('Kelompok') === -1) {
-    sheet.getRange(HEADER_ROW, headers.length + 1).setValue('Kelompok');
-    headers.push('Kelompok');
+  const sheet = ss.getSheetByName('Data Per Kamar');
+  const ruangan = String(item.kelompok || item.ruangan || '').trim();
+  const namaBarang = String(item.namaBarang || '').trim();
+  if (!ruangan || !namaBarang) {
+    return { ok: false, error: 'Ruangan dan Nama Barang wajib diisi.' };
   }
+
+  let headers = sheet.getRange(HEADER_ROW, 1, 1, Math.max(sheet.getLastColumn(), DATA_KAMAR_HEADERS.length)).getValues()[0].map(String);
   (customColumns || []).forEach(c => {
     if (c.target === 'inventaris' && headers.indexOf(c.label) === -1) {
       sheet.getRange(HEADER_ROW, headers.length + 1).setValue(c.label);
@@ -526,97 +522,108 @@ function handleSaveInventaris(item, customColumns, options) {
 
   const todayStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
   const inspDate = item.inspectionDate || todayStr;
-  const totalStock = Number(item.baik || 0) + Number(item.kurang || 0) + Number(item.buruk || 0);
-  const rowValues = headers.map(h => {
-    switch (h) {
-      case 'Nomor': return Number(item.nomor || 1);
-      case 'Kelompok': return item.kelompok || 'Pelayanan Residen/Klien';
-      case 'Inspection Date': return inspDate;
-      case 'Nama Barang': return item.namaBarang || '';
-      case 'Stock': return Number(item.stock || 0);
-      case 'Tanggal Masuk': return item.tanggalMasuk || '';
-      case 'In': return Number(item.qtyIn || 0);
-      case 'Tanggal Keluar': return item.tanggalKeluar || '';
-      case 'Out': return Number(item.qtyOut || 0);
-      case 'Baik': return Number(item.baik || 0);
-      case 'Kurang': return Number(item.kurang || 0);
-      case 'Buruk': return Number(item.buruk || 0);
-      case 'Total Stock': return totalStock;
-      default:
-        const matched = (customColumns || []).find(c => c.label === h);
-        return matched && item.customValues ? (item.customValues[matched.id] || '') : '';
-    }
-  });
+  const baik = Number(item.baik || 0);
+  const kurang = Number(item.kurang || 0);
+  const buruk = Number(item.buruk || 0);
+  const total = baik + kurang + buruk;
 
   const idxNo = headers.indexOf('Nomor');
-  const idxKel = headers.indexOf('Kelompok');
-  const idxInsp = headers.indexOf('Inspection Date');
-  const idxNama = headers.indexOf('Nama Barang') !== -1 ? headers.indexOf('Nama Barang') : 2;
+  const idxRoom = headers.indexOf('Ruangan');
+  const idxNama = headers.indexOf('Nama Barang');
+
   const lastRow = sheet.getLastRow();
   let targetRow = -1;
   let assignedNomor = Number(item.nomor || 0);
-  const targetNama = String(item.namaBarang || '').trim().toLowerCase();
-  const targetKel = String(item.kelompok || 'Pelayanan Residen/Klien').trim().toLowerCase();
-  const targetDate = formatSheetDateCell(inspDate);
-  const allowOverwrite = item._overwriteExisting === true;
+  const targetRoomLow = ruangan.toLowerCase();
+  const targetNamaLow = namaBarang.toLowerCase();
 
   if (lastRow >= DATA_START_ROW) {
     const data = sheet.getRange(DATA_START_ROW, 1, lastRow - DATA_START_ROW + 1, headers.length).getValues();
     let maxNo = 0;
-    let collided = false;
     for (let i = 0; i < data.length; i++) {
       const n = idxNo >= 0 ? Number(data[i][idxNo] || 0) : 0;
       if (n > maxNo) maxNo = n;
-      if (assignedNomor > 0 && n === assignedNomor) collided = true;
-
-      if (allowOverwrite && targetRow === -1) {
-        const rowNama = String(data[i][idxNama] || '').trim().toLowerCase();
-        const rowKel = idxKel >= 0 ? String(data[i][idxKel] || 'Pelayanan Residen/Klien').trim().toLowerCase() : targetKel;
-        const rowDate = idxInsp >= 0 ? formatSheetDateCell(data[i][idxInsp]) : targetDate;
-        if (rowNama && rowNama === targetNama && rowKel === targetKel && rowDate === targetDate) {
-          targetRow = i + DATA_START_ROW;
-          if (idxNo >= 0 && data[i][idxNo]) assignedNomor = Number(data[i][idxNo]);
-        }
+      const rRoom = idxRoom >= 0 ? String(data[i][idxRoom] || '').trim().toLowerCase() : '';
+      const rNama = idxNama >= 0 ? String(data[i][idxNama] || '').trim().toLowerCase() : '';
+      if (rRoom === targetRoomLow && rNama === targetNamaLow) {
+        targetRow = i + DATA_START_ROW;
+        if (n > 0) assignedNomor = n;
+        break;
       }
     }
-    if (targetRow === -1 && (assignedNomor <= 0 || collided)) {
+    if (targetRow === -1 && assignedNomor <= 0) {
       assignedNomor = maxNo + 1;
     }
   }
   if (!assignedNomor) assignedNomor = Math.max(lastRow - DATA_START_ROW + 2, 1);
-  if (idxNo >= 0) rowValues[idxNo] = assignedNomor;
   if (targetRow === -1) targetRow = Math.max(lastRow + 1, DATA_START_ROW);
 
-  sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
-  if (!skipPostSync) {
-    formatInventarisSheet(sheet);
-    if (item.kelompok && item.kelompok !== 'Pelayanan Residen/Klien') {
-      handleAddRoom(item.kelompok);
+  const rowValues = headers.map(h => {
+    switch (h) {
+      case 'Nomor': return assignedNomor;
+      case 'Ruangan': return ruangan;
+      case 'Nama Barang': return namaBarang;
+      case 'Baik': return baik;
+      case 'Kurang Baik': return kurang;
+      case 'Perlu Diganti / Rusak': return buruk;
+      case 'Total': return total;
+      case 'Tanggal Update': return inspDate;
+      default: {
+        const matched = (customColumns || []).find(c => c.label === h);
+        return matched && item.customValues ? (item.customValues[matched.id] || '') : '';
+      }
     }
-    syncBarangToHasilPengecekan(item.namaBarang);
+  });
+
+  sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
+
+  if (!skipPostSync) {
+    formatDataPerKamarSheet(sheet);
+    handleAddRoom(ruangan);
+    rebuildInventarisGlobalSheet();
+    syncBarangToHasilPengecekan(namaBarang);
   }
 
   return { ok: true, row: targetRow, nomor: assignedNomor };
 }
 
-function handleDeleteInventaris(namaBarang, nomor) {
+function handleDeleteInventaris(namaBarang, nomor, kelompok) {
   const ss = getSS();
-  const sheet = ss.getSheetByName('Inventaris Total');
+  const sheet = ss.getSheetByName('Data Per Kamar');
   const lastRow = sheet.getLastRow();
   if (lastRow < DATA_START_ROW) return { ok: true };
-  const data = sheet.getRange(DATA_START_ROW, 1, lastRow - DATA_START_ROW + 1, 3).getValues();
+
+  const headers = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+  const idxNo = headers.indexOf('Nomor');
+  const idxRoom = headers.indexOf('Ruangan');
+  const idxNama = headers.indexOf('Nama Barang');
+
+  const data = sheet.getRange(DATA_START_ROW, 1, lastRow - DATA_START_ROW + 1, headers.length).getValues();
+  const targetNama = String(namaBarang || '').trim().toLowerCase();
+  const targetRoom = String(kelompok || '').trim().toLowerCase();
+
   for (let i = data.length - 1; i >= 0; i--) {
-    if (Number(data[i][0]) === Number(nomor) || String(data[i][2]).toLowerCase() === String(namaBarang).toLowerCase()) {
+    const rowNama = idxNama >= 0 ? String(data[i][idxNama] || '').trim().toLowerCase() : '';
+    const rowRoom = idxRoom >= 0 ? String(data[i][idxRoom] || '').trim().toLowerCase() : '';
+    const rowNo = idxNo >= 0 ? Number(data[i][idxNo] || 0) : 0;
+
+    const matchName = targetNama && rowNama === targetNama;
+    const matchRoom = !targetRoom || rowRoom === targetRoom;
+    const matchNo = nomor && rowNo === Number(nomor);
+
+    if ((matchName && matchRoom) || (!targetRoom && matchNo)) {
       sheet.deleteRow(i + DATA_START_ROW);
     }
   }
-  formatInventarisSheet(sheet);
+
+  formatDataPerKamarSheet(sheet);
+  rebuildInventarisGlobalSheet();
   return { ok: true };
 }
 
-function formatInventarisSheet(sheet) {
+function formatDataPerKamarSheet(sheet) {
   const lastRow = sheet.getLastRow();
-  const lastCol = Math.max(sheet.getLastColumn(), BASE_INVENTARIS_HEADERS.length);
+  const lastCol = Math.max(sheet.getLastColumn(), DATA_KAMAR_HEADERS.length);
   applyKopBanner(sheet, lastCol);
   styleTableHeaderRow(sheet, lastCol);
   if (lastRow < DATA_START_ROW) return;
@@ -624,61 +631,96 @@ function formatInventarisSheet(sheet) {
   const headers = sheet.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0];
   const values = sheet.getRange(DATA_START_ROW, 1, lastRow - DATA_START_ROW + 1, lastCol).getValues();
 
+  const idxRoom = headers.indexOf('Ruangan') + 1;
   const idxNama = headers.indexOf('Nama Barang') + 1;
-  const idxStock = headers.indexOf('Stock') + 1;
   const idxBaik = headers.indexOf('Baik') + 1;
-  const idxKurang = headers.indexOf('Kurang') + 1;
-  const idxBuruk = headers.indexOf('Buruk') + 1;
-  const idxTotal = headers.indexOf('Total Stock') + 1;
+  const idxKurang = headers.indexOf('Kurang Baik') + 1;
+  const idxBuruk = headers.indexOf('Perlu Diganti / Rusak') + 1;
+  const idxTotal = headers.indexOf('Total') + 1;
 
   for (let r = 0; r < values.length; r++) {
     const rowNum = r + DATA_START_ROW;
-    const stockVal = Number(values[r][idxStock - 1] || 0);
-    const baikVal = Number(values[r][idxBaik - 1] || 0);
-    const burukVal = Number(values[r][idxBuruk - 1] || 0);
-    const totalVal = Number(values[r][idxTotal - 1] || 0);
-    const isAlert = stockVal === 0 || totalVal === 0 || (burukVal > 0 && burukVal >= baikVal);
-
+    const zebra = r % 2 === 0 ? '#FFFFFF' : '#FAF8F2';
     const rowRange = sheet.getRange(rowNum, 1, 1, lastCol);
-    rowRange.setVerticalAlignment('middle').setFontColor('#0F172A').setFontWeight('normal');
-    rowRange.setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+    rowRange.setBackground(zebra).setVerticalAlignment('middle').setFontColor('#0F172A')
+      .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
 
-    const zebraBg = r % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
-    rowRange.setBackground(isAlert ? '#FADBD8' : zebraBg);
+    if (idxRoom > 0) sheet.getRange(rowNum, idxRoom).setBackground('#E8F5E9').setFontWeight('bold');
+    if (idxNama > 0) sheet.getRange(rowNum, idxNama).setFontWeight('bold');
+    if (idxBaik > 0) sheet.getRange(rowNum, idxBaik).setBackground('#C8E6C9').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    if (idxKurang > 0) sheet.getRange(rowNum, idxKurang).setBackground('#FFF9C4').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    if (idxBuruk > 0) sheet.getRange(rowNum, idxBuruk).setBackground('#FFCDD2').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    if (idxTotal > 0) sheet.getRange(rowNum, idxTotal).setBackground('#2E7D32').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    sheet.setRowHeight(rowNum, 26);
+  }
+}
 
-    if (!isAlert) {
-      if (idxNama > 0) sheet.getRange(rowNum, idxNama).setBackground('#AED6F1').setFontWeight('bold');
-      if (idxStock > 0) sheet.getRange(rowNum, idxStock).setBackground('#FEF9E7').setFontWeight('bold');
-      if (idxBaik > 0) sheet.getRange(rowNum, idxBaik).setBackground('#A9DFBF');
-      if (idxKurang > 0) sheet.getRange(rowNum, idxKurang).setBackground('#FAD7A0');
-      if (idxBuruk > 0) sheet.getRange(rowNum, idxBuruk).setBackground('#F5B7B1');
-    }
-    if (idxTotal > 0) {
-      sheet.getRange(rowNum, idxTotal)
-        .setBackground(isAlert ? '#C0392B' : '#1E8449')
-        .setFontColor('#FFFFFF')
-        .setFontWeight('bold');
-    }
+function rebuildInventarisGlobalSheet() {
+  const ss = getSS();
+  const dkSheet = ss.getSheetByName('Data Per Kamar');
+  const globalSheet = ss.getSheetByName('Inventaris Global');
+  if (!globalSheet) return;
 
-    headers.forEach((h, cIdx) => {
-      const cell = sheet.getRange(rowNum, cIdx + 1);
-      if (['Nomor', 'Stock', 'In', 'Out', 'Baik', 'Kurang', 'Buruk', 'Total Stock'].indexOf(h) !== -1) {
-        cell.setHorizontalAlignment('right').setNumberFormat('#,##0');
-      } else if (h.toLowerCase().indexOf('tanggal') !== -1 || h.toLowerCase().indexOf('date') !== -1) {
-        cell.setHorizontalAlignment('center');
-      } else {
-        cell.setHorizontalAlignment('left');
+  const map = {};
+  if (dkSheet && dkSheet.getLastRow() >= DATA_START_ROW) {
+    const headers = dkSheet.getRange(HEADER_ROW, 1, 1, dkSheet.getLastColumn()).getValues()[0].map(String);
+    const idxNama = headers.indexOf('Nama Barang');
+    const idxBaik = headers.indexOf('Baik');
+    const idxKurang = headers.indexOf('Kurang Baik');
+    const idxBuruk = headers.indexOf('Perlu Diganti / Rusak');
+
+    const rows = dkSheet.getRange(DATA_START_ROW, 1, dkSheet.getLastRow() - DATA_START_ROW + 1, headers.length).getValues();
+    rows.forEach(r => {
+      const nama = idxNama >= 0 ? String(r[idxNama] || '').trim() : '';
+      if (!nama) return;
+      const key = nama.toLowerCase();
+      if (!map[key]) {
+        map[key] = { nama: nama, baik: 0, kurang: 0, buruk: 0 };
       }
+      map[key].baik += idxBaik >= 0 ? Number(r[idxBaik] || 0) : 0;
+      map[key].kurang += idxKurang >= 0 ? Number(r[idxKurang] || 0) : 0;
+      map[key].buruk += idxBuruk >= 0 ? Number(r[idxBuruk] || 0) : 0;
     });
-    sheet.setRowHeight(rowNum, 28);
+  }
+
+  const lastRowGlobal = globalSheet.getLastRow();
+  if (lastRowGlobal >= DATA_START_ROW) {
+    globalSheet.getRange(DATA_START_ROW, 1, lastRowGlobal - DATA_START_ROW + 1, INVENTARIS_GLOBAL_HEADERS.length).clearContent();
+  }
+
+  applyKopBanner(globalSheet, INVENTARIS_GLOBAL_HEADERS.length);
+  globalSheet.getRange(HEADER_ROW, 1, 1, INVENTARIS_GLOBAL_HEADERS.length).setValues([INVENTARIS_GLOBAL_HEADERS]);
+  styleTableHeaderRow(globalSheet, INVENTARIS_GLOBAL_HEADERS.length);
+
+  const keys = Object.keys(map).sort();
+  if (keys.length === 0) return;
+
+  const outRows = keys.map(k => {
+    const it = map[k];
+    return [it.nama, it.baik, it.kurang, it.buruk, it.baik + it.kurang + it.buruk];
+  });
+
+  globalSheet.getRange(DATA_START_ROW, 1, outRows.length, INVENTARIS_GLOBAL_HEADERS.length).setValues(outRows);
+  for (let i = 0; i < outRows.length; i++) {
+    const r = DATA_START_ROW + i;
+    const zebra = i % 2 === 0 ? '#FFFFFF' : '#FAF8F2';
+    globalSheet.getRange(r, 1, 1, 5).setBackground(zebra).setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+    globalSheet.getRange(r, 1).setFontWeight('bold');
+    globalSheet.getRange(r, 2).setBackground('#C8E6C9').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.getRange(r, 3).setBackground('#FFF9C4').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.getRange(r, 4).setBackground('#FFCDD2').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.getRange(r, 5).setBackground('#1B5E20').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.setRowHeight(r, 26);
   }
 }
 
 // ============================================================================
-// MENU 2 & 3: ROOM GI & HASIL PENGECEKAN INVENTARIS
+// CEK KAMAR & HASIL PENGECEKAN
 // ============================================================================
 
 function handleAddRoom(roomName) {
+  const clean = String(roomName || '').trim();
+  if (!clean) return { ok: true };
   const ss = getSS();
   const hasil = ss.getSheetByName('Hasil Pengecekan');
   const lastRow = hasil.getLastRow();
@@ -692,8 +734,8 @@ function handleAddRoom(roomName) {
     if (val === 'TOTAL HASIL CEK') break;
     if (val) rooms.push(val);
   }
-  if (rooms.indexOf(roomName) === -1) {
-    rooms.push(roomName);
+  if (rooms.map(x => x.toLowerCase()).indexOf(clean.toLowerCase()) === -1) {
+    rooms.push(clean);
     const itemCols = headers.slice(1).filter(Boolean);
     rebuildHasilPengecekanSheet(rooms, itemCols, oldData);
   }
@@ -718,26 +760,26 @@ function handleRenameRoom(oldName, newName) {
     }
   }
 
-  const roomSheet = ss.getSheetByName('Room GI');
-  if (roomSheet && roomSheet.getLastRow() >= DATA_START_ROW) {
-    const colA = roomSheet.getRange(DATA_START_ROW, 1, roomSheet.getLastRow() - DATA_START_ROW + 1, 1).getValues();
-    for (let r = 0; r < colA.length; r++) {
-      if (String(colA[r][0] || '').trim().toLowerCase() === cleanOld.toLowerCase()) {
-        roomSheet.getRange(DATA_START_ROW + r, 1).setValue(cleanNew);
+  const dkSheet = ss.getSheetByName('Data Per Kamar');
+  if (dkSheet && dkSheet.getLastRow() >= DATA_START_ROW) {
+    const headers = dkSheet.getRange(HEADER_ROW, 1, 1, dkSheet.getLastColumn()).getValues()[0].map(String);
+    const idxRoom = headers.indexOf('Ruangan') + 1;
+    if (idxRoom > 0) {
+      const col = dkSheet.getRange(DATA_START_ROW, idxRoom, dkSheet.getLastRow() - DATA_START_ROW + 1, 1).getValues();
+      for (let r = 0; r < col.length; r++) {
+        if (String(col[r][0] || '').trim().toLowerCase() === cleanOld.toLowerCase()) {
+          dkSheet.getRange(DATA_START_ROW + r, idxRoom).setValue(cleanNew);
+        }
       }
     }
   }
 
-  const invSheet = ss.getSheetByName('Inventaris Total');
-  if (invSheet && invSheet.getLastRow() >= DATA_START_ROW) {
-    const headers = invSheet.getRange(HEADER_ROW, 1, 1, invSheet.getLastColumn()).getValues()[0].map(String);
-    const idxKel = headers.indexOf('Kelompok') + 1;
-    if (idxKel > 0) {
-      const colK = invSheet.getRange(DATA_START_ROW, idxKel, invSheet.getLastRow() - DATA_START_ROW + 1, 1).getValues();
-      for (let r = 0; r < colK.length; r++) {
-        if (String(colK[r][0] || '').trim().toLowerCase() === cleanOld.toLowerCase()) {
-          invSheet.getRange(DATA_START_ROW + r, idxKel).setValue(cleanNew);
-        }
+  const ckSheet = ss.getSheetByName('Cek Kamar');
+  if (ckSheet && ckSheet.getLastRow() >= DATA_START_ROW) {
+    const col = ckSheet.getRange(DATA_START_ROW, 3, ckSheet.getLastRow() - DATA_START_ROW + 1, 1).getValues();
+    for (let r = 0; r < col.length; r++) {
+      if (String(col[r][0] || '').trim().toLowerCase() === cleanOld.toLowerCase()) {
+        ckSheet.getRange(DATA_START_ROW + r, 3).setValue(cleanNew);
       }
     }
   }
@@ -765,7 +807,6 @@ function handleDeleteRoom(roomName) {
     }
     rebuildHasilPengecekanSheet(rooms, itemCols, oldData);
   }
-
   return { ok: true };
 }
 
@@ -881,38 +922,23 @@ function updateHasilPengecekanFormulas(sheet) {
   const selisihRowIdx = totalRowIdx + 2;
   const statusRowIdx = totalRowIdx + 3;
 
-  const invSheet = getSS().getSheetByName('Inventaris Total');
+  const globalSheet = getSS().getSheetByName('Inventaris Global');
   const invMap = {};
-  if (invSheet && invSheet.getLastRow() >= DATA_START_ROW) {
-    const invLastCol = Math.max(invSheet.getLastColumn(), 3);
-    const invHeaders = invSheet.getRange(HEADER_ROW, 1, 1, invLastCol).getValues()[0].map(h => String(h || '').trim());
-    const idxInvKel = invHeaders.indexOf('Kelompok');
-    const idxInvNama = invHeaders.indexOf('Nama Barang') !== -1 ? invHeaders.indexOf('Nama Barang') : 2;
-    const idxInvTotal = invHeaders.indexOf('Total Stock');
-    const idxInvStock = invHeaders.indexOf('Stock');
-    const invRows = invSheet.getRange(DATA_START_ROW, 1, invSheet.getLastRow() - DATA_START_ROW + 1, invLastCol).getValues();
-    const latestPerGroupItem = {};
-    invRows.forEach(r => {
-      const nama = String(r[idxInvNama] || '').trim();
-      if (nama) {
-        const kel = idxInvKel >= 0 ? String(r[idxInvKel] || '__umum__').trim().toLowerCase() : '__umum__';
-        const val = idxInvTotal >= 0 ? Number(r[idxInvTotal] || 0) : (idxInvStock >= 0 ? Number(r[idxInvStock] || 0) : 0);
-        latestPerGroupItem[kel + '||' + nama.toLowerCase()] = { namaLower: nama.toLowerCase(), val: val };
-      }
-    });
-    Object.keys(latestPerGroupItem).forEach(k => {
-      const entry = latestPerGroupItem[k];
-      invMap[entry.namaLower] = (invMap[entry.namaLower] || 0) + entry.val;
+  if (globalSheet && globalSheet.getLastRow() >= DATA_START_ROW) {
+    const gRows = globalSheet.getRange(DATA_START_ROW, 1, globalSheet.getLastRow() - DATA_START_ROW + 1, 5).getValues();
+    gRows.forEach(r => {
+      const nama = String(r[0] || '').trim().toLowerCase();
+      if (nama) invMap[nama] = Number(r[4] || 0);
     });
   }
 
   for (let r = DATA_START_ROW; r < totalRowIdx; r++) {
-    const bg = (r - DATA_START_ROW) % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
+    const bg = (r - DATA_START_ROW) % 2 === 0 ? '#FFFFFF' : '#FAF8F2';
     sheet.getRange(r, 1, 1, lastCol)
       .setBackground(bg)
       .setFontColor('#0F172A')
       .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
-    sheet.getRange(r, 1).setBackground('#EBF5FB').setFontWeight('bold').setHorizontalAlignment('left');
+    sheet.getRange(r, 1).setBackground('#E8F5E9').setFontWeight('bold').setHorizontalAlignment('left');
     if (lastCol > 1) {
       sheet.getRange(r, 2, 1, lastCol - 1).setHorizontalAlignment('center').setNumberFormat('#,##0');
     }
@@ -938,24 +964,23 @@ function updateHasilPengecekanFormulas(sheet) {
       .setFormula('=' + colLetter + totalRowIdx + '-' + colLetter + invAwalRowIdx);
 
     sheet.getRange(statusRowIdx, c)
-      .setFormula('=IF(' + colLetter + selisihRowIdx + '=0,"pas",IF(' + colLetter + selisihRowIdx + '>0,"menambah","mengurang"))');
+      .setFormula('=IF(' + colLetter + selisihRowIdx + '=0,"BALANCE","TIDAK BALANCE")');
   }
 
   sheet.getRange(totalRowIdx, 1, 1, lastCol)
-    .setBackground('#1E8449').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('center');
+    .setBackground('#2E7D32').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('center');
   sheet.getRange(invAwalRowIdx, 1, 1, lastCol)
-    .setBackground('#2E86C1').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('center');
+    .setBackground('#1565C0').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('center');
   sheet.getRange(selisihRowIdx, 1, 1, lastCol)
-    .setBackground('#F4D03F').setFontColor('#0F172A').setFontWeight('bold').setHorizontalAlignment('center')
+    .setBackground('#FFF9C4').setFontColor('#0F172A').setFontWeight('bold').setHorizontalAlignment('center')
     .setNumberFormat('+#,##0;-#,##0;0');
 
   SpreadsheetApp.flush();
   for (let c = 2; c <= lastCol; c++) {
-    const st = String(sheet.getRange(statusRowIdx, c).getValue() || 'pas');
+    const st = String(sheet.getRange(statusRowIdx, c).getValue() || 'BALANCE');
     const cell = sheet.getRange(statusRowIdx, c).setFontWeight('bold').setHorizontalAlignment('center');
-    if (st === 'pas') cell.setBackground('#A9DFBF').setFontColor('#145A32');
-    else if (st === 'menambah') cell.setBackground('#AED6F1').setFontColor('#1B4F72');
-    else cell.setBackground('#F4D03F').setFontColor('#922B21');
+    if (st === 'BALANCE') cell.setBackground('#C8E6C9').setFontColor('#1B5E20');
+    else cell.setBackground('#FFCDD2').setFontColor('#B71C1C');
   }
   sheet.getRange(statusRowIdx, 1).setBackground('#E2E8F0').setFontWeight('bold').setHorizontalAlignment('center');
 }
@@ -970,59 +995,111 @@ function columnToLetter(column) {
   return letter;
 }
 
+function normalizeBersihLabel(val) {
+  const low = String(val || '').trim().toLowerCase();
+  return (low === 'belum' || low === 'tidak') ? 'Belum' : 'Ya';
+}
+
+function normalizeDilarangLabel(val) {
+  const low = String(val || '').trim().toLowerCase();
+  return low === 'ada' ? 'Ada' : 'Aman';
+}
+
 function handleSaveRoomGI(check, options) {
   const skipPostSync = Boolean(options && options.skipPostSync);
   const ss = getSS();
-  const sheet = ss.getSheetByName('Room GI');
+  const ckSheet = ss.getSheetByName('Cek Kamar');
   const hasil = ss.getSheetByName('Hasil Pengecekan');
 
   if (!skipPostSync) {
-    applyKopBanner(sheet, ROOM_GI_HEADERS.length);
-    styleTableHeaderRow(sheet, ROOM_GI_HEADERS.length);
+    applyKopBanner(ckSheet, CEK_KAMAR_HEADERS.length);
+    ckSheet.getRange(HEADER_ROW, 1, 1, CEK_KAMAR_HEADERS.length).setValues([CEK_KAMAR_HEADERS]);
+    styleTableHeaderRow(ckSheet, CEK_KAMAR_HEADERS.length);
   }
   handleAddRoom(check.kamar);
 
   const todayStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
   const checkDate = check.tanggal || check.periode || todayStr;
-  const checkPeriode = check.periode || checkDate;
   const items = check.items || [];
-  const startRow = Math.max(sheet.getLastRow() + 1, DATA_START_ROW);
-  const rows = items.map(it => [
-    check.kamar,
-    it.barang,
-    Number(it.jumlahMentah || 0),
-    Number(it.jumlahPasti || 0),
-    Number(it.baik !== undefined ? it.baik : it.jumlahPasti || 0),
-    Number(it.kurang || 0),
-    Number(it.buruk || 0),
-    check.keteranganKamar || '',
-    checkPeriode,
-    check.petugas || '',
-    check.bersih || 'Ya',
-    check.rapi || 'Ya',
-    check.dilarang || 'Tidak Ada',
-    checkDate
-  ]);
+  const bersihLabel = normalizeBersihLabel(check.bersih);
+  const rapiLabel = normalizeBersihLabel(check.rapi);
+  const dilarangLabel = normalizeDilarangLabel(check.dilarang);
+  const catatanVal = String(check.keteranganKamar || check.catatan || '').trim();
 
-  if (rows.length > 0) {
-    sheet.getRange(startRow, 1, rows.length, ROOM_GI_HEADERS.length).setValues(rows);
-    for (let i = 0; i < rows.length; i++) {
-      const r = startRow + i;
-      const zebra = r % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
-      sheet.getRange(r, 1, 1, ROOM_GI_HEADERS.length).setBackground(zebra)
-        .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
-      sheet.getRange(r, 1).setBackground('#AED6F1').setFontWeight('bold');
-      sheet.getRange(r, 3).setBackground('#FEF9E7').setHorizontalAlignment('right').setNumberFormat('#,##0');
-      sheet.getRange(r, 4).setBackground('#D4EFDF').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('#,##0');
-      sheet.getRange(r, 5).setBackground('#A9DFBF').setHorizontalAlignment('right').setNumberFormat('#,##0');
-      sheet.getRange(r, 6).setBackground('#F9E79F').setHorizontalAlignment('right').setNumberFormat('#,##0');
-      sheet.getRange(r, 7).setBackground('#F5B7B1').setHorizontalAlignment('right').setNumberFormat('#,##0');
-      sheet.getRange(r, 9).setHorizontalAlignment('center');
-      sheet.getRange(r, 14).setHorizontalAlignment('center');
-      sheet.setRowHeight(r, 26);
+  const existingLastRow = ckSheet.getLastRow();
+  const existingData = existingLastRow >= DATA_START_ROW
+    ? ckSheet.getRange(DATA_START_ROW, 1, existingLastRow - DATA_START_ROW + 1, CEK_KAMAR_HEADERS.length).getValues()
+    : [];
+
+  const rowsToAppend = [];
+  items.forEach(it => {
+    const baik = Number(it.baik || 0);
+    const kurang = Number(it.kurang || 0);
+    const buruk = Number(it.buruk || 0);
+    const totalHasil = baik + kurang + buruk;
+    const stokAwal = Number(it.jumlahMentah || 0);
+    const selisih = totalHasil - stokAwal;
+    const ket = selisih < 0 ? 'Hilang' : (selisih > 0 ? 'Bertambah' : (buruk > 0 ? 'Rusak' : 'Sama'));
+
+    const rowData = [
+      checkDate,
+      check.petugas || '',
+      check.kamar || '',
+      it.barang || '',
+      stokAwal,
+      baik,
+      kurang,
+      buruk,
+      selisih,
+      ket,
+      bersihLabel,
+      rapiLabel,
+      dilarangLabel,
+      catatanVal,
+      it.editedBy || check.editedBy || '',
+      it.editedAt || check.editedAt || '',
+      it.editReason || check.editReason || ''
+    ];
+
+    let foundIdx = -1;
+    for (let i = existingData.length - 1; i >= 0; i--) {
+      if (
+        formatSheetDateCell(existingData[i][0]) === String(checkDate) &&
+        String(existingData[i][1] || '').trim().toLowerCase() === String(check.petugas || '').trim().toLowerCase() &&
+        String(existingData[i][2] || '').trim().toLowerCase() === String(check.kamar || '').trim().toLowerCase() &&
+        String(existingData[i][3] || '').trim().toLowerCase() === String(it.barang || '').trim().toLowerCase()
+      ) {
+        foundIdx = i + DATA_START_ROW;
+        break;
+      }
     }
+    if (foundIdx >= DATA_START_ROW) {
+      ckSheet.getRange(foundIdx, 1, 1, CEK_KAMAR_HEADERS.length).setValues([rowData]);
+      formatCekKamarSheetRows(ckSheet, foundIdx, 1);
+    } else {
+      rowsToAppend.push(rowData);
+    }
+  });
+
+  if (rowsToAppend.length > 0) {
+    const startRow = Math.max(ckSheet.getLastRow() + 1, DATA_START_ROW);
+    ckSheet.getRange(startRow, 1, rowsToAppend.length, CEK_KAMAR_HEADERS.length).setValues(rowsToAppend);
+    formatCekKamarSheetRows(ckSheet, startRow, rowsToAppend.length);
   }
 
+  // Perbarui Data Per Kamar hanya untuk ruangan yang dicek (kamar lain tetap mempertahankan data terakhirnya!)
+  items.forEach(it => {
+    handleSaveInventaris({
+      kelompok: check.kamar,
+      namaBarang: it.barang,
+      inspectionDate: checkDate,
+      baik: Number(it.baik || 0),
+      kurang: Number(it.kurang || 0),
+      buruk: Number(it.buruk || 0)
+    }, [], { skipPostSync: true });
+  });
+
+  // Update matrix Hasil Pengecekan untuk kamar ini
   syncBarangListToHasilPengecekan(items.map(it => it.barang), true);
   const lastRowHasil = hasil.getLastRow();
   const lastColHasil = Math.max(hasil.getLastColumn(), 2);
@@ -1040,12 +1117,17 @@ function handleSaveRoomGI(check, options) {
       items.forEach(it => {
         const cIdx = headers.indexOf(it.barang) + 1;
         if (cIdx > 0) {
-          hasil.getRange(roomRow, cIdx).setValue(Number(it.jumlahPasti || 0));
+          const totalHasil = Number(it.baik || 0) + Number(it.kurang || 0) + Number(it.buruk || 0);
+          hasil.getRange(roomRow, cIdx).setValue(totalHasil);
         }
       });
     }
   }
+
   if (!skipPostSync) {
+    const dk = ss.getSheetByName('Data Per Kamar');
+    if (dk) formatDataPerKamarSheet(dk);
+    rebuildInventarisGlobalSheet();
     updateHasilPengecekanFormulas(hasil);
   }
 
@@ -1055,6 +1137,254 @@ function handleSaveRoomGI(check, options) {
   }
 
   return Object.assign({ ok: true }, driveResult);
+}
+
+function handleEditCekKamarRow(payload) {
+  const ss = getSS();
+  const ckSheet = ss.getSheetByName('Cek Kamar');
+  if (!ckSheet) return { ok: false, error: 'Sheet Cek Kamar tidak ditemukan' };
+
+  const tanggal = String(payload.tanggal || '').trim();
+  const namaPJ = String(payload.namaPJ || '').trim().toLowerCase();
+  const ruangan = String(payload.ruangan || '').trim();
+  const namaBarang = String(payload.namaBarang || '').trim();
+  if (!ruangan || !namaBarang) {
+    return { ok: false, error: 'Ruangan dan Nama Barang wajib ada' };
+  }
+
+  const baik = Number(payload.hasilBaik || 0);
+  const kurang = Number(payload.hasilKurang || 0);
+  const buruk = Number(payload.hasilBuruk || 0);
+  const totalHasil = baik + kurang + buruk;
+  const stokAwal = Number(payload.stokAwal || 0);
+  const selisih = totalHasil - stokAwal;
+  const ket = selisih < 0 ? 'Hilang' : (selisih > 0 ? 'Bertambah' : (buruk > 0 ? 'Rusak' : 'Sama'));
+  const bersihLabel = normalizeBersihLabel(payload.bersih);
+  const rapiLabel = normalizeBersihLabel(payload.rapi);
+  const dilarangLabel = normalizeDilarangLabel(payload.dilarang);
+  const catatanVal = String(payload.catatan || '').trim();
+  const editedBy = String(payload.editedBy || 'Admin').trim();
+  const editedAt = String(payload.editedAt || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm')).trim();
+  const editReason = String(payload.editReason || '').trim();
+
+  const lastRow = ckSheet.getLastRow();
+  let targetRow = -1;
+  if (lastRow >= DATA_START_ROW) {
+    const data = ckSheet.getRange(DATA_START_ROW, 1, lastRow - DATA_START_ROW + 1, CEK_KAMAR_HEADERS.length).getValues();
+    for (let i = data.length - 1; i >= 0; i--) {
+      const rTgl = formatSheetDateCell(data[i][0]);
+      const rPJ = String(data[i][1] || '').trim().toLowerCase();
+      const rRoom = String(data[i][2] || '').trim().toLowerCase();
+      const rBarang = String(data[i][3] || '').trim().toLowerCase();
+      const matchDate = !tanggal || rTgl === tanggal;
+      const matchPJ = !namaPJ || rPJ === namaPJ;
+      if (matchDate && matchPJ && rRoom === ruangan.toLowerCase() && rBarang === namaBarang.toLowerCase()) {
+        targetRow = i + DATA_START_ROW;
+        break;
+      }
+    }
+  }
+
+  const updatedRow = [
+    tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd'),
+    payload.namaPJ || '',
+    ruangan,
+    namaBarang,
+    stokAwal,
+    baik,
+    kurang,
+    buruk,
+    selisih,
+    ket,
+    bersihLabel,
+    rapiLabel,
+    dilarangLabel,
+    catatanVal,
+    editedBy,
+    editedAt,
+    editReason
+  ];
+
+  if (targetRow >= DATA_START_ROW) {
+    ckSheet.getRange(targetRow, 1, 1, CEK_KAMAR_HEADERS.length).setValues([updatedRow]);
+    formatCekKamarSheetRows(ckSheet, targetRow, 1);
+  } else {
+    const newRow = Math.max(ckSheet.getLastRow() + 1, DATA_START_ROW);
+    ckSheet.getRange(newRow, 1, 1, CEK_KAMAR_HEADERS.length).setValues([updatedRow]);
+    formatCekKamarSheetRows(ckSheet, newRow, 1);
+  }
+
+  handleSaveInventaris({
+    kelompok: ruangan,
+    namaBarang: namaBarang,
+    inspectionDate: tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd'),
+    baik: baik,
+    kurang: kurang,
+    buruk: buruk
+  }, [], { skipPostSync: true });
+
+  const hasil = ss.getSheetByName('Hasil Pengecekan');
+  if (hasil) {
+    const lastRowHasil = hasil.getLastRow();
+    const lastColHasil = Math.max(hasil.getLastColumn(), 2);
+    if (lastRowHasil >= DATA_START_ROW) {
+      const headers = hasil.getRange(HEADER_ROW, 1, 1, lastColHasil).getValues()[0];
+      const colA = hasil.getRange(DATA_START_ROW, 1, lastRowHasil - DATA_START_ROW + 1, 1).getValues();
+      let roomRow = -1;
+      for (let r = 0; r < colA.length; r++) {
+        if (String(colA[r][0]).toLowerCase() === ruangan.toLowerCase()) {
+          roomRow = r + DATA_START_ROW;
+          break;
+        }
+      }
+      if (roomRow !== -1) {
+        const cIdx = headers.indexOf(namaBarang) + 1;
+        if (cIdx > 0) hasil.getRange(roomRow, cIdx).setValue(totalHasil);
+      }
+    }
+    updateHasilPengecekanFormulas(hasil);
+  }
+
+  const dk = ss.getSheetByName('Data Per Kamar');
+  if (dk) formatDataPerKamarSheet(dk);
+  rebuildInventarisGlobalSheet();
+
+  return { ok: true, editedBy: editedBy, editedAt: editedAt };
+}
+
+function formatCekKamarSheet(sheet) {
+  const lastRow = sheet.getLastRow();
+  applyKopBanner(sheet, CEK_KAMAR_HEADERS.length);
+  sheet.getRange(HEADER_ROW, 1, 1, CEK_KAMAR_HEADERS.length).setValues([CEK_KAMAR_HEADERS]);
+  styleTableHeaderRow(sheet, CEK_KAMAR_HEADERS.length);
+  if (lastRow >= DATA_START_ROW) {
+    formatCekKamarSheetRows(sheet, DATA_START_ROW, lastRow - DATA_START_ROW + 1);
+  }
+}
+
+function formatCekKamarSheetRows(sheet, startRow, count) {
+  const vals = sheet.getRange(startRow, 1, count, CEK_KAMAR_HEADERS.length).getValues();
+  for (let i = 0; i < vals.length; i++) {
+    const r = startRow + i;
+    const zebra = r % 2 === 0 ? '#FFFFFF' : '#FAF8F2';
+    sheet.getRange(r, 1, 1, CEK_KAMAR_HEADERS.length)
+      .setBackground(zebra)
+      .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+    sheet.getRange(r, 1).setHorizontalAlignment('center');
+    sheet.getRange(r, 3).setBackground('#E8F5E9').setFontWeight('bold');
+    sheet.getRange(r, 5, 1, 5).setHorizontalAlignment('right').setNumberFormat('#,##0');
+    sheet.getRange(r, 6).setBackground('#C8E6C9');
+    sheet.getRange(r, 7).setBackground('#FFF9C4');
+    sheet.getRange(r, 8).setBackground('#FFCDD2');
+
+    const ket = String(vals[i][9] || 'Sama');
+    const ketCell = sheet.getRange(r, 10).setFontWeight('bold').setHorizontalAlignment('center');
+    if (ket === 'Sama') ketCell.setBackground('#C8E6C9').setFontColor('#1B5E20');
+    else if (ket === 'Bertambah') ketCell.setBackground('#BBDEFB').setFontColor('#0D47A1');
+    else if (ket === 'Rusak') ketCell.setBackground('#FFF9C4').setFontColor('#F57F17');
+    else ketCell.setBackground('#FFCDD2').setFontColor('#B71C1C');
+
+    // Kolom Kamar Bersih?, Rapi?, Barang Dilarang?
+    const bersihCell = sheet.getRange(r, 11).setHorizontalAlignment('center').setFontWeight('bold');
+    if (String(vals[i][10]) === 'Belum') bersihCell.setBackground('#FFF9C4').setFontColor('#E65100');
+    else bersihCell.setBackground('#E8F5E9').setFontColor('#1B5E20');
+
+    const rapiCell = sheet.getRange(r, 12).setHorizontalAlignment('center').setFontWeight('bold');
+    if (String(vals[i][11]) === 'Belum') rapiCell.setBackground('#FFF9C4').setFontColor('#E65100');
+    else rapiCell.setBackground('#E8F5E9').setFontColor('#1B5E20');
+
+    const dilarangCell = sheet.getRange(r, 13).setHorizontalAlignment('center').setFontWeight('bold');
+    if (String(vals[i][12]) === 'Ada') dilarangCell.setBackground('#FFCDD2').setFontColor('#B71C1C');
+    else dilarangCell.setBackground('#E8F5E9').setFontColor('#1B5E20');
+
+    if (String(vals[i][14] || '').trim()) {
+      sheet.getRange(r, 15, 1, 3).setBackground('#E0F2FE');
+    }
+
+    sheet.setRowHeight(r, 26);
+  }
+}
+
+function handleImportDataBatch(payload) {
+  const customCols = payload.customColumns || [];
+  const ss = getSS();
+  let count = 0;
+  let hasInv = false;
+  let hasRoom = false;
+  let hasOpname = false;
+  const touchedItemNames = [];
+
+  if (Array.isArray(payload.rooms)) {
+    for (let i = 0; i < payload.rooms.length; i++) {
+      const rm = String(payload.rooms[i] || '').trim();
+      if (rm) {
+        handleAddRoom(rm);
+        count++;
+      }
+    }
+  }
+  if (Array.isArray(payload.inventaris)) {
+    for (let i = 0; i < payload.inventaris.length; i++) {
+      const invItem = payload.inventaris[i];
+      handleSaveInventaris(invItem, customCols, { skipPostSync: true });
+      if (invItem && invItem.namaBarang) touchedItemNames.push(invItem.namaBarang);
+      if (invItem && (invItem.kelompok || invItem.ruangan)) {
+        handleAddRoom(invItem.kelompok || invItem.ruangan);
+      }
+      hasInv = true;
+      count++;
+    }
+  }
+  if (Array.isArray(payload.roomChecks)) {
+    for (let i = 0; i < payload.roomChecks.length; i++) {
+      const chk = payload.roomChecks[i];
+      handleSaveRoomGI(chk, { skipPostSync: true });
+      if (chk && Array.isArray(chk.items)) {
+        for (let j = 0; j < chk.items.length; j++) {
+          if (chk.items[j] && chk.items[j].barang) touchedItemNames.push(chk.items[j].barang);
+        }
+      }
+      hasRoom = true;
+      count++;
+    }
+  }
+  if (Array.isArray(payload.pengajuan)) {
+    for (let i = 0; i < payload.pengajuan.length; i++) {
+      handleSavePengajuan(payload.pengajuan[i], customCols);
+      count++;
+    }
+  }
+  if (Array.isArray(payload.opnameEntries)) {
+    for (let i = 0; i < payload.opnameEntries.length; i++) {
+      handleSaveOpname(payload.opnameEntries[i], { skipRingkasanStyle: true });
+      hasOpname = true;
+      count++;
+    }
+  }
+
+  if (hasInv || hasRoom) {
+    const dk = ss.getSheetByName('Data Per Kamar');
+    if (dk) formatDataPerKamarSheet(dk);
+    rebuildInventarisGlobalSheet();
+  }
+  if (touchedItemNames.length > 0) {
+    syncBarangListToHasilPengecekan(touchedItemNames, true);
+  }
+  if (hasInv || hasRoom) {
+    const hasil = ss.getSheetByName('Hasil Pengecekan');
+    if (hasil) updateHasilPengecekanFormulas(hasil);
+  }
+  if (hasOpname) {
+    const ringkasan = ss.getSheetByName('Ringkasan Opname');
+    if (ringkasan) styleRingkasanOpname(ringkasan);
+  }
+
+  let driveResult = {};
+  if (hasRoom && payload.saveToDrive === true) {
+    driveResult = saveRoomGICheckReportToDrive(payload.roomChecks, payload.skippedRooms || []);
+  }
+
+  return Object.assign({ ok: true, importedCount: count }, driveResult);
 }
 
 function escapeHtmlSafe(val) {
@@ -1068,7 +1398,7 @@ function escapeHtmlSafe(val) {
 
 function getOrCreateRoomGIFolder() {
   const parentFolder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
-  const folderName = 'Laporan Cek Kamar (Room GI)';
+  const folderName = 'Laporan Cek Kamar (NAI)';
   const folders = parentFolder.getFoldersByName(folderName);
   if (folders.hasNext()) return folders.next();
   return parentFolder.createFolder(folderName);
@@ -1091,45 +1421,44 @@ function saveRoomGICheckReportToDrive(checks, skippedRooms) {
     const roomBlocksHtml = list.map(function(chk) {
       const items = Array.isArray(chk.items) ? chk.items : [];
       const rowsHtml = items.map(function(it, idx) {
-        const baik = Number(it.baik !== undefined ? it.baik : it.jumlahPasti || 0);
-        const sedang = Number(it.kurang || 0);
+        const baik = Number(it.baik || 0);
+        const kurang = Number(it.kurang || 0);
         const buruk = Number(it.buruk || 0);
-        const total = baik + sedang + buruk;
-        const prev = Number(it.jumlahMentah || 0);
+        const total = baik + kurang + buruk;
+        const stokAwal = Number(it.jumlahMentah || 0);
+        const selisih = total - stokAwal;
         return '<tr>' +
           '<td style="text-align:center;">' + (idx + 1) + '</td>' +
           '<td style="font-weight:bold;">' + escapeHtmlSafe(it.barang) + '</td>' +
-          '<td style="text-align:right;">' + baik + '</td>' +
-          '<td style="text-align:right;">' + sedang + '</td>' +
-          '<td style="text-align:right;">' + buruk + '</td>' +
-          '<td style="text-align:right;font-weight:bold;background:#F3E8FF;">' + total + '</td>' +
-          '<td style="text-align:right;color:#475569;">' + prev + '</td>' +
+          '<td style="text-align:right;">' + stokAwal + '</td>' +
+          '<td style="text-align:right;background:#E8F5E9;">' + baik + '</td>' +
+          '<td style="text-align:right;background:#FFFDE7;">' + kurang + '</td>' +
+          '<td style="text-align:right;background:#FFEBEE;">' + buruk + '</td>' +
+          '<td style="text-align:right;font-weight:bold;background:#C8E6C9;">' + total + '</td>' +
+          '<td style="text-align:right;font-weight:bold;">' + (selisih > 0 ? '+' + selisih : selisih) + '</td>' +
         '</tr>';
       }).join('');
 
       return '<div style="margin-top:16px;page-break-inside:avoid;">' +
-        '<div style="background:#661278;color:#FFFFFF;padding:8px 12px;font-weight:bold;font-size:13px;border-radius:6px 6px 0 0;">' +
+        '<div style="background:#2E7D32;color:#FFFFFF;padding:8px 12px;font-weight:bold;font-size:13px;border-radius:6px 6px 0 0;">' +
           escapeHtmlSafe(chk.kamar) +
-          ' <span style="font-weight:normal;font-size:11px;">(Bersih: ' + escapeHtmlSafe(chk.bersih || 'Ya') +
-          ' | Rapi: ' + escapeHtmlSafe(chk.rapi || 'Ya') +
-          ' | Barang Dilarang: ' + escapeHtmlSafe(chk.dilarang || 'Tidak Ada') + ')</span>' +
+          ' <span style="font-weight:normal;font-size:11px;">(PJ: ' + escapeHtmlSafe(chk.petugas || '-') +
+          ' | Jam: ' + escapeHtmlSafe(chk.jamCek || '-') + ')</span>' +
         '</div>' +
-        (chk.keteranganKamar
-          ? '<div style="background:#F8FAFC;border:1px solid #CBD5E1;border-top:none;padding:6px 12px;font-size:11px;color:#334155;">Catatan: ' + escapeHtmlSafe(chk.keteranganKamar) + '</div>'
-          : '') +
         '<table style="width:100%;border-collapse:collapse;font-size:11px;" border="1" cellpadding="5" cellspacing="0">' +
           '<thead>' +
-            '<tr style="background:#E2E8F0;color:#0F172A;">' +
+            '<tr style="background:#E8F5E9;color:#1B5E20;">' +
               '<th style="width:32px;">No</th>' +
-              '<th style="text-align:left;">Nama Aset</th>' +
+              '<th style="text-align:left;">Nama Barang</th>' +
+              '<th style="width:60px;">Stok Awal</th>' +
               '<th style="width:55px;">Baik</th>' +
-              '<th style="width:55px;">Sedang</th>' +
-              '<th style="width:55px;">Buruk</th>' +
-              '<th style="width:65px;">Total</th>' +
-              '<th style="width:75px;">Sebelumnya</th>' +
+              '<th style="width:70px;">Kurang Baik</th>' +
+              '<th style="width:80px;">Perlu Diganti</th>' +
+              '<th style="width:55px;">Total</th>' +
+              '<th style="width:55px;">Selisih</th>' +
             '</tr>' +
           '</thead>' +
-          '<tbody>' + (rowsHtml || '<tr><td colspan="7" style="text-align:center;">Tidak ada data barang</td></tr>') + '</tbody>' +
+          '<tbody>' + (rowsHtml || '<tr><td colspan="8" style="text-align:center;">Tidak ada data barang</td></tr>') + '</tbody>' +
         '</table>' +
       '</div>';
     }).join('');
@@ -1138,15 +1467,18 @@ function saveRoomGICheckReportToDrive(checks, skippedRooms) {
       'body{font-family:Arial,sans-serif;color:#0F172A;margin:20px;font-size:12px;}' +
       'table,th,td{border:1px solid #CBD5E1;}' +
       '</style></head><body>' +
-      '<div style="border-bottom:3px solid #661278;padding-bottom:10px;margin-bottom:12px;">' +
-        '<div style="font-size:16px;font-weight:bold;color:#661278;">YAYASAN NAWASENA ARSA INDONESIA</div>' +
-        '<div style="font-size:13px;font-weight:bold;color:#1E293B;margin-top:2px;">LAPORAN HASIL CEK KAMAR HARIAN (ROOM GI)</div>' +
-        '<div style="font-size:11px;color:#475569;margin-top:4px;">' +
-          'Tanggal Cek: <b>' + escapeHtmlSafe(tgl) + '</b> &nbsp;|&nbsp; ' +
-          'Nama Petugas: <b>' + escapeHtmlSafe(petugas) + '</b> &nbsp;|&nbsp; ' +
-          'Kamar Dicek: <b>' + list.length + '</b>' +
-          (skippedList.length > 0 ? ' &nbsp;|&nbsp; Dilewati: <b>' + escapeHtmlSafe(skippedList.join(', ')) + '</b>' : '') +
-          ' &nbsp;|&nbsp; Disimpan: ' + escapeHtmlSafe(nowFormatted) + ' WIB' +
+      '<div style="border-bottom:3px solid #2E7D32;padding-bottom:10px;margin-bottom:12px;display:flex;align-items:center;gap:12px;">' +
+        '<div style="width:46px;height:46px;border-radius:10px;background:#2E7D32;color:#FFFFFF;font-weight:bold;font-size:14px;display:inline-flex;align-items:center;justify-content:center;text-align:center;line-height:46px;">NAI</div>' +
+        '<div>' +
+          '<div style="font-size:16px;font-weight:bold;color:#1B5E20;">YAYASAN NAWASENA ARSA INDONESIA</div>' +
+          '<div style="font-size:13px;font-weight:bold;color:#2E7D32;margin-top:2px;">LAPORAN HASIL CEK INVENTARIS PER KAMAR</div>' +
+          '<div style="font-size:11px;color:#475569;margin-top:4px;">' +
+            'Tanggal Cek: <b>' + escapeHtmlSafe(tgl) + '</b> &nbsp;|&nbsp; ' +
+            'Nama PJ: <b>' + escapeHtmlSafe(petugas) + '</b> &nbsp;|&nbsp; ' +
+            'Kamar Dicek: <b>' + list.length + '</b>' +
+            (skippedList.length > 0 ? ' &nbsp;|&nbsp; Belum Dicek: <b>' + escapeHtmlSafe(skippedList.join(', ')) + '</b>' : '') +
+            ' &nbsp;|&nbsp; Disimpan: ' + escapeHtmlSafe(nowFormatted) + ' WIB' +
+          '</div>' +
         '</div>' +
       '</div>' +
       roomBlocksHtml +
@@ -1172,18 +1504,19 @@ function saveRoomGICheckReportToDrive(checks, skippedRooms) {
 }
 
 // ============================================================================
-// MENU 4: PENGAJUAN & URUTAN FOTO DRIVE: 01_Barang, 02_Shopee, 03_Nota
+// PENGAJUAN & OPNAME
 // ============================================================================
 
-function getOrCreatePengajuanSubfolder(namaBarang, tanggal) {
-  const parentFolder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
-  const safeName = (tanggal || 'Pengajuan') + ' - ' + String(namaBarang || 'Barang').replace(/[\\\\/:*?"<>|]/g, '_');
-  const folders = parentFolder.getFoldersByName(safeName);
-  if (folders.hasNext()) return folders.next();
-  return parentFolder.createFolder(safeName);
+function cleanDriveToken(val, fallback) {
+  const parts = String(val || '')
+    .trim()
+    .split(/\s+/)
+    .map(function(w) { return w.replace(/[^a-zA-Z0-9-]/g, ''); })
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join('') : (fallback || 'Item');
 }
 
-function uploadOrderedPhotoToDrive(dataUrl, orderedPrefix, namaBarang, tanggal) {
+function uploadOrderedPhotoToDrive(dataUrl, orderedPrefix, namaBarang, tanggal, _ruangan, namaPengaju) {
   if (!dataUrl) return '';
   if (String(dataUrl).indexOf('http://') === 0 || String(dataUrl).indexOf('https://') === 0) {
     return dataUrl;
@@ -1198,11 +1531,19 @@ function uploadOrderedPhotoToDrive(dataUrl, orderedPrefix, namaBarang, tanggal) 
   }
   if (!base64Body) return '';
   const bytes = Utilities.base64Decode(base64Body);
+  const cleanUser = cleanDriveToken(namaPengaju, 'Petugas');
+  const cleanItem = cleanDriveToken(namaBarang, 'Barang');
+  const tglPart = String(tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd')).trim();
 
-  const cleanItem = String(namaBarang || 'Barang').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const fileName = orderedPrefix + '_' + cleanItem + '_' + (tanggal || Date.now()) + '.jpg';
+  let suffix = '';
+  if (orderedPrefix === '02_HARGA_ONLINE' || orderedPrefix === 'ONLINE') {
+    suffix = '_ONLINE';
+  } else if (orderedPrefix === '03_NOTA' || orderedPrefix === 'NOTA') {
+    suffix = '_NOTA';
+  }
 
-  const targetFolder = getOrCreatePengajuanSubfolder(namaBarang, tanggal);
+  const fileName = tglPart + '_' + cleanUser + '_' + cleanItem + suffix + '.jpg';
+  const targetFolder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
   const blob = Utilities.newBlob(bytes, mimeType, fileName);
   const file = targetFolder.createFile(blob);
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
@@ -1211,9 +1552,11 @@ function uploadOrderedPhotoToDrive(dataUrl, orderedPrefix, namaBarang, tanggal) 
 
 function handleSavePengajuan(item, customColumns) {
   const ss = getSS();
-  const sheet = ss.getSheetByName('List Pengajuan');
+  let sheet = ss.getSheetByName('Pengajuan Barang');
+  if (!sheet) sheet = ss.insertSheet('Pengajuan Barang');
+  ensureKopAndHeaders(sheet, BASE_PENGAJUAN_HEADERS);
 
-  let headers = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getValues()[0];
+  let headers = sheet.getRange(HEADER_ROW, 1, 1, Math.max(sheet.getLastColumn(), BASE_PENGAJUAN_HEADERS.length)).getValues()[0].map(String);
   (customColumns || []).forEach(c => {
     if (c.target === 'pengajuan' && headers.indexOf(c.label) === -1) {
       sheet.getRange(HEADER_ROW, headers.length + 1).setValue(c.label);
@@ -1223,95 +1566,145 @@ function handleSavePengajuan(item, customColumns) {
   applyKopBanner(sheet, headers.length);
   styleTableHeaderRow(sheet, headers.length);
 
-  const tgl = item.tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
-  const url01Barang = uploadOrderedPhotoToDrive(item.fotoBarangBase64 || item.fotoBarang, '01_BARANG', item.namaBarang, tgl);
-  const url02Shopee = uploadOrderedPhotoToDrive(item.fotoShopeeBase64 || item.fotoShopee, '02_SHOPEE', item.namaBarang, tgl);
-  const url03Nota = uploadOrderedPhotoToDrive(item.fotoNotaBase64 || item.fotoNota, '03_NOTA', item.namaBarang, tgl);
-  const jumlahHarga = Number(item.jumlah || 0) * Number(item.estimasiHarga || 0);
+  const tgl = item.tanggalPengajuan || item.tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
+  const namaPetugas = String(item.namaPetugas || item.namaPengaju || '').trim();
+  const namaBarang = String(item.namaBarang || '').trim();
+  const url01Barang = uploadOrderedPhotoToDrive(item.fotoBarangBase64 || item.fotoBarang, '01_BARANG', namaBarang, tgl, '', namaPetugas);
+  const url02Shopee = uploadOrderedPhotoToDrive(item.fotoShopeeBase64 || item.fotoShopee, 'ONLINE', namaBarang, tgl, '', namaPetugas);
+  const url03Nota = uploadOrderedPhotoToDrive(item.fotoNotaBase64 || item.fotoNota, 'NOTA', namaBarang, tgl, '', namaPetugas);
+
+  if (url03Nota && headers.indexOf('Link Foto Nota') === -1 && headers.indexOf('03_Foto_Nota') === -1) {
+    sheet.getRange(HEADER_ROW, headers.length + 1).setValue('Link Foto Nota');
+    headers.push('Link Foto Nota');
+    applyKopBanner(sheet, headers.length);
+    styleTableHeaderRow(sheet, headers.length);
+  }
+
+  const jumlah = Number(item.jumlah || 0);
+  const estimasiHarga = Number(item.estimasiHarga || 0);
+  const jumlahHarga = jumlah * estimasiHarga;
+  const statusVal = item.status || 'Menunggu';
 
   const rowValues = headers.map(h => {
     switch (h) {
+      case 'Tanggal Pengajuan':
       case 'Tanggal': return tgl;
-      case 'Nama Barang': return item.namaBarang || '';
-      case 'Jumlah': return Number(item.jumlah || 0);
-      case 'Estimasi Harga': return Number(item.estimasiHarga || 0);
+      case 'Nama Petugas':
+      case 'Nama Pengaju': return namaPetugas;
+      case 'Nama Barang': return namaBarang;
+      case 'Jumlah': return jumlah;
+      case 'Estimasi Harga': return estimasiHarga;
       case 'Jumlah Harga': return jumlahHarga;
-      case 'Description': return item.description || '';
+      case 'Link Foto Barang':
       case '01_Foto_Barang': return url01Barang;
+      case 'Link Foto Barang di Toko Online':
+      case '02_Harga_Online':
       case '02_Foto_Shopee': return url02Shopee;
+      case 'Status': return statusVal;
+      case 'Link Foto Nota':
       case '03_Foto_Nota': return url03Nota;
-      case 'Status': return item.status || 'PENGAJUAN';
-      default:
+      default: {
         const matched = (customColumns || []).find(c => c.label === h);
         return matched && item.customValues ? (item.customValues[matched.id] || '') : '';
+      }
     }
   });
 
+  // Selalu tambahkan baris baru (tidak menimpa pengajuan sebelumnya)
   const newRow = Math.max(sheet.getLastRow() + 1, DATA_START_ROW);
   sheet.getRange(newRow, 1, 1, headers.length).setValues([rowValues]);
-  formatPengajuanRow(sheet, newRow, headers, item.status || 'PENGAJUAN');
+  formatPengajuanRow(sheet, newRow, headers, statusVal);
 
-  return {
-    ok: true,
-    fotoBarangUrl: url01Barang,
-    fotoShopeeUrl: url02Shopee,
-    fotoNotaUrl: url03Nota
-  };
+  return { ok: true, fotoBarangUrl: url01Barang, fotoShopeeUrl: url02Shopee, fotoNotaUrl: url03Nota };
 }
 
-function handleUploadNota(namaBarang, tanggal, fotoNota, status) {
-  const ss = getSS();
-  const sheet = ss.getSheetByName('List Pengajuan');
-  const lastRow = sheet.getLastRow();
-  if (lastRow < DATA_START_ROW) return { ok: false, error: 'Data pengajuan kosong' };
+function getActivePengajuanSheetForLookup(ss) {
+  const main = ss.getSheetByName('Pengajuan Barang');
+  if (main && main.getLastRow() >= DATA_START_ROW) return main;
+  const legacy = ss.getSheetByName('List Pengajuan');
+  if (legacy && legacy.getLastRow() >= DATA_START_ROW) return legacy;
+  return main || legacy;
+}
 
-  const headers = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getValues()[0];
-  const idxNama = headers.indexOf('Nama Barang') + 1;
-  const idxNota = headers.indexOf('03_Foto_Nota') + 1;
+function findPengajuanRowIndex(sheet, headers, namaBarang, tanggal, namaPetugas) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < DATA_START_ROW) return -1;
+  const idxNama = headers.indexOf('Nama Barang');
+  if (idxNama === -1) return -1;
+  const idxTgl = headers.indexOf('Tanggal Pengajuan') !== -1 ? headers.indexOf('Tanggal Pengajuan') : headers.indexOf('Tanggal');
+  const idxPetugas = headers.indexOf('Nama Petugas') !== -1 ? headers.indexOf('Nama Petugas') : headers.indexOf('Nama Pengaju');
+
+  const data = sheet.getRange(DATA_START_ROW, 1, lastRow - DATA_START_ROW + 1, headers.length).getValues();
+  const targetNama = String(namaBarang || '').trim().toLowerCase();
+  const targetTgl = String(tanggal || '').trim();
+  const targetPetugas = String(namaPetugas || '').trim().toLowerCase();
+
+  for (let i = data.length - 1; i >= 0; i--) {
+    const rNama = String(data[i][idxNama] || '').trim().toLowerCase();
+    if (rNama !== targetNama) continue;
+    const rTgl = idxTgl >= 0 ? formatSheetDateCell(data[i][idxTgl]) : '';
+    const rPetugas = idxPetugas >= 0 ? String(data[i][idxPetugas] || '').trim().toLowerCase() : '';
+    if ((!targetTgl || rTgl === targetTgl) && (!targetPetugas || rPetugas === targetPetugas)) {
+      return i + DATA_START_ROW;
+    }
+  }
+  for (let i = data.length - 1; i >= 0; i--) {
+    if (String(data[i][idxNama] || '').trim().toLowerCase() === targetNama) {
+      return i + DATA_START_ROW;
+    }
+  }
+  return -1;
+}
+
+function handleUploadNota(namaBarang, tanggal, fotoNota, status, namaPetugas) {
+  const ss = getSS();
+  const sheet = getActivePengajuanSheetForLookup(ss);
+  if (!sheet || sheet.getLastRow() < DATA_START_ROW) return { ok: false, error: 'Data pengajuan kosong' };
+
+  const headers = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+  let idxNota = headers.indexOf('Link Foto Nota');
+  if (idxNota === -1) idxNota = headers.indexOf('03_Foto_Nota');
+  if (idxNota === -1) {
+    sheet.getRange(HEADER_ROW, headers.length + 1).setValue('Link Foto Nota');
+    headers.push('Link Foto Nota');
+    idxNota = headers.length - 1;
+    applyKopBanner(sheet, headers.length);
+    styleTableHeaderRow(sheet, headers.length);
+  }
   const idxStatus = headers.indexOf('Status') + 1;
 
   const tgl = tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
-  const url03Nota = uploadOrderedPhotoToDrive(fotoNota, '03_NOTA', namaBarang, tgl);
+  const url03Nota = uploadOrderedPhotoToDrive(fotoNota, 'NOTA', namaBarang, tgl, '', namaPetugas || '');
 
-  const data = sheet.getRange(DATA_START_ROW, idxNama, lastRow - DATA_START_ROW + 1, 1).getValues();
-  for (let i = data.length - 1; i >= 0; i--) {
-    if (String(data[i][0]).toLowerCase() === String(namaBarang).toLowerCase()) {
-      const r = i + DATA_START_ROW;
-      if (idxNota > 0) sheet.getRange(r, idxNota).setValue(url03Nota);
-      if (idxStatus > 0 && status) sheet.getRange(r, idxStatus).setValue(status);
-      formatPengajuanRow(sheet, r, headers, status || 'SELESAI');
-      break;
-    }
+  const rowIdx = findPengajuanRowIndex(sheet, headers, namaBarang, tanggal, namaPetugas);
+  if (rowIdx >= DATA_START_ROW) {
+    sheet.getRange(rowIdx, idxNota + 1).setValue(url03Nota);
+    if (idxStatus > 0 && status) sheet.getRange(rowIdx, idxStatus).setValue(status);
+    formatPengajuanRow(sheet, rowIdx, headers, status || 'Sudah Dibeli');
   }
   return { ok: true, fotoNotaUrl: url03Nota };
 }
 
-function handleUpdatePengajuanStatus(namaBarang, tanggal, status) {
+function handleUpdatePengajuanStatus(namaBarang, tanggal, status, namaPetugas) {
   const ss = getSS();
-  const sheet = ss.getSheetByName('List Pengajuan');
-  const lastRow = sheet.getLastRow();
-  if (lastRow < DATA_START_ROW) return { ok: false, error: 'Data kosong' };
-  const headers = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getValues()[0];
-  const idxNama = headers.indexOf('Nama Barang') + 1;
+  const sheet = getActivePengajuanSheetForLookup(ss);
+  if (!sheet || sheet.getLastRow() < DATA_START_ROW) return { ok: false, error: 'Data kosong' };
+  const headers = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
   const idxStatus = headers.indexOf('Status') + 1;
-  const data = sheet.getRange(DATA_START_ROW, idxNama, lastRow - DATA_START_ROW + 1, 1).getValues();
-  for (let i = data.length - 1; i >= 0; i--) {
-    if (String(data[i][0]).toLowerCase() === String(namaBarang).toLowerCase()) {
-      const r = i + DATA_START_ROW;
-      sheet.getRange(r, idxStatus).setValue(status);
-      formatPengajuanRow(sheet, r, headers, status);
-      break;
-    }
+  const rowIdx = findPengajuanRowIndex(sheet, headers, namaBarang, tanggal, namaPetugas);
+  if (rowIdx >= DATA_START_ROW && idxStatus > 0) {
+    sheet.getRange(rowIdx, idxStatus).setValue(status);
+    formatPengajuanRow(sheet, rowIdx, headers, status);
   }
   return { ok: true };
 }
 
 function formatPengajuanRow(sheet, rowNum, headers, status) {
-  const zebra = rowNum % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
+  const zebra = rowNum % 2 === 0 ? '#FFFFFF' : '#FAF8F2';
   sheet.getRange(rowNum, 1, 1, headers.length).setBackground(zebra)
     .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
 
-  const idxTgl = headers.indexOf('Tanggal') + 1;
+  const idxTgl = (headers.indexOf('Tanggal Pengajuan') !== -1 ? headers.indexOf('Tanggal Pengajuan') : headers.indexOf('Tanggal')) + 1;
   const idxNama = headers.indexOf('Nama Barang') + 1;
   const idxJumlah = headers.indexOf('Jumlah') + 1;
   const idxHarga = headers.indexOf('Estimasi Harga') + 1;
@@ -1319,39 +1712,25 @@ function formatPengajuanRow(sheet, rowNum, headers, status) {
   const idxStatus = headers.indexOf('Status') + 1;
 
   if (idxTgl > 0) sheet.getRange(rowNum, idxTgl).setHorizontalAlignment('center');
-  if (idxNama > 0) sheet.getRange(rowNum, idxNama).setBackground('#AED6F1').setFontWeight('bold');
-  if (idxJumlah > 0) sheet.getRange(rowNum, idxJumlah).setBackground('#FEF9E7').setHorizontalAlignment('right').setNumberFormat('#,##0');
+  if (idxNama > 0) sheet.getRange(rowNum, idxNama).setBackground('#E8F5E9').setFontWeight('bold');
+  if (idxJumlah > 0) sheet.getRange(rowNum, idxJumlah).setHorizontalAlignment('right').setNumberFormat('#,##0');
   if (idxHarga > 0) sheet.getRange(rowNum, idxHarga).setHorizontalAlignment('right').setNumberFormat('"Rp "#,##0');
-  if (idxTotal > 0) sheet.getRange(rowNum, idxTotal).setBackground('#A9DFBF').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('"Rp "#,##0');
+  if (idxTotal > 0) sheet.getRange(rowNum, idxTotal).setBackground('#C8E6C9').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('"Rp "#,##0');
   if (idxStatus > 0) {
-    const bg = status === 'SELESAI' ? '#A9DFBF' : (status === 'ACC' ? '#AED6F1' : '#FAD7A0');
+    const low = String(status || '').toUpperCase();
+    const bg = (low === 'SELESAI' || low === 'SUDAH DIBELI') ? '#C8E6C9'
+      : (low === 'DITOLAK' ? '#FFCDD2'
+      : ((low === 'ACC' || low === 'DISETUJUI') ? '#BBDEFB' : '#FFF9C4'));
     sheet.getRange(rowNum, idxStatus).setBackground(bg).setFontWeight('bold').setHorizontalAlignment('center');
   }
   sheet.setRowHeight(rowNum, 28);
 }
 
-// ============================================================================
-// MENU 5: STOK OPNAME HARIAN (RESIDENT & RUMAH TANGGA)
-// ============================================================================
-
 function initDefaultRingkasanOpname(sheet) {
-  const headers = ['Kategori', 'Nama Barang', 'Stok Akhir', 'Tanggal Update'];
+  const headers = ['Kategori', 'Nama Barang', 'Sisa Stock Terakhir', 'Tanggal Update'];
   applyKopBanner(sheet, headers.length);
   sheet.getRange(HEADER_ROW, 1, 1, 4).setValues([headers]);
   styleTableHeaderRow(sheet, 4);
-  const defaults = [
-    ['RESIDENT', 'Sabun Mandi', 0, '-'],
-    ['RESIDENT', 'Shampoo', 0, '-'],
-    ['RESIDENT', 'Sikat Gigi', 0, '-'],
-    ['RUMAH TANGGA', 'Sabun Cuci Baju', 0, '-'],
-    ['RUMAH TANGGA', 'Sabun Cuci Piring', 0, '-'],
-    ['RUMAH TANGGA', 'Wipol', 0, '-'],
-    ['RUMAH TANGGA', 'Sabun Tangan', 0, '-'],
-    ['RUMAH TANGGA', 'Pasta Gigi', 0, '-'],
-    ['RUMAH TANGGA', 'Antiseptik', 0, '-']
-  ];
-  sheet.getRange(DATA_START_ROW, 1, defaults.length, 4).setValues(defaults);
-  styleRingkasanOpname(sheet);
 }
 
 function styleRingkasanOpname(sheet) {
@@ -1363,9 +1742,9 @@ function styleRingkasanOpname(sheet) {
     const kat = String(sheet.getRange(r, 1).getValue() || '');
     const sisa = Number(sheet.getRange(r, 3).getValue() || 0);
     sheet.getRange(r, 1, 1, 4).setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
-    sheet.getRange(r, 1).setBackground(kat === 'RESIDENT' ? '#D2B4DE' : '#FAD7A0').setFontWeight('bold').setHorizontalAlignment('center');
-    sheet.getRange(r, 2).setBackground('#EBF5FB').setFontWeight('bold');
-    sheet.getRange(r, 3).setBackground(sisa <= 0 ? '#FADBD8' : '#1E8449').setFontColor(sisa <= 0 ? '#922B21' : '#FFFFFF').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    sheet.getRange(r, 1).setBackground(kat === 'RESIDENT' ? '#E8F5E9' : '#FFF9C4').setFontWeight('bold').setHorizontalAlignment('center');
+    sheet.getRange(r, 2).setFontWeight('bold');
+    sheet.getRange(r, 3).setBackground(sisa <= 0 ? '#FFCDD2' : '#2E7D32').setFontColor(sisa <= 0 ? '#B71C1C' : '#FFFFFF').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('#,##0');
     sheet.getRange(r, 4).setHorizontalAlignment('center');
     sheet.setRowHeight(r, 26);
   }
@@ -1404,15 +1783,6 @@ function handleRenameOpnameItem(group, oldName, newName) {
       }
     }
   }
-  const opSheet = ss.getSheetByName('Stok Opname');
-  if (opSheet && opSheet.getLastRow() >= DATA_START_ROW) {
-    const data = opSheet.getRange(DATA_START_ROW, 1, opSheet.getLastRow() - DATA_START_ROW + 1, 2).getValues();
-    for (let i = 0; i < data.length; i++) {
-      if (String(data[i][0]) === String(group) && String(data[i][1]).trim().toLowerCase() === cleanOld) {
-        opSheet.getRange(DATA_START_ROW + i, 2).setValue(cleanNew);
-      }
-    }
-  }
   return { ok: true };
 }
 
@@ -1439,13 +1809,8 @@ function handleSaveOpname(entry, options) {
   const ringkasan = ss.getSheetByName('Ringkasan Opname');
 
   const group = entry.group || 'RESIDENT';
-  const barang = entry.kategori || 'Sabun Mandi';
+  const barang = entry.kategori || 'Barang';
   handleAddOpnameItem(group, barang, skipRingkasanStyle);
-
-  if (!skipRingkasanStyle) {
-    applyKopBanner(opSheet, OPNAME_HEADERS.length);
-    styleTableHeaderRow(opSheet, OPNAME_HEADERS.length);
-  }
 
   let prevTotal = 0;
   let ringRow = -1;
@@ -1471,31 +1836,8 @@ function handleSaveOpname(entry, options) {
 
   const targetRow = Math.max(opSheet.getLastRow() + 1, DATA_START_ROW);
   opSheet.getRange(targetRow, 1, 1, 8).setValues([[
-    group,
-    barang,
-    tgl,
-    entry.namaPJ || '',
-    entry.keteranganSTP || '',
-    jumlah,
-    stock,
-    newTotal
+    group, barang, tgl, entry.namaPJ || '', entry.keteranganSTP || '', jumlah, stock, newTotal
   ]]);
-
-  const zebra = targetRow % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
-  opSheet.getRange(targetRow, 1, 1, 8).setBackground(zebra)
-    .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
-  opSheet.getRange(targetRow, 1).setBackground(group === 'RESIDENT' ? '#D2B4DE' : '#FAD7A0').setFontWeight('bold').setHorizontalAlignment('center');
-  opSheet.getRange(targetRow, 2).setBackground('#AED6F1').setFontWeight('bold');
-  opSheet.getRange(targetRow, 3).setHorizontalAlignment('center');
-  opSheet.getRange(targetRow, 6).setBackground('#F9E79F').setHorizontalAlignment('right').setNumberFormat('#,##0');
-  opSheet.getRange(targetRow, 7).setBackground('#FEF9E7').setHorizontalAlignment('right').setNumberFormat('#,##0');
-  opSheet.getRange(targetRow, 8)
-    .setBackground(newTotal <= 0 ? '#FADBD8' : '#1E8449')
-    .setFontColor(newTotal <= 0 ? '#922B21' : '#FFFFFF')
-    .setFontWeight('bold')
-    .setHorizontalAlignment('right')
-    .setNumberFormat('#,##0');
-  opSheet.setRowHeight(targetRow, 26);
 
   if (ringRow !== -1) {
     ringkasan.getRange(ringRow, 3, 1, 2).setValues([[newTotal, tgl]]);
@@ -1513,134 +1855,48 @@ function formatSheetDateCell(val) {
   return String(val).trim();
 }
 
-/**
- * Trigger otomatis saat admin/staff mengetik atau menambah barang
- * secara manual langsung di Google Spreadsheet (agar tetap terhubung ke aplikasi).
- */
-function onEdit(e) {
-  try {
-    if (!e || !e.range) return;
-    const sheet = e.range.getSheet();
-    const sheetName = sheet.getName();
-    const row = e.range.getRow();
-    if (row < DATA_START_ROW) return;
-
-    if (sheetName === 'Inventaris Total') {
-      const lastCol = Math.max(sheet.getLastColumn(), BASE_INVENTARIS_HEADERS.length);
-      const headers = sheet.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0].map(String);
-      const idxNo = headers.indexOf('Nomor') + 1;
-      const idxNama = headers.indexOf('Nama Barang') + 1;
-      const idxBaik = headers.indexOf('Baik') + 1;
-      const idxKurang = headers.indexOf('Kurang') + 1;
-      const idxBuruk = headers.indexOf('Buruk') + 1;
-      const idxTotal = headers.indexOf('Total Stock') + 1;
-
-      const namaBarang = idxNama > 0 ? String(sheet.getRange(row, idxNama).getValue() || '').trim() : '';
-      if (!namaBarang) return;
-
-      if (idxNo > 0 && !sheet.getRange(row, idxNo).getValue()) {
-        sheet.getRange(row, idxNo).setValue(row - DATA_START_ROW + 1);
-      }
-
-      const baik = idxBaik > 0 ? Number(sheet.getRange(row, idxBaik).getValue() || 0) : 0;
-      const kurang = idxKurang > 0 ? Number(sheet.getRange(row, idxKurang).getValue() || 0) : 0;
-      const buruk = idxBuruk > 0 ? Number(sheet.getRange(row, idxBuruk).getValue() || 0) : 0;
-      if (idxTotal > 0) {
-        sheet.getRange(row, idxTotal).setValue(baik + kurang + buruk);
-      }
-
-      formatInventarisSheet(sheet);
-      syncBarangToHasilPengecekan(namaBarang);
-    } else if (sheetName === 'Room GI') {
-      const kamarVal = String(sheet.getRange(row, 1).getValue() || '').trim();
-      const barangVal = String(sheet.getRange(row, 2).getValue() || '').trim();
-      if (kamarVal) handleAddRoom(kamarVal);
-      if (barangVal) syncBarangToHasilPengecekan(barangVal);
-    } else if (sheetName === 'Ringkasan Opname') {
-      styleRingkasanOpname(sheet);
-    }
-  } catch (err) {
-    // Abaikan error ringan pada simple trigger
-  }
-}
-
 function readAllStateFromSpreadsheet() {
   const ss = getSS();
-  const invSheet = ss.getSheetByName('Inventaris Total');
+  const dkSheet = ss.getSheetByName('Data Per Kamar') || ss.getSheetByName('Inventaris Total');
   const inventaris = [];
   const customColumns = [];
-  if (invSheet && invSheet.getLastRow() >= HEADER_ROW) {
-    const lastCol = invSheet.getLastColumn();
-    const headers = invSheet.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
-    const customHeaders = [];
-    headers.forEach((h, hIdx) => {
-      if (BASE_INVENTARIS_HEADERS.indexOf(h) === -1 && h && h.toLowerCase() !== 'kelompok') {
-        const colDef = { id: 'col_' + h.toLowerCase().replace(/\\W+/g, '_'), label: String(h), target: 'inventaris' };
-        customColumns.push(colDef);
-        customHeaders.push({ idx: hIdx, id: colDef.id });
-      }
-    });
-
+  if (dkSheet && dkSheet.getLastRow() >= HEADER_ROW) {
+    const lastCol = dkSheet.getLastColumn();
+    const headers = dkSheet.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
     const idxNo = headers.indexOf('Nomor');
-    const idxKelompok = headers.indexOf('Kelompok');
-    const idxInsp = headers.indexOf('Inspection Date');
-    const idxNama = headers.indexOf('Nama Barang') !== -1 ? headers.indexOf('Nama Barang') : 2;
-    const idxStock = headers.indexOf('Stock');
-    const idxTglMasuk = headers.indexOf('Tanggal Masuk');
-    const idxIn = headers.indexOf('In');
-    const idxTglKeluar = headers.indexOf('Tanggal Keluar');
-    const idxOut = headers.indexOf('Out');
+    const idxRoom = headers.indexOf('Ruangan') !== -1 ? headers.indexOf('Ruangan') : headers.indexOf('Kelompok');
+    const idxNama = headers.indexOf('Nama Barang');
     const idxBaik = headers.indexOf('Baik');
-    const idxKurang = headers.indexOf('Kurang');
-    const idxBuruk = headers.indexOf('Buruk');
-    const idxTotal = headers.indexOf('Total Stock');
+    const idxKurang = headers.indexOf('Kurang Baik') !== -1 ? headers.indexOf('Kurang Baik') : headers.indexOf('Kurang');
+    const idxBuruk = headers.indexOf('Perlu Diganti / Rusak') !== -1 ? headers.indexOf('Perlu Diganti / Rusak') : headers.indexOf('Buruk');
+    const idxTotal = headers.indexOf('Total') !== -1 ? headers.indexOf('Total') : headers.indexOf('Total Stock');
+    const idxTgl = headers.indexOf('Tanggal Update') !== -1 ? headers.indexOf('Tanggal Update') : headers.indexOf('Inspection Date');
 
-    if (invSheet.getLastRow() >= DATA_START_ROW) {
-      const rows = invSheet.getRange(DATA_START_ROW, 1, invSheet.getLastRow() - DATA_START_ROW + 1, headers.length).getValues();
-      let currentGroup = '';
+    if (dkSheet.getLastRow() >= DATA_START_ROW && idxNama >= 0) {
+      const rows = dkSheet.getRange(DATA_START_ROW, 1, dkSheet.getLastRow() - DATA_START_ROW + 1, headers.length).getValues();
       rows.forEach((r, idx) => {
-        const rawNama = String(r[idxNama] || '').trim();
-        const colA = String(r[0] || '').trim();
-        const stockRaw = idxStock >= 0 ? r[idxStock] : '';
-        const baikRaw = idxBaik >= 0 ? r[idxBaik] : '';
-        const kurangRaw = idxKurang >= 0 ? r[idxKurang] : '';
-        const burukRaw = idxBuruk >= 0 ? r[idxBuruk] : '';
-
-        // Deteksi baris judul kelompok jika user menyisipkan header kelompok di Spreadsheet
-        if (!rawNama && colA && stockRaw === '' && baikRaw === '' && kurangRaw === '' && burukRaw === '') {
-          currentGroup = colA;
-          return;
-        }
-        if (!rawNama) return;
-
-        const baik = Number(baikRaw || 0);
-        const kurang = Number(kurangRaw || 0);
-        const buruk = Number(burukRaw || 0);
-        const rawTotal = idxTotal >= 0 ? r[idxTotal] : '';
-        const totalStock = (rawTotal !== '' && rawTotal !== null) ? Number(rawTotal) : (baik + kurang + buruk);
-        const customValues = {};
-        customHeaders.forEach(ch => {
-          if (r[ch.idx] !== '' && r[ch.idx] !== null && r[ch.idx] !== undefined) {
-            customValues[ch.id] = String(r[ch.idx]);
-          }
-        });
-
+        const nama = String(r[idxNama] || '').trim();
+        if (!nama) return;
+        const baik = Number(idxBaik >= 0 ? r[idxBaik] || 0 : 0);
+        const kurang = Number(idxKurang >= 0 ? r[idxKurang] || 0 : 0);
+        const buruk = Number(idxBuruk >= 0 ? r[idxBuruk] || 0 : 0);
+        const total = idxTotal >= 0 && r[idxTotal] !== '' ? Number(r[idxTotal] || 0) : (baik + kurang + buruk);
         inventaris.push({
           id: 'inv_r' + (idx + DATA_START_ROW),
-          nomor: Number((idxNo >= 0 && r[idxNo]) ? r[idxNo] : idx + 1),
-          kelompok: (idxKelompok >= 0 && r[idxKelompok]) ? String(r[idxKelompok]).trim() : (currentGroup || undefined),
-          inspectionDate: idxInsp >= 0 ? formatSheetDateCell(r[idxInsp]) : '',
-          namaBarang: rawNama,
-          stock: Number(stockRaw || 0),
-          tanggalMasuk: idxTglMasuk >= 0 ? formatSheetDateCell(r[idxTglMasuk]) : '',
-          qtyIn: Number(idxIn >= 0 ? r[idxIn] || 0 : 0),
-          tanggalKeluar: idxTglKeluar >= 0 ? formatSheetDateCell(r[idxTglKeluar]) : '',
-          qtyOut: Number(idxOut >= 0 ? r[idxOut] || 0 : 0),
+          nomor: Number(idxNo >= 0 && r[idxNo] ? r[idxNo] : idx + 1),
+          kelompok: idxRoom >= 0 ? String(r[idxRoom] || '').trim() : '',
+          inspectionDate: idxTgl >= 0 ? formatSheetDateCell(r[idxTgl]) : '',
+          namaBarang: nama,
+          stock: total,
+          tanggalMasuk: '',
+          qtyIn: 0,
+          tanggalKeluar: '',
+          qtyOut: 0,
           baik: baik,
           kurang: kurang,
           buruk: buruk,
-          totalStock: totalStock,
-          customValues: customValues
+          totalStock: total,
+          customValues: {}
         });
       });
     }
@@ -1653,7 +1909,7 @@ function readAllStateFromSpreadsheet() {
     const clean = String(rm || '').trim();
     if (!clean) return;
     const key = clean.toLowerCase();
-    if (key === 'pelayanan residen/klien' || key === 'umum' || key === 'total hasil cek' || key === 'inventaris awal' || key === 'selisih' || key === 'status') return;
+    if (key === 'total hasil cek' || key === 'inventaris awal' || key === 'selisih' || key === 'status') return;
     if (!seenRoom[key]) {
       seenRoom[key] = true;
       rooms.push(clean);
@@ -1667,35 +1923,58 @@ function readAllStateFromSpreadsheet() {
       pushRoom(name);
     }
   }
-  inventaris.forEach(it => {
-    if (it.kelompok) pushRoom(it.kelompok);
-  });
-  const roomGISheet = ss.getSheetByName('Room GI');
-  if (roomGISheet && roomGISheet.getLastRow() >= DATA_START_ROW) {
-    const giRooms = roomGISheet.getRange(DATA_START_ROW, 1, roomGISheet.getLastRow() - DATA_START_ROW + 1, 1).getValues();
-    giRooms.forEach(r => pushRoom(r[0]));
-  }
+  inventaris.forEach(it => { if (it.kelompok) pushRoom(it.kelompok); });
 
-  const pengSheet = ss.getSheetByName('List Pengajuan');
+  const pengSheetPrimary = ss.getSheetByName('Pengajuan Barang');
+  const pengSheetLegacy = ss.getSheetByName('List Pengajuan');
   const pengajuan = [];
-  if (pengSheet && pengSheet.getLastRow() >= DATA_START_ROW) {
-    const pRows = pengSheet.getRange(DATA_START_ROW, 1, pengSheet.getLastRow() - DATA_START_ROW + 1, 10).getValues();
+  const appendFromPengSheet = (pengSheet, prefix) => {
+    if (!pengSheet || pengSheet.getLastRow() < DATA_START_ROW) return;
+    const pLastCol = Math.max(pengSheet.getLastColumn(), BASE_PENGAJUAN_HEADERS.length);
+    const pHeaders = pengSheet.getRange(HEADER_ROW, 1, 1, pLastCol).getValues()[0].map(h => String(h || '').trim());
+    const pRows = pengSheet.getRange(DATA_START_ROW, 1, pengSheet.getLastRow() - DATA_START_ROW + 1, pLastCol).getValues();
+    const pIdx = (name, alt1, alt2) => {
+      const i = pHeaders.indexOf(name);
+      if (i !== -1) return i;
+      if (alt1 && pHeaders.indexOf(alt1) !== -1) return pHeaders.indexOf(alt1);
+      return alt2 ? pHeaders.indexOf(alt2) : -1;
+    };
+    const idxTgl = pIdx('Tanggal Pengajuan', 'Tanggal');
+    const idxRoom = pIdx('Ruangan');
+    const idxPengaju = pIdx('Nama Petugas', 'Nama Pengaju');
+    const idxNama = pIdx('Nama Barang');
+    const idxJml = pIdx('Jumlah');
+    const idxEst = pIdx('Estimasi Harga');
+    const idxTot = pIdx('Jumlah Harga');
+    const idxDesc = pIdx('Description');
+    const idxF1 = pIdx('Link Foto Barang', '01_Foto_Barang');
+    const idxF2 = pIdx('Link Foto Barang di Toko Online', '02_Harga_Online', '02_Foto_Shopee');
+    const idxF3 = pIdx('Link Foto Nota', '03_Foto_Nota');
+    const idxSt = pIdx('Status');
+
     pRows.forEach((r, i) => {
-      if (!r[1]) return;
+      const nama = idxNama >= 0 ? String(r[idxNama] || '').trim() : '';
+      if (!nama) return;
       pengajuan.push({
-        id: 'peng_r' + (i + DATA_START_ROW),
-        tanggal: formatSheetDateCell(r[0]),
-        namaBarang: String(r[1] || ''),
-        jumlah: Number(r[2] || 0),
-        estimasiHarga: Number(r[3] || 0),
-        jumlahHarga: Number(r[4] || 0),
-        description: String(r[5] || ''),
-        fotoBarang: String(r[6] || ''),
-        fotoShopee: String(r[7] || ''),
-        fotoNota: String(r[8] || ''),
-        status: String(r[9] || 'PENGAJUAN')
+        id: prefix + (i + DATA_START_ROW),
+        tanggal: idxTgl >= 0 ? formatSheetDateCell(r[idxTgl]) : '',
+        ruangan: idxRoom >= 0 ? String(r[idxRoom] || '') : '',
+        namaPengaju: idxPengaju >= 0 ? String(r[idxPengaju] || '') : '',
+        namaBarang: nama,
+        jumlah: Number(idxJml >= 0 ? r[idxJml] || 0 : 0),
+        estimasiHarga: Number(idxEst >= 0 ? r[idxEst] || 0 : 0),
+        jumlahHarga: Number(idxTot >= 0 ? r[idxTot] || 0 : 0),
+        description: idxDesc >= 0 ? String(r[idxDesc] || '') : '',
+        fotoBarang: idxF1 >= 0 ? String(r[idxF1] || '') : '',
+        fotoShopee: idxF2 >= 0 ? String(r[idxF2] || '') : '',
+        fotoNota: idxF3 >= 0 ? String(r[idxF3] || '') : '',
+        status: idxSt >= 0 ? String(r[idxSt] || 'Menunggu') : 'Menunggu'
       });
     });
+  };
+  appendFromPengSheet(pengSheetPrimary, 'peng_r');
+  if (pengajuan.length === 0 && pengSheetLegacy) {
+    appendFromPengSheet(pengSheetLegacy, 'peng_leg_');
   }
 
   const ringkasan = ss.getSheetByName('Ringkasan Opname');
@@ -1716,26 +1995,30 @@ function readAllStateFromSpreadsheet() {
   };
 }
 
-function readRoomGIChecks() {
+function readCekKamarRows() {
   const ss = getSS();
-  const sheet = ss.getSheetByName('Room GI');
+  const sheet = ss.getSheetByName('Cek Kamar');
   if (!sheet || sheet.getLastRow() < DATA_START_ROW) return [];
-  const rows = sheet.getRange(DATA_START_ROW, 1, sheet.getLastRow() - DATA_START_ROW + 1, ROOM_GI_HEADERS.length).getValues();
+  const colCount = Math.max(sheet.getLastColumn(), CEK_KAMAR_HEADERS.length);
+  const rows = sheet.getRange(DATA_START_ROW, 1, sheet.getLastRow() - DATA_START_ROW + 1, colCount).getValues();
   return rows.map(r => ({
-    KAMAR: String(r[0] || ''),
-    Barang: String(r[1] || ''),
-    'Jumlah Mentah': Number(r[2] || 0),
-    'Jumlah Pasti': Number(r[3] || 0),
-    Baik: Number(r[4] || 0),
-    Kurang: Number(r[5] || 0),
-    Buruk: Number(r[6] || 0),
-    'Keterangan Kamar': String(r[7] || ''),
-    Periode: formatSheetDateCell(r[8]),
-    Petugas: String(r[9] || ''),
-    Bersih: String(r[10] || 'Ya'),
-    Rapi: String(r[11] || 'Ya'),
-    Dilarang: String(r[12] || 'Tidak Ada'),
-    'Tanggal Cek': formatSheetDateCell(r[13])
+    Tanggal: formatSheetDateCell(r[0]),
+    'Nama PJ': String(r[1] || ''),
+    Ruangan: String(r[2] || ''),
+    'Nama Barang': String(r[3] || ''),
+    'Stok Awal': Number(r[4] || 0),
+    'Hasil Cek Baik': Number(r[5] || 0),
+    'Hasil Cek Kurang Baik': Number(r[6] || 0),
+    'Hasil Cek Perlu Diganti / Rusak': Number(r[7] || 0),
+    Selisih: Number(r[8] || 0),
+    Keterangan: String(r[9] || 'Sama'),
+    'Kamar Bersih?': normalizeBersihLabel(r[10]),
+    'Kamar Rapi?': normalizeBersihLabel(r[11]),
+    'Ada Barang yang Dilarang?': normalizeDilarangLabel(r[12]),
+    'Catatan Temuan': String(r[13] || ''),
+    'Diedit Oleh': String(r[14] || ''),
+    'Tanggal Edit': String(r[15] || ''),
+    'Alasan Edit': String(r[16] || '')
   }));
 }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  CalendarDays,
   Check,
   CheckCircle2,
   CloudUpload,
@@ -11,6 +12,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Scale,
   Search,
   SkipForward,
   Trash2,
@@ -24,6 +26,7 @@ import {
   saveSharedDailyOperator,
   todayISO,
 } from '../services/storageService';
+import { StaffVisibilityToggle } from './StaffVisibilityToggle';
 
 interface OpnameScreenProps {
   opnameItems: OpnameItemDef[];
@@ -31,6 +34,8 @@ interface OpnameScreenProps {
   isAdmin: boolean;
   showStokAwal?: boolean;
   showOpnameRekap?: boolean;
+  staffVisible?: boolean;
+  onToggleStaffVisible?: () => void;
   backLabel?: string;
   onBack: () => void;
   onSelectStockItem?: (group: OpnameGroup, itemName: string) => void;
@@ -59,6 +64,8 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
   isAdmin,
   showStokAwal = true,
   showOpnameRekap = true,
+  staffVisible = false,
+  onToggleStaffVisible,
   backLabel = 'Kembali ke Menu Utama',
   onBack,
   onSelectStockItem,
@@ -193,6 +200,14 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
   const [renamingItem, setRenamingItem] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteItem, setConfirmDeleteItem] = useState(false);
+
+  // Filter tanggal, pencarian PJ, & neraca stok real gudang (Khusus Admin)
+  const [filterLogDate, setFilterLogDate] = useState<string>(() => todayISO());
+  const [showAllDates, setShowAllDates] = useState<boolean>(false);
+  const [logSearch, setLogSearch] = useState<string>('');
+  const [realStockInputs, setRealStockInputs] = useState<Record<string, string>>(
+    {}
+  );
 
   useEffect(() => {
     setRenamingItem(false);
@@ -562,6 +577,117 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
       session.sentKeys.includes(selectedKey)
   );
 
+  const combinedAuditRows = useMemo(() => {
+    const drafts = Object.values(session.drafts).map((row) => ({
+      ...row,
+      _source: 'draft' as const,
+    }));
+    const synced = [...entries]
+      .reverse()
+      .map((row) => ({ ...row, _source: 'sheet' as const }));
+    return [...drafts, ...synced];
+  }, [session.drafts, entries]);
+
+  const filteredAuditRows = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    return combinedAuditRows.filter((row) => {
+      const rowDate = String(row.tanggal || '').slice(0, 10);
+      if (!showAllDates && filterLogDate && rowDate !== filterLogDate) {
+        return false;
+      }
+      if (q) {
+        const hit =
+          (row.namaPJ || '').toLowerCase().includes(q) ||
+          (row.kategori || '').toLowerCase().includes(q) ||
+          (row.keteranganSTP || '').toLowerCase().includes(q) ||
+          (row.group || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [combinedAuditRows, showAllDates, filterLogDate, logSearch]);
+
+  const pjIssuanceSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        tanggal: string;
+        namaPJ: string;
+        totalKeluar: number;
+        totalMasuk: number;
+        items: Array<{ nama: string; group: OpnameGroup; keluar: number; masuk: number }>;
+      }
+    >();
+    filteredAuditRows.forEach((row) => {
+      const keluar = Number(row.jumlah || 0);
+      const masuk = Number(row.stock || 0);
+      if (keluar <= 0 && masuk <= 0) return;
+      const tgl = String(row.tanggal || '-').slice(0, 10);
+      const pj = (row.namaPJ || 'Tanpa Nama PJ').trim();
+      const mapKey = `${tgl}__${pj.toUpperCase()}`;
+      let rec = map.get(mapKey);
+      if (!rec) {
+        rec = { tanggal: tgl, namaPJ: pj, totalKeluar: 0, totalMasuk: 0, items: [] };
+        map.set(mapKey, rec);
+      }
+      rec.totalKeluar += keluar;
+      rec.totalMasuk += masuk;
+      rec.items.push({
+        nama: row.kategori,
+        group: row.group,
+        keluar,
+        masuk,
+      });
+    });
+    return Array.from(map.values());
+  }, [filteredAuditRows]);
+
+  const warehouseBalanceRows = useMemo(() => {
+    return allOpnameItems.map((it) => {
+      const k = makeItemKey(it.group, it.name);
+      const list = entries.filter(
+        (e) =>
+          e.group === it.group &&
+          e.kategori.toLowerCase() === it.name.toLowerCase()
+      );
+      const draft = session.drafts[k];
+      const totalKeluar =
+        list.reduce((s, e) => s + Number(e.jumlah || 0), 0) +
+        (draft ? Number(draft.jumlah || 0) : 0);
+      const totalMasuk =
+        list.reduce((s, e) => s + Number(e.stock || 0), 0) +
+        (draft ? Number(draft.stock || 0) : 0);
+      const stokAkhirAplikasi = draft
+        ? Number(draft.totalKeseluruhan || 0)
+        : list.length > 0
+        ? Number(list[list.length - 1].totalKeseluruhan || 0)
+        : 0;
+      const stokAwal =
+        list.length > 0 && list[0].totalSebelumnya !== undefined
+          ? Number(list[0].totalSebelumnya)
+          : Math.max(0, stokAkhirAplikasi + totalKeluar - totalMasuk);
+      const rawReal = realStockInputs[k];
+      const dataReal =
+        rawReal === undefined || rawReal === ''
+          ? stokAkhirAplikasi
+          : Math.max(0, Math.round(Number(rawReal)));
+      const selisih = dataReal - stokAkhirAplikasi;
+
+      return {
+        key: k,
+        group: it.group,
+        name: it.name,
+        stokAwal,
+        totalMasuk,
+        totalKeluar,
+        stokAkhirAplikasi,
+        dataReal,
+        selisih,
+        isSama: selisih === 0,
+      };
+    });
+  }, [allOpnameItems, entries, session.drafts, realStockInputs]);
+
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -574,16 +700,24 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
           <span>{backLabel}</span>
         </button>
 
-        {/* REVISI 4: Hanya Admin dapat menambahkan jenis barang */}
+        {/* REVISI 4: Hanya Admin dapat menambahkan jenis barang & mengatur tampil di Staff */}
         {isAdmin && (
-          <button
-            type="button"
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-300 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 sm:min-h-[50px] sm:px-5 sm:text-sm"
-          >
-            <Plus className="h-4 w-4 sm:h-5 sm:w-5" strokeWidth={2.5} />
-            <span>+ TAMBAH BARANG BARU</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onToggleStaffVisible && (
+              <StaffVisibilityToggle
+                visible={staffVisible}
+                onToggle={onToggleStaffVisible}
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAddModal(true)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-300 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 sm:min-h-[50px] sm:px-5 sm:text-sm"
+            >
+              <Plus className="h-4 w-4 sm:h-5 sm:w-5" strokeWidth={2.5} />
+              <span>+ TAMBAH BARANG BARU</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -599,8 +733,8 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
             </h1>
             <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
               {isAdmin
-                ? 'Mode Admin: atur Stok Awal, Masuk, Keluar, dan tambah/ubah jenis barang gudang.'
-                : 'Alur Staff: Pilih Tanggal → Ketik Nama PJ → Pilih RESIDENT / RT → Pilih Barang → Isi Pemakaian → Lihat Rekap & Ceklist → Simpan Final.'}
+                ? 'Mode Admin: tambah stok masuk, tambah jenis barang baru, cari pengeluaran PJ per tanggal, dan cek neraca aplikasi vs data real gudang.'
+                : 'Alur Staff: Pilih Tanggal → Ketik Nama PJ → Pilih RESIDENT / RT → Pilih Barang → Isi Pemakaian → Simpan Final.'}
             </p>
           </div>
           {(isAdmin || hasNamaPJ) && (
@@ -664,8 +798,8 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
               !isAdmin && !hasNamaPJ
                 ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
                 : group === 'RESIDENT'
-                ? 'border-[#661278] bg-[#661278] text-white'
-                : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                ? 'border-[#478A16] bg-[#478A16] text-white'
+                : 'border-slate-200 bg-[#F7F9F4] text-slate-800 hover:bg-[#EEF7E2]'
             }`}
           >
             <div className="text-sm font-extrabold sm:text-base">RESIDENT</div>
@@ -996,7 +1130,7 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
                       onChange={(e) =>
                         setStokAwalInput(Math.max(0, Number(e.target.value)))
                       }
-                      className="font-num mt-1.5 min-h-[50px] w-full rounded-xl border-2 border-blue-300 bg-blue-50 px-3 text-xl font-extrabold text-[#661278] focus:border-blue-600 focus:bg-white focus:outline-none sm:text-2xl"
+                      className="font-num mt-1.5 min-h-[50px] w-full rounded-xl border-2 border-[#478A16]/40 bg-[#EEF7E2]/50 px-3 text-xl font-extrabold text-[#2B5B0C] focus:border-[#478A16] focus:bg-white focus:outline-none sm:text-2xl"
                     />
                   ) : (
                     <div className="font-num mt-1.5 flex min-h-[50px] w-full items-center rounded-xl border border-slate-300 bg-slate-100 px-3 text-xl font-extrabold text-slate-700 sm:text-2xl">
@@ -1080,7 +1214,7 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto]">
               <button
                 type="submit"
-                className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#661278] px-5 py-3 text-sm font-extrabold text-white transition-colors hover:bg-[#4B0A59] sm:rounded-2xl sm:text-base"
+                className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#478A16] px-5 py-3 text-sm font-extrabold text-white transition-colors hover:bg-[#2B5B0C] sm:rounded-2xl sm:text-base"
               >
                 <HardDrive className="h-5 w-5 shrink-0" />
                 <span>
@@ -1142,29 +1276,29 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
                   <div className="max-h-[45vh] overflow-auto rounded-xl border border-slate-300">
                     <table className="w-full border-collapse text-left text-xs sm:text-sm">
                       <thead>
-                        <tr className="bg-[#661278] font-bold text-white">
-                          <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 text-center whitespace-nowrap">
+                        <tr className="bg-[#478A16] font-bold text-white">
+                          <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2.5 py-2 text-center whitespace-nowrap">
                             Ceklist
                           </th>
-                          <th className="sticky top-0 left-0 z-30 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 whitespace-nowrap">
+                          <th className="sticky top-0 left-0 z-30 border border-[#2B5B0C] bg-[#478A16] px-2.5 py-2 whitespace-nowrap">
                             Barang
                           </th>
-                          <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap">
+                          <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 whitespace-nowrap">
                             Kategori
                           </th>
-                          <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 whitespace-nowrap">
+                          <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2.5 py-2 whitespace-nowrap">
                             Keterangan
                           </th>
                           {(isAdmin || showStokAwal) && (
-                            <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap">
+                            <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 text-right whitespace-nowrap">
                               Stok Awal
                             </th>
                           )}
-                          <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap">
+                          <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 text-right whitespace-nowrap">
                             Pakai
                           </th>
                           {(isAdmin || showStokAwal) && (
-                            <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap">
+                            <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 text-right whitespace-nowrap">
                               Stok Akhir
                             </th>
                           )}
@@ -1314,7 +1448,7 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
                     block: 'start',
                   });
                 }}
-                className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border-2 border-[#661278] bg-white px-5 py-3 text-sm font-extrabold text-[#661278] transition-colors hover:bg-blue-50 sm:rounded-2xl sm:text-base"
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border-2 border-[#478A16] bg-white px-5 py-3 text-sm font-extrabold text-[#478A16] transition-colors hover:bg-blue-50 sm:rounded-2xl sm:text-base"
               >
                 <Plus className="h-5 w-5 shrink-0" />
                 <span>Lanjut Pilih Barang</span>
@@ -1341,92 +1475,322 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
           </section>
         )}
 
+      {/* KHUSUS ADMIN: PENCARIAN TANGGAL PENGELUARAN PJ & NERACA DATA REAL GUDANG */}
+      {isAdmin && (
+        <section className="space-y-4 rounded-2xl border-2 border-[#478A16]/25 bg-white p-4 shadow-xs sm:rounded-3xl sm:p-6">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <h3 className="flex items-center gap-2 text-base font-extrabold text-[#2B5B0C] sm:text-lg">
+                <CalendarDays className="h-5 w-5 text-[#478A16]" />
+                <span>Cari Pengeluaran Barang Berdasarkan Tanggal</span>
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
+                Pilih tanggal untuk melihat PJ siapa saja yang mengambil/mengeluarkan barang beserta jumlahnya.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAllDates(false)}
+                className={`min-h-[38px] rounded-xl px-3 text-xs font-extrabold ${
+                  !showAllDates
+                    ? 'bg-[#478A16] text-white'
+                    : 'border border-slate-200 bg-[#F7F9F4] text-slate-700'
+                }`}
+              >
+                Per Tanggal
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAllDates(true)}
+                className={`min-h-[38px] rounded-xl px-3 text-xs font-extrabold ${
+                  showAllDates
+                    ? 'bg-[#8A22A7] text-white'
+                    : 'border border-slate-200 bg-[#F7F9F4] text-slate-700'
+                }`}
+              >
+                Semua Tanggal
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold text-slate-700">
+                Tanggal Pengeluaran / Pengambilan
+              </label>
+              <input
+                type="date"
+                value={filterLogDate}
+                disabled={showAllDates}
+                onChange={(e) => {
+                  setShowAllDates(false);
+                  setFilterLogDate(e.target.value);
+                }}
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-[#F7F9F4] px-3 text-sm font-bold text-slate-900 disabled:opacity-50"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700">
+                Cari Nama PJ / Nama Barang / Keterangan
+              </label>
+              <div className="relative mt-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={logSearch}
+                  onChange={(e) => setLogSearch(e.target.value)}
+                  placeholder="Ketik nama PJ atau nama barang..."
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-[#F7F9F4] pl-9 pr-3 text-sm font-semibold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Ringkasan Per PJ pada Tanggal Terpilih */}
+          {pjIssuanceSummary.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-[#F7F9F4] p-4 text-center text-xs font-semibold text-slate-600 sm:text-sm">
+              Belum ada catatan pengambilan atau stok masuk pada{' '}
+              {showAllDates ? 'riwayat yang dicari' : `tanggal ${filterLogDate}`}.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {pjIssuanceSummary.map((pj) => (
+                <div
+                  key={`${pj.tanggal}-${pj.namaPJ}`}
+                  className="rounded-2xl border border-[#478A16]/25 bg-[#F7F9F4] p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-num text-[11px] font-bold text-[#478A16]">
+                        Tanggal: {pj.tanggal}
+                      </div>
+                      <div className="text-sm font-extrabold text-slate-900">
+                        PJ: {pj.namaPJ}
+                      </div>
+                    </div>
+                    <div className="font-num flex gap-1.5 text-xs font-extrabold">
+                      {pj.totalKeluar > 0 && (
+                        <span className="rounded-lg bg-orange-100 px-2.5 py-1 text-orange-900">
+                          Keluar: {pj.totalKeluar}
+                        </span>
+                      )}
+                      {pj.totalMasuk > 0 && (
+                        <span className="rounded-lg bg-[#EEF7E2] px-2.5 py-1 text-[#2B5B0C]">
+                          Masuk: +{pj.totalMasuk}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <p className="mt-2 text-xs font-semibold text-slate-700">
+                    Pada tanggal <strong className="font-num">{pj.tanggal}</strong>,{' '}
+                    <strong>{pj.namaPJ}</strong> telah mencatat:{' '}
+                    {pj.items
+                      .map((x) => {
+                        const parts: string[] = [];
+                        if (x.keluar > 0) parts.push(`keluar ${x.keluar}`);
+                        if (x.masuk > 0) parts.push(`masuk +${x.masuk}`);
+                        return `${x.nama} (${parts.join(', ')})`;
+                      })
+                      .join('; ')}
+                    .
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Neraca Pengeluaran Aplikasi vs Data Real Gudang */}
+          {warehouseBalanceRows.length > 0 && (
+            <div className="border-t border-slate-200 pt-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="flex items-center gap-1.5 text-sm font-extrabold text-[#2B5B0C] sm:text-base">
+                    <Scale className="h-4 w-4 text-[#8A22A7]" />
+                    <span>Neraca Stok Aplikasi vs Data Real Gudang</span>
+                  </h4>
+                  <p className="text-xs text-slate-600">
+                    Pastikan sisa stok di aplikasi sama dengan jumlah fisik nyata di gudang. Isi kolom &ldquo;Data Real Gudang&rdquo; untuk mengecek kecocokan.
+                  </p>
+                </div>
+                <span className="font-num rounded-lg bg-[#EEF7E2] px-2.5 py-1 text-xs font-extrabold text-[#2B5B0C]">
+                  {warehouseBalanceRows.filter((r) => r.isSama).length}/
+                  {warehouseBalanceRows.length} Barang Sama
+                </span>
+              </div>
+              <div className="max-h-[42vh] overflow-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr className="bg-[#2B5B0C] font-bold text-white">
+                      <th className="px-3 py-2.5">Barang Gudang</th>
+                      <th className="px-2 py-2.5">Kategori</th>
+                      <th className="px-2 py-2.5 text-right">Total Masuk</th>
+                      <th className="px-2 py-2.5 text-right">Total Keluar (App)</th>
+                      <th className="px-2.5 py-2.5 text-right">Stok Akhir (App)</th>
+                      <th className="px-2.5 py-2.5 text-center">Data Real Gudang</th>
+                      <th className="px-3 py-2.5 text-center">Status Neraca</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {warehouseBalanceRows.map((row) => (
+                      <tr key={`bal-${row.key}`} className="bg-white hover:bg-[#F7F9F4]">
+                        <td className="px-3 py-2 font-extrabold text-slate-900">
+                          {row.name}
+                        </td>
+                        <td className="px-2 py-2 text-xs font-bold text-slate-600">
+                          {row.group === 'RUMAH TANGGA' ? 'RT' : row.group}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-bold text-[#2B5B0C]">
+                          +{row.totalMasuk}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-bold text-orange-700">
+                          -{row.totalKeluar}
+                        </td>
+                        <td className="font-num px-2.5 py-2 text-right font-extrabold text-slate-900">
+                          {row.stokAkhirAplikasi}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-center">
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label={`Data real ${row.name}`}
+                            value={
+                              realStockInputs[row.key] !== undefined
+                                ? realStockInputs[row.key]
+                                : String(row.stokAkhirAplikasi)
+                            }
+                            onChange={(e) =>
+                              setRealStockInputs((prev) => ({
+                                ...prev,
+                                [row.key]: e.target.value,
+                              }))
+                            }
+                            className="font-num w-20 rounded-lg border border-slate-300 bg-[#F7F9F4] px-2 py-1 text-center text-xs font-extrabold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-center">
+                          {row.isSama ? (
+                            <span className="inline-block rounded-lg bg-[#EEF7E2] px-2.5 py-1 text-[11px] font-extrabold text-[#2B5B0C]">
+                              Sama / Balance
+                            </span>
+                          ) : (
+                            <span className="font-num inline-block rounded-lg bg-[#F5EDFD] px-2.5 py-1 text-[11px] font-extrabold text-[#681882]">
+                              Selisih ({row.selisih > 0 ? `+${row.selisih}` : row.selisih})
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* TABEL SPREADSHEET CATATAN HARIAN DENGAN KOP ATAS STICKY (Admin atau bila Staff ada riwayat) */}
       {(isAdmin || showOpnameRekap) &&
         (progress.draftEntries.length > 0 || entries.length > 0) && (
           <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-            <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
-              Riwayat Catatan Harian &amp; Stok Akhir
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                Riwayat Catatan Harian &amp; Stok Akhir
+                {isAdmin && !showAllDates ? ` (${filterLogDate})` : ''}
+              </h3>
+              {isAdmin && (
+                <span className="font-num text-xs font-bold text-slate-500">
+                  Menampilkan {filteredAuditRows.length} baris
+                </span>
+              )}
+            </div>
             <div className="mt-2.5 max-h-[48vh] overflow-auto rounded-xl border border-slate-300">
               <table className="w-full border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="bg-[#661278] font-bold text-white">
-                    <th className="sticky top-0 left-0 z-30 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.3)]">
+                  <tr className="bg-[#478A16] font-bold text-white">
+                    <th className="sticky top-0 left-0 z-30 border border-[#2B5B0C] bg-[#478A16] px-2.5 py-2 whitespace-nowrap shadow-[2px_2px_5px_-2px_rgba(15,23,42,0.3)]">
                       Barang
                     </th>
-                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                    <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#2B5B0C]">
                       Kategori
                     </th>
-                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                    <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#2B5B0C]">
                       Tanggal
                     </th>
-                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                    <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 whitespace-nowrap shadow-[inset_0_-2px_0_#2B5B0C]">
                       PJ
                     </th>
-                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                    <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#2B5B0C]">
                       Stok Awal
                     </th>
-                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                    <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#2B5B0C]">
                       Keluar
                     </th>
-                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                    <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#2B5B0C]">
                       Masuk
                     </th>
-                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                    <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#2B5B0C]">
                       Stok Akhir
                     </th>
-                    <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2.5 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#4B0A59]">
+                    <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2.5 py-2 text-right whitespace-nowrap shadow-[inset_0_-2px_0_#2B5B0C]">
                       Status
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {progress.draftEntries.map((row) => (
-                    <tr
-                      key={`draft-${row.id}`}
-                      onClick={() => handlePickItem(row.kategori)}
-                      className="cursor-pointer border-t border-slate-200 bg-emerald-50/70 hover:bg-emerald-100/70"
-                    >
-                      <td className="sticky left-0 z-10 border-r border-slate-200 bg-[#D1F2EB] px-2.5 py-2 font-extrabold text-slate-950 whitespace-nowrap">
-                        {row.kategori}
-                      </td>
-                      <td className="px-2 py-2 text-slate-700 whitespace-nowrap">
-                        {row.group === 'RUMAH TANGGA' ? 'RT' : row.group}
-                      </td>
-                      <td className="font-num px-2 py-2 text-slate-700 whitespace-nowrap">
-                        {row.tanggal}
-                      </td>
-                      <td className="px-2 py-2 font-semibold text-slate-800 whitespace-nowrap">
-                        {row.namaPJ}
-                      </td>
-                      <td className="font-num px-2 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
-                        {row.totalSebelumnya}
-                      </td>
-                      <td className="font-num px-2 py-2 text-right font-bold text-orange-700 whitespace-nowrap">
-                        {row.jumlah}
-                      </td>
-                      <td className="font-num px-2 py-2 text-right font-bold text-blue-700 whitespace-nowrap">
-                        {row.stock}
-                      </td>
-                      <td className="font-num px-2 py-2 text-right font-extrabold text-emerald-800 whitespace-nowrap">
-                        {row.totalKeseluruhan}
-                      </td>
-                      <td className="px-2.5 py-2 text-right font-bold text-amber-700 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1">
-                          <HardDrive className="h-3.5 w-3.5" />
-                          <span>Di Perangkat</span>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-
-                  {[...entries]
-                    .reverse()
-                    .slice(0, 30)
-                    .map((row, idx) => (
+                  {(isAdmin
+                    ? filteredAuditRows
+                    : [
+                        ...progress.draftEntries.map((r) => ({
+                          ...r,
+                          _source: 'draft' as const,
+                        })),
+                        ...[...entries]
+                          .reverse()
+                          .slice(0, 30)
+                          .map((r) => ({ ...r, _source: 'sheet' as const })),
+                      ]
+                  ).map((row, idx) =>
+                    row._source === 'draft' ? (
                       <tr
-                        key={row.id}
+                        key={`draft-${row.id}`}
+                        onClick={() => handlePickItem(row.kategori)}
+                        className="cursor-pointer border-t border-slate-200 bg-emerald-50/70 hover:bg-emerald-100/70"
+                      >
+                        <td className="sticky left-0 z-10 border-r border-slate-200 bg-[#D1F2EB] px-2.5 py-2 font-extrabold text-slate-950 whitespace-nowrap">
+                          {row.kategori}
+                        </td>
+                        <td className="px-2 py-2 text-slate-700 whitespace-nowrap">
+                          {row.group === 'RUMAH TANGGA' ? 'RT' : row.group}
+                        </td>
+                        <td className="font-num px-2 py-2 text-slate-700 whitespace-nowrap">
+                          {row.tanggal}
+                        </td>
+                        <td className="px-2 py-2 font-semibold text-slate-800 whitespace-nowrap">
+                          {row.namaPJ}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">
+                          {row.totalSebelumnya}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-bold text-orange-700 whitespace-nowrap">
+                          {row.jumlah}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-bold text-blue-700 whitespace-nowrap">
+                          {row.stock}
+                        </td>
+                        <td className="font-num px-2 py-2 text-right font-extrabold text-emerald-800 whitespace-nowrap">
+                          {row.totalKeseluruhan}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-bold text-amber-700 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1">
+                            <HardDrive className="h-3.5 w-3.5" />
+                            <span>Di Perangkat</span>
+                          </span>
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr
+                        key={`${row.id}-${idx}`}
                         className={`border-t border-slate-200 ${
                           idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
                         }`}
@@ -1462,7 +1826,8 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = ({
                           </span>
                         </td>
                       </tr>
-                    ))}
+                    )
+                  )}
                 </tbody>
               </table>
             </div>

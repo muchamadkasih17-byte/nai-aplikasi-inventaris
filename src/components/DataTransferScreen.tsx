@@ -23,6 +23,7 @@ import {
   buildPayloadFromMappedSheets,
   buildWhatsappSummary,
   downloadCsvTemplate,
+  downloadRoomTemplateXlsx,
   downloadSpreadsheetTemplateXlsx,
   exportFullBackupJson,
   exportInventarisCsv,
@@ -33,8 +34,10 @@ import {
   ImportTargetType,
   ParsedExternalPayload,
   ParsedSheetData,
+  parseRoomTemplateFile,
   parseUploadedFileToWorkbook,
   pullWorkbookFromExternalUrl,
+  RoomTemplateRow,
   SheetImportTarget,
   SheetMappingConfig,
 } from '../utils/dataTransfer';
@@ -50,6 +53,11 @@ interface DataTransferScreenProps {
   onApplyImportedData: (
     payload: ParsedExternalPayload,
     replaceMode: 'merge' | 'replace'
+  ) => Promise<void>;
+  onUploadRoomRows?: (
+    roomName: string,
+    rows: RoomTemplateRow[],
+    uploadMode: 'tambah' | 'ganti'
   ) => Promise<void>;
   onRecordBarangKeluar: (
     item: InventarisItem,
@@ -95,9 +103,14 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   onRequestAdmin,
   onSyncFromMainSheet,
   onApplyImportedData,
+  onUploadRoomRows,
   onRecordBarangKeluar,
   onShowFeedback,
 }) => {
+  const [tplRoom, setTplRoom] = useState(state.rooms[0] || 'Kamar 1');
+  const [tplMode, setTplMode] = useState<'tambah' | 'ganti'>('tambah');
+  const [tplRows, setTplRows] = useState<RoomTemplateRow[] | null>(null);
+  const [tplUploading, setTplUploading] = useState(false);
   const [activeTab, setActiveTab] = useState<'tarik' | 'keluar'>(
     isAdmin ? 'tarik' : 'keluar'
   );
@@ -611,7 +624,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
               type="button"
               disabled={syncingMain}
               onClick={handleSyncMain}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#661278] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 sm:min-h-[48px] sm:text-sm"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#478A16] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60 sm:min-h-[48px] sm:text-sm"
             >
               <RefreshCw
                 className={`h-4 w-4 ${syncingMain ? 'animate-spin' : ''}`}
@@ -661,7 +674,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
               onClick={() => setActiveTab('tarik')}
               className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
                 effectiveTab === 'tarik'
-                  ? 'border-[#661278] bg-[#661278] text-white'
+                  ? 'border-[#478A16] bg-[#478A16] text-white'
                   : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
               }`}
             >
@@ -688,6 +701,113 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       {/* TAB 1: UPLOAD / TARIK DATA SUPER PRAKTIS (KHUSUS ADMIN) */}
       {isAdmin && effectiveTab === 'tarik' && (
         <div className="space-y-4">
+          {/* Template & Upload Excel Per Kamar */}
+          <section className="space-y-3 rounded-2xl border-2 border-[#478A16]/30 bg-[#F7F9F4] p-4 sm:rounded-3xl sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
+                  Template &amp; Upload Excel Per Kamar (Kolom: Nama Barang | Baik | Kurang Baik | Perlu Diganti)
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Pilih kamar, unduh template Excel kosong, isi lalu upload kembali dengan Mode Tambah atau Mode Ganti Data Kamar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => downloadRoomTemplateXlsx(tplRoom || 'Kamar')}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#478A16]/30 bg-white px-3.5 py-2 text-xs font-extrabold text-[#2B5B0C] hover:bg-[#EEF7E2]"
+              >
+                <Download className="h-4 w-4" />
+                <span>Download Template Excel Kamar</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <select
+                value={tplRoom}
+                onChange={(e) => setTplRoom(e.target.value)}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 sm:text-sm"
+              >
+                {state.rooms.map((rm) => (
+                  <option key={rm} value={rm}>
+                    {rm}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={tplMode}
+                onChange={(e) => setTplMode(e.target.value as 'tambah' | 'ganti')}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 sm:text-sm"
+              >
+                <option value="tambah">Mode Tambah (Gabung dengan data kamar)</option>
+                <option value="ganti">Mode Ganti Data Kamar (Reset kamar ini)</option>
+              </select>
+
+              <label className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] sm:text-sm">
+                <FileUp className="h-4 w-4" />
+                <span>Upload Excel Kamar</span>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    try {
+                      const rows = await parseRoomTemplateFile(file);
+                      if (rows.length === 0) {
+                        onShowFeedback(
+                          'error',
+                          'File Excel kamar kosong atau kolom Nama Barang tidak ditemukan.'
+                        );
+                        return;
+                      }
+                      setTplRows(rows);
+                    } catch {
+                      onShowFeedback('error', 'Gagal membaca file Excel kamar.');
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            {tplRows && tplRows.length > 0 && (
+              <div className="space-y-2.5 rounded-2xl border border-[#478A16] bg-white p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-[#2B5B0C] sm:text-sm">
+                    Siap unggah {tplRows.length} barang ke "{tplRoom}" ({tplMode === 'ganti' ? 'Mode Ganti Data Kamar' : 'Mode Tambah'})
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={tplUploading}
+                      onClick={() => setTplRows(null)}
+                      className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={tplUploading}
+                      onClick={async () => {
+                        if (!onUploadRoomRows) return;
+                        setTplUploading(true);
+                        await onUploadRoomRows(tplRoom, tplRows, tplMode);
+                        setTplUploading(false);
+                        setTplRows(null);
+                      }}
+                      className="min-h-[38px] rounded-xl bg-[#478A16] px-4 text-xs font-extrabold text-white hover:bg-[#2B5B0C]"
+                    >
+                      {tplUploading ? 'Menyimpan...' : 'Ya, Simpan ke Kamar & Global'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
           {/* Aksi Cepat 1-Klik */}
           <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -695,7 +815,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                 type="button"
                 disabled={syncingMain}
                 onClick={handleSyncMain}
-                className="flex min-h-[62px] items-center justify-center gap-2.5 rounded-2xl bg-[#661278] px-4 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#4B0A59] disabled:opacity-60 sm:text-base"
+                className="flex min-h-[62px] items-center justify-center gap-2.5 rounded-2xl bg-[#478A16] px-4 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#2B5B0C] disabled:opacity-60 sm:text-base"
               >
                 <RefreshCw
                   className={`h-5 w-5 shrink-0 ${syncingMain ? 'animate-spin' : ''}`}
@@ -795,7 +915,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                 type="button"
                 disabled={pulling}
                 onClick={() => handlePullUrl(externalUrl)}
-                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#661278] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#4B0A59] disabled:opacity-60 sm:text-sm"
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60 sm:text-sm"
               >
                 <RefreshCw
                   className={`h-4 w-4 ${pulling ? 'animate-spin' : ''}`}
@@ -872,7 +992,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                           key={`${sh.sheetName}-${idx}`}
                           className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
                             active
-                              ? 'border-[#661278] bg-blue-50'
+                              ? 'border-[#478A16] bg-blue-50'
                               : 'border-slate-200 bg-slate-50'
                           }`}
                         >
@@ -970,17 +1090,17 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                   <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-200">
                     <table className="w-full border-collapse text-xs sm:text-sm">
                       <thead>
-                        <tr className="bg-[#661278] text-left text-white">
-                          <th className="sticky top-0 z-20 bg-[#661278] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#4B0A59]">
+                        <tr className="bg-[#478A16] text-left text-white">
+                          <th className="sticky top-0 z-20 bg-[#478A16] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#2B5B0C]">
                             <span className="inline-flex items-center gap-1.5">
                               <Columns3 className="h-3.5 w-3.5" />
                               <span>Kolom Aplikasi</span>
                             </span>
                           </th>
-                          <th className="sticky top-0 z-20 bg-[#661278] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#4B0A59]">
+                          <th className="sticky top-0 z-20 bg-[#478A16] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#2B5B0C]">
                             Kolom File Masuk
                           </th>
-                          <th className="sticky top-0 z-20 hidden bg-[#661278] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#4B0A59] sm:table-cell">
+                          <th className="sticky top-0 z-20 hidden bg-[#478A16] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#2B5B0C] sm:table-cell">
                             Contoh Isi
                           </th>
                         </tr>
@@ -1126,7 +1246,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
           {/* INPUT CEPAT BARANG KE RUANGAN & INVENTARIS TOTAL */}
           <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
             <div className="flex items-center gap-2">
-              <BedDouble className="h-5 w-5 text-[#661278]" />
+              <BedDouble className="h-5 w-5 text-[#478A16]" />
               <h2 className="text-sm font-extrabold text-slate-900 sm:text-lg">
                 Input Barang per Ruangan (Template Spreadsheet)
               </h2>
@@ -1171,35 +1291,35 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
               <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-300">
                 <table className="w-full min-w-[680px] border-collapse text-xs">
                   <thead>
-                    <tr className="bg-[#661278] text-center font-bold text-white">
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                    <tr className="bg-[#478A16] text-center font-bold text-white">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Tgl Cek
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Nama Barang *
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Stock
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         In
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Out
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Baik
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Kurang
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Buruk
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Total
                       </th>
-                      <th className="sticky top-0 z-20 border border-[#4B0A59] bg-[#661278] px-2 py-2 shadow-[inset_0_-2px_0_#4B0A59]">
+                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
                         Hapus
                       </th>
                     </tr>
@@ -1507,7 +1627,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
                         <button
                           type="button"
                           onClick={row.action}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#661278] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#4B0A59]"
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#478A16] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#2B5B0C]"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>Unduh</span>

@@ -5,23 +5,26 @@
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* Yayasan Nawasena Arsa Indonesia (NAI) Brand Tokens */
-    --nai-plum: #661278;
-    --nai-plum-dark: #4B0A59;
-    --nai-plum-soft: #F7EFFA;
-    --nai-lime: #78B81E;
-    --nai-lime-deep: #588F0D;
-    --nai-lime-soft: #F1F8E5;
+    /* Yayasan Nawasena Arsa Indonesia (NAI) Logo Palette: Lime Green, Orchid Purple & Crisp White */
+    --nai-lime: #7EC226;
+    --nai-leaf: #478A16;
+    --nai-leaf-dark: #2B5B0C;
+    --nai-leaf-soft: #EEF7E2;
+    --nai-purple: #8A22A7;
+    --nai-purple-dark: #681882;
+    --nai-purple-soft: #F5EDFD;
+    --nai-canvas: #F7F9F4;
+    --nai-border: #DCE7D3;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #F8F7FA;
+    background-color: #F7F9F4;
     background-image:
-      radial-gradient(circle at 8% 0%, rgba(120, 184, 30, 0.10) 0%, transparent 40%),
-      radial-gradient(circle at 92% 4%, rgba(102, 18, 120, 0.08) 0%, transparent 42%);
+      radial-gradient(circle at 6% 0%, rgba(126, 194, 38, 0.11) 0%, transparent 40%),
+      radial-gradient(circle at 94% 4%, rgba(138, 34, 167, 0.08) 0%, transparent 42%);
     background-attachment: fixed;
-    color: #14111D;
+    color: #162312;
     font-size: 16px;
     line-height: 1.5;
   }

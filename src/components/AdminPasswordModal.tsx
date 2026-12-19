@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdminAuthConfig } from '../services/storageService';
+import { NaiTreeLogo } from './NaiTreeLogo';
 
 type RecoveryMethod = 'question' | 'code' | 'personnel';
 
@@ -184,20 +185,16 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/55 p-4 backdrop-blur-[2px]">
-      <div className="animate-pop-in w-full max-w-md overflow-hidden rounded-3xl border border-[#661278]/20 bg-white shadow-2xl">
-        <div className="h-2 w-full bg-gradient-to-r from-[#78B81E] via-[#661278] to-[#78B81E]" />
+      <div className="animate-pop-in w-full max-w-md overflow-hidden rounded-3xl border border-[#478A16]/25 bg-white shadow-2xl">
+        <div className="h-2 w-full bg-gradient-to-r from-[#7EC226] via-[#478A16] to-[#8A22A7]" />
         <div className="p-6 sm:p-7">
         <div className="mb-3 flex justify-center">
-          <img
-            src="/assets/logo-nawasena.png"
-            alt="Logo Nawasena Arsa Indonesia"
-            className="h-20 w-auto object-contain"
-          />
+          <NaiTreeLogo size="xl" />
         </div>
 
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F7EFFA] text-[#661278]">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F5EDFD] text-[#8A22A7]">
               {recoveryMode ? (
                 <KeyRound className="h-6 w-6" />
               ) : (
@@ -245,7 +242,7 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
               setSelectedPersonnel(e.target.value);
               setError('');
             }}
-            className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-bold text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
+            className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-300 bg-[#F7F9F4] px-3 text-sm font-bold text-slate-900 focus:border-[#8A22A7] focus:bg-white focus:outline-none"
           >
             {adminAuth.personnelList.map((name) => (
               <option key={name} value={name}>
@@ -270,14 +267,14 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
                   setError('');
                 }}
                 placeholder="Ketik password di sini..."
-                className="font-num mt-1.5 min-h-[54px] w-full rounded-2xl border-2 border-[#661278]/35 bg-[#F7EFFA]/50 px-4 text-center text-2xl font-extrabold tracking-widest text-slate-900 focus:border-[#661278] focus:bg-white focus:outline-none"
+                className="font-num mt-1.5 min-h-[54px] w-full rounded-2xl border-2 border-[#478A16]/35 bg-[#F7F9F4] px-4 text-center text-2xl font-extrabold tracking-widest text-slate-900 focus:border-[#8A22A7] focus:bg-white focus:outline-none"
               />
             </div>
 
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <button
                 type="submit"
-                className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#661278] px-5 py-3 text-base font-extrabold text-white transition-colors hover:bg-[#4B0A59]"
+                className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#478A16] to-[#681882] px-5 py-3 text-base font-extrabold text-white transition-opacity hover:opacity-95"
               >
                 <ShieldCheck className="h-5 w-5" />
                 <span>MASUK ADMIN</span>
@@ -298,7 +295,7 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
                   setRecoveryMode(true);
                   setError('');
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold text-[#661278] hover:bg-[#F7EFFA] sm:text-sm"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold text-[#8A22A7] hover:bg-[#F5EDFD] sm:text-sm"
               >
                 <HelpCircle className="h-4 w-4" />
                 <span>Lupa Password? Masuk dengan Cara Lain</span>
@@ -353,7 +350,7 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
                 }}
                 className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[11px] font-extrabold transition-colors sm:text-xs ${
                   recoveryMethod === 'question'
-                    ? 'bg-[#661278] text-white'
+                    ? 'bg-[#478A16] text-white'
                     : 'text-slate-700 hover:bg-white'
                 }`}
               >
@@ -367,7 +364,7 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
                 }}
                 className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[11px] font-extrabold transition-colors sm:text-xs ${
                   recoveryMethod === 'code'
-                    ? 'bg-[#661278] text-white'
+                    ? 'bg-[#478A16] text-white'
                     : 'text-slate-700 hover:bg-white'
                 }`}
               >
@@ -381,7 +378,7 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
                 }}
                 className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[11px] font-extrabold transition-colors sm:text-xs ${
                   recoveryMethod === 'personnel'
-                    ? 'bg-[#661278] text-white'
+                    ? 'bg-[#478A16] text-white'
                     : 'text-slate-700 hover:bg-white'
                 }`}
               >
@@ -390,11 +387,11 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
             </div>
 
             {recoveryMethod === 'question' && (
-              <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="space-y-2 rounded-2xl border border-slate-200 bg-[#F7F9F4] p-3.5">
                 <div className="text-xs font-extrabold text-slate-700">
                   Pertanyaan Keamanan Admin:
                 </div>
-                <div className="text-sm font-bold text-[#661278]">
+                <div className="text-sm font-bold text-[#2B5B0C]">
                   {adminAuth.securityQuestion}
                 </div>
                 <input
@@ -405,13 +402,13 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
                     setError('');
                   }}
                   placeholder="Ketik jawaban keamanan..."
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-[#661278] focus:outline-none"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-[#478A16] focus:outline-none"
                 />
               </div>
             )}
 
             {recoveryMethod === 'code' && (
-              <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="space-y-2 rounded-2xl border border-slate-200 bg-[#F7F9F4] p-3.5">
                 <div className="text-xs font-extrabold text-slate-700">
                   Kode Pemulihan Admin / 6 Karakter Akhir ID Spreadsheet
                 </div>
@@ -426,15 +423,15 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
                     setError('');
                   }}
                   placeholder="Kode pemulihan atau 6 digit akhir ID Sheet..."
-                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-[#661278] focus:outline-none"
+                  className="font-num mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:outline-none"
                 />
               </div>
             )}
 
             {recoveryMethod === 'personnel' && (
-              <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-[#F7F9F4] p-3.5">
                 <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
-                  <Users className="h-4 w-4 text-[#661278]" />
+                  <Users className="h-4 w-4 text-[#478A16]" />
                   <span>Konfirmasi Personel Admin Pendamping</span>
                 </div>
                 <select
@@ -461,7 +458,7 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
                       setCoAdminConfirmed(e.target.checked);
                       setError('');
                     }}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#661278]"
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#478A16]"
                   />
                   <span>
                     Saya mengonfirmasi bahwa <strong>{coAdminName || 'Personel Admin lain'}</strong> menyetujui pembukaan akses Mode Admin untuk{' '}
@@ -474,7 +471,7 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
             <div className="flex flex-col gap-2 sm:flex-row">
               <button
                 type="submit"
-                className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#661278] px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-[#4B0A59]"
+                className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#478A16] px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-[#2B5B0C]"
               >
                 <KeyRound className="h-4 w-4" />
                 <span>VERIFIKASI &amp; BUKA AKSES</span>
