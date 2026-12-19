@@ -9,7 +9,7 @@ interface SingleFileHtmlOptions {
  * yang langsung terhubung ke Google Apps Script Web App.
  */
 export function generateSingleFileHtml(opts: SingleFileHtmlOptions): string {
-  const safeUrl = (opts.appsScriptUrl || 'https://script.google.com/macros/s/AKfycbzLJyuzwZa-w8lDjBmS3S9GrCquc7xE6EgouIyVDbfOOHGsELQCiOc3kV7CUr/exec').replace(/'/g, "\\'");
+  const safeUrl = (opts.appsScriptUrl || 'https://script.google.com/macros/s/AKfycbzdIPbDX_i3Vhqlm-Vdq6Zy6k8nQLyH3lTOQgCHUc_7PZSMSHWO4CZy0CSDFXOqHerN/exec').replace(/'/g, "\\'");
   const safeSs = (opts.spreadsheetId || '1D-ayx41N-lThYGU19QIG1duDzT3u_mUvUug1KsPrljQ').replace(/'/g, "\\'");
   const safeDrive = (opts.driveFolderId || '1IdBm9zwtWT6LR4y3O9yVxVzDv5meIgGD').replace(/'/g, "\\'");
 
@@ -220,7 +220,7 @@ export function generateSingleFileHtml(opts: SingleFileHtmlOptions): string {
 <script>
 let API_URL = localStorage.getItem('nawasena_api_url') || '${safeUrl}';
 if (!API_URL || API_URL.indexOf('http') !== 0) {
-  API_URL = 'https://script.google.com/macros/s/AKfycbzLJyuzwZa-w8lDjBmS3S9GrCquc7xE6EgouIyVDbfOOHGsELQCiOc3kV7CUr/exec';
+  API_URL = 'https://script.google.com/macros/s/AKfycbzdIPbDX_i3Vhqlm-Vdq6Zy6k8nQLyH3lTOQgCHUc_7PZSMSHWO4CZy0CSDFXOqHerN/exec';
 }
 let isAdmin = false;
 const today = () => new Date().toISOString().slice(0, 10);

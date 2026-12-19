@@ -20,7 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CustomColumn, InventarisItem, RoomGICheck } from '../types';
+import { CustomColumn, InventarisItem, RoomGICheck, UploadProgressInfo } from '../types';
 import { todayISO } from '../services/storageService';
 import {
   computeEffectiveRoomItems,
@@ -65,13 +65,16 @@ interface InventarisListProps {
   onAddNew: (defaultRoom?: string) => void;
   onQuickAddRoom?: () => void;
   onDeleteRoom?: (roomName: string) => Promise<void>;
+  onDeleteRoomsBatch?: (roomNames: string[]) => Promise<void>;
   onEdit: (item: InventarisItem) => void;
   onDelete: (item: InventarisItem) => void;
+  onDeleteBatch?: (items: InventarisItem[]) => Promise<void>;
   onAdjustOrDeleteBarang?: (params: AdjustOrDeleteBarangParams) => Promise<void>;
   onUploadRoomRows?: (
     roomName: string,
     rows: RoomTemplateRow[],
-    uploadMode: 'tambah' | 'ganti'
+    uploadMode: 'tambah' | 'ganti',
+    onProgress?: (info: UploadProgressInfo) => void
   ) => Promise<void>;
   onOpenVerifyRoom?: (roomName: string) => void;
   onShowFeedback?: (
@@ -95,8 +98,10 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   onAddNew,
   onQuickAddRoom,
   onDeleteRoom,
+  onDeleteRoomsBatch,
   onEdit,
   onDelete,
+  onDeleteBatch,
   onAdjustOrDeleteBarang,
   onUploadRoomRows,
   onOpenVerifyRoom,
@@ -111,12 +116,23 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   const [deletingRoom, setDeletingRoom] = useState(false);
   const [expandedGlobalItem, setExpandedGlobalItem] = useState<string | null>(null);
 
+  // Centang Pilih Banyak Barang (Admin)
+  const [selectedItemKeys, setSelectedItemKeys] = useState<Set<string>>(() => new Set());
+  const [showConfirmDeleteBatch, setShowConfirmDeleteBatch] = useState(false);
+  const [deletingBatch, setDeletingBatch] = useState(false);
+
+  // Modal Pilih Kamar yang Mau Dihapus (Admin)
+  const [showDeleteRoomsModal, setShowDeleteRoomsModal] = useState(false);
+  const [selectedRoomsToDelete, setSelectedRoomsToDelete] = useState<Set<string>>(() => new Set());
+  const [deletingRoomsBatch, setDeletingRoomsBatch] = useState(false);
+
   // Upload Excel Per Kamar
   const [uploadRoom, setUploadRoom] = useState<string>(rooms[0] || '');
   const [uploadMode, setUploadMode] = useState<'tambah' | 'ganti'>('tambah');
   const [pendingUploadRows, setPendingUploadRows] = useState<RoomTemplateRow[] | null>(null);
   const [pendingUploadFileName, setPendingUploadFileName] = useState('');
   const [uploadingExcel, setUploadingExcel] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgressInfo | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Modal [PILIH BARANG] (Admin: Kurangi Jumlah / Hapus Sebagian / Hapus Total)
@@ -380,9 +396,123 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   const handleConfirmUploadRows = async () => {
     if (!pendingUploadRows || !uploadRoom || !onUploadRoomRows) return;
     setUploadingExcel(true);
-    await onUploadRoomRows(uploadRoom, pendingUploadRows, uploadMode);
+    setUploadProgress(null);
+    await onUploadRoomRows(uploadRoom, pendingUploadRows, uploadMode, (info) =>
+      setUploadProgress(info)
+    );
     setUploadingExcel(false);
     setPendingUploadRows(null);
+  };
+
+  const makeRowKey = (ruangan: string, namaBarang: string) =>
+    `${normalizeTextKey(ruangan)}__${normalizeTextKey(namaBarang)}`;
+
+  const selectedItemsList = useMemo(() => {
+    if (selectedItemKeys.size === 0) return [] as InventarisItem[];
+    return effectiveRoomItems
+      .filter((row) => selectedItemKeys.has(makeRowKey(row.ruangan, row.namaBarang)))
+      .map((row, idx): InventarisItem =>
+        row.sourceItem || {
+          id: row.id,
+          nomor: idx + 1,
+          kelompok: row.ruangan,
+          inspectionDate: row.tanggalUpdate,
+          namaBarang: row.namaBarang,
+          stock: row.total,
+          tanggalMasuk: '',
+          qtyIn: 0,
+          tanggalKeluar: '',
+          qtyOut: 0,
+          baik: row.baik,
+          kurang: row.kurang,
+          buruk: row.buruk,
+          totalStock: row.total,
+        }
+      );
+  }, [effectiveRoomItems, selectedItemKeys]);
+
+  const allFilteredSelected =
+    filteredPerKamar.length > 0 &&
+    filteredPerKamar.every((row) =>
+      selectedItemKeys.has(makeRowKey(row.ruangan, row.namaBarang))
+    );
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedItemKeys((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        filteredPerKamar.forEach((row) =>
+          next.delete(makeRowKey(row.ruangan, row.namaBarang))
+        );
+      } else {
+        filteredPerKamar.forEach((row) =>
+          next.add(makeRowKey(row.ruangan, row.namaBarang))
+        );
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectRow = (ruangan: string, namaBarang: string) => {
+    const key = makeRowKey(ruangan, namaBarang);
+    setSelectedItemKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const handleConfirmDeleteSelectedItems = async () => {
+    if (selectedItemsList.length === 0) return;
+    setDeletingBatch(true);
+    try {
+      if (onDeleteBatch) {
+        await onDeleteBatch(selectedItemsList);
+      } else {
+        for (const it of selectedItemsList) {
+          onDelete(it);
+        }
+      }
+      setSelectedItemKeys(new Set());
+      setShowConfirmDeleteBatch(false);
+    } finally {
+      setDeletingBatch(false);
+    }
+  };
+
+  const toggleSelectRoomToDelete = (roomName: string) => {
+    setSelectedRoomsToDelete((prev) => {
+      const next = new Set(prev);
+      if (next.has(roomName)) next.delete(roomName);
+      else next.add(roomName);
+      return next;
+    });
+  };
+
+  const handleConfirmDeleteSelectedRooms = async () => {
+    const targets = Array.from(selectedRoomsToDelete);
+    if (targets.length === 0) return;
+    setDeletingRoomsBatch(true);
+    try {
+      if (onDeleteRoomsBatch) {
+        await onDeleteRoomsBatch(targets);
+      } else if (onDeleteRoom) {
+        for (const rm of targets) {
+          await onDeleteRoom(rm);
+        }
+      }
+      if (
+        selectedRoom &&
+        targets.some((rm) => normalizeTextKey(rm) === normalizeTextKey(selectedRoom))
+      ) {
+        setSelectedRoom('');
+      }
+      setSelectedRoomsToDelete(new Set());
+      setShowDeleteRoomsModal(false);
+    } finally {
+      setDeletingRoomsBatch(false);
+    }
   };
 
   const handleExportPdf = () => {
@@ -580,37 +710,52 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
                 Tampilan 3 kartu berderet ke samping. Klik ulang kartu aktif untuk tampilkan semua ruangan.
               </p>
             </div>
-            {selectedRoom && (
-              <div className="flex flex-wrap items-center gap-2">
-                {isAdmin && onOpenVerifyRoom && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenVerifyRoom(selectedRoom)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#478A16] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#2B5B0C]"
-                  >
-                    <span>Verifikasi / ACC {selectedRoom}</span>
-                  </button>
-                )}
-                {isAdmin && onDeleteRoom && (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteRoom(selectedRoom)}
-                    className="inline-flex items-center gap-1 rounded-xl border-2 border-red-300 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-700 hover:bg-red-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>HAPUS KAMAR</span>
-                  </button>
-                )}
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && (onDeleteRoomsBatch || onDeleteRoom) && rooms.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setSelectedRoom('')}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[#478A16] bg-[#EEF7E2] px-3 py-1.5 text-xs font-extrabold text-[#2B5B0C]"
+                  onClick={() => {
+                    setSelectedRoomsToDelete(new Set(selectedRoom ? [selectedRoom] : []));
+                    setShowDeleteRoomsModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border-2 border-red-300 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-700 hover:bg-red-100"
                 >
-                  <X className="h-3.5 w-3.5" />
-                  <span>Tampilkan Semua Kamar</span>
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Pilih Kamar Hapus</span>
                 </button>
-              </div>
-            )}
+              )}
+              {selectedRoom && (
+                <>
+                  {isAdmin && onOpenVerifyRoom && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenVerifyRoom(selectedRoom)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#478A16] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#2B5B0C]"
+                    >
+                      <span>Verifikasi / ACC {selectedRoom}</span>
+                    </button>
+                  )}
+                  {isAdmin && onDeleteRoom && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteRoom(selectedRoom)}
+                      className="inline-flex items-center gap-1 rounded-xl border-2 border-red-300 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-700 hover:bg-red-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>HAPUS KAMAR</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRoom('')}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#478A16] bg-[#EEF7E2] px-3 py-1.5 text-xs font-extrabold text-[#2B5B0C]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Tampilkan Semua Kamar</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
@@ -760,6 +905,45 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
               </button>
             </div>
           </div>
+
+          {uploadProgress && uploadProgress.total > 0 && (() => {
+            const pct = Math.round((uploadProgress.current / uploadProgress.total) * 100);
+            const hasFail = uploadProgress.failed > 0;
+            const isDone = uploadProgress.current >= uploadProgress.total && !uploadingExcel;
+            return (
+              <div
+                className={`mt-3 space-y-2 rounded-2xl border-2 p-3.5 ${
+                  hasFail
+                    ? 'border-red-300 bg-red-50'
+                    : isDone
+                    ? 'border-[#478A16] bg-[#EEF7E2]'
+                    : 'border-[#478A16]/50 bg-white'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold">
+                  <span className={hasFail ? 'text-red-800' : 'text-[#2B5B0C]'}>
+                    {uploadProgress.current} data dari {uploadProgress.total} data terupload ({pct}%)
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600">
+                    Berhasil: {uploadProgress.succeeded} • Gagal: {uploadProgress.failed}
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      hasFail ? 'bg-red-500' : 'bg-[#478A16]'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                {hasFail && uploadProgress.errorMessage && (
+                  <div className="text-[11px] font-bold text-red-700">
+                    Catatan gagal: {uploadProgress.errorMessage}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </section>
       )}
 
@@ -840,62 +1024,113 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
 
       {/* TABEL DATA */}
       {mode === 'per_kamar' ? (
-        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px] border-collapse text-left text-sm">
-              <thead>
-                <tr className="bg-[#478A16] text-xs font-extrabold uppercase text-white">
-                  <th className="px-4 py-3.5">Ruangan</th>
-                  <th className="px-4 py-3.5">Nama Barang</th>
-                  <th className="px-4 py-3.5 text-right">Baik</th>
-                  <th className="px-4 py-3.5 text-right">Kurang Baik</th>
-                  <th className="px-4 py-3.5 text-right">Perlu Diganti / Rusak</th>
-                  <th className="px-4 py-3.5 text-right">Total</th>
-                  <th className="px-4 py-3.5 text-center">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredPerKamar.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-10 text-center text-sm font-semibold text-slate-500"
-                    >
-                      Belum ada data barang. Klik &ldquo;+ Tambah Barang&rdquo; atau upload Template Excel per kamar.
-                    </td>
+        <div className="space-y-3">
+          {isAdmin && selectedItemKeys.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-red-300 bg-red-50 px-4 py-3 shadow-xs">
+              <span className="text-xs font-extrabold text-red-900 sm:text-sm">
+                {selectedItemKeys.size} barang dipilih untuk dihapus
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedItemKeys(new Set())}
+                  className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal Pilih
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmDeleteBatch(true)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-red-600 px-4 text-xs font-extrabold text-white hover:bg-red-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Hapus Barang Terpilih ({selectedItemKeys.size})</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[740px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="bg-[#478A16] text-xs font-extrabold uppercase text-white">
+                    {isAdmin && (
+                      <th className="w-11 px-3 py-3.5 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allFilteredSelected}
+                          onChange={toggleSelectAllFiltered}
+                          title="Pilih Semua Barang"
+                          aria-label="Pilih Semua Barang"
+                          className="h-4 w-4 cursor-pointer rounded accent-[#2B5B0C]"
+                        />
+                      </th>
+                    )}
+                    <th className="px-4 py-3.5">Ruangan</th>
+                    <th className="px-4 py-3.5">Nama Barang</th>
+                    <th className="px-4 py-3.5 text-right">Baik</th>
+                    <th className="px-4 py-3.5 text-right">Kurang Baik</th>
+                    <th className="px-4 py-3.5 text-right">Perlu Diganti / Rusak</th>
+                    <th className="px-4 py-3.5 text-right">Total</th>
+                    <th className="px-4 py-3.5 text-center">Aksi</th>
                   </tr>
-                ) : (
-                  filteredPerKamar.map((row, idx) => {
-                    const editableItem: InventarisItem = row.sourceItem || {
-                      id: row.id,
-                      nomor: idx + 1,
-                      kelompok: row.ruangan,
-                      inspectionDate: row.tanggalUpdate,
-                      namaBarang: row.namaBarang,
-                      stock: row.total,
-                      tanggalMasuk: '',
-                      qtyIn: 0,
-                      tanggalKeluar: '',
-                      qtyOut: 0,
-                      baik: row.baik,
-                      kurang: row.kurang,
-                      buruk: row.buruk,
-                      totalStock: row.total,
-                    };
-                    return (
-                      <tr
-                        key={`${row.ruangan}-${row.namaBarang}`}
-                        className="hover:bg-[#F7F9F4]"
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredPerKamar.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={isAdmin ? 8 : 7}
+                        className="px-4 py-10 text-center text-sm font-semibold text-slate-500"
                       >
-                        <td className="px-4 py-3 font-bold text-[#2B5B0C]">
-                          <div className="flex items-center gap-1.5">
-                            <BedDouble className="h-4 w-4 shrink-0 text-[#478A16]" />
-                            <span>{row.ruangan}</span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 font-bold text-slate-900">
-                          {row.namaBarang}
-                        </td>
+                        Belum ada data barang. Klik &ldquo;+ Tambah Barang&rdquo; atau upload Template Excel per kamar.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPerKamar.map((row, idx) => {
+                      const rowKey = makeRowKey(row.ruangan, row.namaBarang);
+                      const isChecked = selectedItemKeys.has(rowKey);
+                      const editableItem: InventarisItem = row.sourceItem || {
+                        id: row.id,
+                        nomor: idx + 1,
+                        kelompok: row.ruangan,
+                        inspectionDate: row.tanggalUpdate,
+                        namaBarang: row.namaBarang,
+                        stock: row.total,
+                        tanggalMasuk: '',
+                        qtyIn: 0,
+                        tanggalKeluar: '',
+                        qtyOut: 0,
+                        baik: row.baik,
+                        kurang: row.kurang,
+                        buruk: row.buruk,
+                        totalStock: row.total,
+                      };
+                      return (
+                        <tr
+                          key={`${row.ruangan}-${row.namaBarang}`}
+                          className={isChecked ? 'bg-red-50/60 hover:bg-red-50' : 'hover:bg-[#F7F9F4]'}
+                        >
+                          {isAdmin && (
+                            <td className="px-3 py-3 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleSelectRow(row.ruangan, row.namaBarang)}
+                                aria-label={`Pilih ${row.namaBarang} di ${row.ruangan}`}
+                                className="h-4 w-4 cursor-pointer rounded accent-red-600"
+                              />
+                            </td>
+                          )}
+                          <td className="px-4 py-3 font-bold text-[#2B5B0C]">
+                            <div className="flex items-center gap-1.5">
+                              <BedDouble className="h-4 w-4 shrink-0 text-[#478A16]" />
+                              <span>{row.ruangan}</span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-900">
+                            {row.namaBarang}
+                          </td>
                         <td className="font-num px-4 py-3 text-right font-extrabold text-[#478A16]">
                           {row.baik}
                         </td>
@@ -944,8 +1179,9 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
                     );
                   })
                 )}
-              </tbody>
-            </table>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       ) : (
@@ -1589,6 +1825,169 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
                 className="min-h-[44px] flex-1 rounded-2xl bg-red-600 text-sm font-extrabold text-white hover:bg-red-700 disabled:opacity-60"
               >
                 {deletingRoom ? 'Menghapus...' : 'Ya, Hapus Kamar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KONFIRMASI HAPUS BANYAK BARANG TERCENTANG */}
+      {showConfirmDeleteBatch && selectedItemsList.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
+          <div className="animate-pop-in flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border-2 border-red-300 bg-white shadow-2xl">
+            <div className="border-b border-red-100 bg-red-50 px-5 py-4">
+              <h3 className="text-base font-extrabold text-red-900 sm:text-lg">
+                Hapus {selectedItemsList.length} Barang Terpilih?
+              </h3>
+              <p className="mt-1 text-xs font-semibold text-red-800">
+                Data barang di bawah ini akan dihapus permanen dan Inventaris Global otomatis diperbarui.
+              </p>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 py-3">
+              <ul className="divide-y divide-slate-100 text-xs sm:text-sm">
+                {selectedItemsList.map((it) => (
+                  <li
+                    key={`${it.kelompok}-${it.namaBarang}`}
+                    className="flex items-center justify-between gap-2 py-2"
+                  >
+                    <div>
+                      <div className="font-bold text-slate-900">{it.namaBarang}</div>
+                      <div className="text-[11px] font-semibold text-[#2B5B0C]">
+                        {it.kelompok || '-'}
+                      </div>
+                    </div>
+                    <span className="font-num text-xs font-extrabold text-slate-600">
+                      {it.totalStock} unit
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex gap-2 border-t border-slate-100 bg-slate-50 px-5 py-4">
+              <button
+                type="button"
+                disabled={deletingBatch}
+                onClick={() => setShowConfirmDeleteBatch(false)}
+                className="min-h-[44px] flex-1 rounded-2xl border border-slate-300 bg-white text-sm font-bold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingBatch}
+                onClick={handleConfirmDeleteSelectedItems}
+                className="min-h-[44px] flex-1 rounded-2xl bg-red-600 text-sm font-extrabold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {deletingBatch
+                  ? 'Menghapus...'
+                  : `Ya, Hapus (${selectedItemsList.length})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PILIH KAMAR YANG MAU DIHAPUS */}
+      {showDeleteRoomsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
+          <div className="animate-pop-in flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border-2 border-red-300 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-2 border-b border-red-100 bg-red-50 px-5 py-4">
+              <div>
+                <h3 className="text-base font-extrabold text-red-900 sm:text-lg">
+                  Pilih Kamar yang Mau Dihapus
+                </h3>
+                <p className="mt-1 text-xs font-semibold text-red-800">
+                  Centang 1 atau beberapa kamar. Perhatian: seluruh data barang di dalam kamar yang dipilih juga akan ikut terhapus.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDeleteRoomsModal(false)}
+                className="rounded-xl p-1.5 text-red-700 hover:bg-red-100"
+                aria-label="Tutup"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between border-b border-slate-100 bg-white px-5 py-2.5 text-xs font-bold">
+              <span className="text-slate-700">
+                Terpilih: <strong className="text-red-700">{selectedRoomsToDelete.size}</strong> dari {rooms.length} kamar
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedRoomsToDelete(new Set(rooms))}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-extrabold text-slate-700 hover:bg-slate-50"
+                >
+                  Pilih Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRoomsToDelete(new Set())}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-extrabold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal Semua
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-3">
+              <div className="space-y-2">
+                {rooms.map((rm) => {
+                  const st = roomStatsMap.get(normalizeTextKey(rm)) || {
+                    jenis: 0,
+                    total: 0,
+                    rusak: 0,
+                  };
+                  const checked = selectedRoomsToDelete.has(rm);
+                  return (
+                    <label
+                      key={rm}
+                      className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border-2 px-3.5 py-2.5 transition-colors ${
+                        checked
+                          ? 'border-red-400 bg-red-50'
+                          : 'border-slate-200 bg-[#F7F9F4] hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSelectRoomToDelete(rm)}
+                          className="h-4 w-4 cursor-pointer rounded accent-red-600"
+                        />
+                        <span className="text-sm font-extrabold text-slate-900">
+                          {rm}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-bold text-slate-600">
+                        {st.jenis} jenis / {st.total} unit
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex gap-2 border-t border-slate-100 bg-slate-50 px-5 py-4">
+              <button
+                type="button"
+                disabled={deletingRoomsBatch}
+                onClick={() => setShowDeleteRoomsModal(false)}
+                className="min-h-[44px] flex-1 rounded-2xl border border-slate-300 bg-white text-sm font-bold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingRoomsBatch || selectedRoomsToDelete.size === 0}
+                onClick={handleConfirmDeleteSelectedRooms}
+                className="min-h-[44px] flex-1 rounded-2xl bg-red-600 text-sm font-extrabold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingRoomsBatch
+                  ? 'Menghapus...'
+                  : `Hapus ${selectedRoomsToDelete.size} Kamar Terpilih`}
               </button>
             </div>
           </div>

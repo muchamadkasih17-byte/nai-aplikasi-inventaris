@@ -191,3 +191,13 @@ export interface AppDataState {
   hasilCekData?: HasilCekApiData | null;
   lastSyncedAt: string | null;
 }
+
+export interface UploadProgressInfo {
+  current: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  itemLabel?: string;
+  errorMessage?: string;
+}
+

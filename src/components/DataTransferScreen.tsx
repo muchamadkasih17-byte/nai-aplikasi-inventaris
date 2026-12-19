@@ -12,7 +12,7 @@ import {
   Lock,
   Upload,
 } from 'lucide-react';
-import { AppDataState, InventarisItem } from '../types';
+import { AppDataState, InventarisItem, UploadProgressInfo } from '../types';
 import {
   AllRoomsTemplateRow,
   downloadAllRoomsTemplateXlsx,
@@ -30,15 +30,20 @@ interface DataTransferScreenProps {
   onBack: () => void;
   onRequestAdmin: () => void;
   onSyncFromMainSheet: () => Promise<boolean>;
-  onPushRoomToSheet?: (roomName: string) => Promise<{ ok: boolean; error?: string }>;
+  onPushRoomToSheet?: (
+    roomName: string,
+    onProgress?: (info: UploadProgressInfo) => void
+  ) => Promise<{ ok: boolean; error?: string }>;
   onUploadRoomRows?: (
     roomName: string,
     rows: RoomTemplateRow[],
-    uploadMode: 'tambah' | 'ganti'
+    uploadMode: 'tambah' | 'ganti',
+    onProgress?: (info: UploadProgressInfo) => void
   ) => Promise<void>;
   onUploadAllRoomsRows?: (
     rows: AllRoomsTemplateRow[],
-    uploadMode: 'tambah' | 'ganti'
+    uploadMode: 'tambah' | 'ganti',
+    onProgress?: (info: UploadProgressInfo) => void
   ) => Promise<void>;
   onApplyImportedData?: unknown;
   onRecordBarangKeluar?: (
@@ -72,6 +77,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   const [pendingRoomFileName, setPendingRoomFileName] = useState('');
   const [uploadingRoom, setUploadingRoom] = useState(false);
   const [roomError, setRoomError] = useState('');
+  const [roomProgress, setRoomProgress] = useState<UploadProgressInfo | null>(null);
   const roomFileRef = useRef<HTMLInputElement | null>(null);
 
   // === BAGIAN B: TEMPLATE UNTUK SELURUH KAMAR ===
@@ -80,6 +86,7 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   const [pendingAllFileName, setPendingAllFileName] = useState('');
   const [uploadingAll, setUploadingAll] = useState(false);
   const [allError, setAllError] = useState('');
+  const [allProgress, setAllProgress] = useState<UploadProgressInfo | null>(null);
   const allFileRef = useRef<HTMLInputElement | null>(null);
 
   // Sinkronkan kamar terpilih jika daftar rooms berubah (mis. setelah hapus/upload)
@@ -144,12 +151,14 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
       return;
     }
     setPullingRoom(true);
+    setRoomProgress(null);
     try {
-      const res = await onPushRoomToSheet(selectedRoom);
+      const res = await onPushRoomToSheet(selectedRoom, (info) =>
+        setRoomProgress(info)
+      );
       if (!res.ok) {
         const msg = res.error || 'Gagal mengirim data kamar ke Google Spreadsheet.';
         setRoomError(msg);
-        onShowFeedback('error', 'Gagal Tarik Data Kamar', msg);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Terjadi kesalahan saat mengirim data kamar.';
@@ -192,8 +201,11 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
     if (!pendingRoomRows || !selectedRoom || !onUploadRoomRows) return;
     setRoomError('');
     setUploadingRoom(true);
+    setRoomProgress(null);
     try {
-      await onUploadRoomRows(selectedRoom, pendingRoomRows, roomUploadMode);
+      await onUploadRoomRows(selectedRoom, pendingRoomRows, roomUploadMode, (info) =>
+        setRoomProgress(info)
+      );
       setPendingRoomRows(null);
       setPendingRoomFileName('');
     } catch (err) {
@@ -233,8 +245,11 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
     if (!pendingAllRows || !onUploadAllRoomsRows) return;
     setAllError('');
     setUploadingAll(true);
+    setAllProgress(null);
     try {
-      await onUploadAllRoomsRows(pendingAllRows, allUploadMode);
+      await onUploadAllRoomsRows(pendingAllRows, allUploadMode, (info) =>
+        setAllProgress(info)
+      );
       setPendingAllRows(null);
       setPendingAllFileName('');
     } catch (err) {
@@ -405,6 +420,50 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
             </table>
           </div>
         </div>
+
+        {roomProgress && roomProgress.total > 0 && (() => {
+          const pct = Math.round((roomProgress.current / roomProgress.total) * 100);
+          const hasFail = roomProgress.failed > 0;
+          const isDone = roomProgress.current >= roomProgress.total && !pullingRoom && !uploadingRoom;
+          return (
+            <div
+              className={`space-y-2 rounded-2xl border-2 p-4 ${
+                hasFail
+                  ? 'border-red-300 bg-red-50'
+                  : isDone
+                  ? 'border-[#478A16] bg-[#EEF7E2]'
+                  : 'border-[#478A16]/50 bg-[#F7F9F4]'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold sm:text-sm">
+                <span className={hasFail ? 'text-red-800' : 'text-[#2B5B0C]'}>
+                  {roomProgress.current} data dari {roomProgress.total} data terupload ({pct}%)
+                </span>
+                <span className="text-[11px] font-bold text-slate-600">
+                  Berhasil: {roomProgress.succeeded} • Gagal: {roomProgress.failed}
+                </span>
+              </div>
+              <div className="h-3 w-full overflow-hidden rounded-full bg-white ring-1 ring-slate-200">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    hasFail ? 'bg-red-500' : 'bg-[#478A16]'
+                  }`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              {roomProgress.itemLabel && !isDone && (
+                <div className="text-[11px] font-semibold text-slate-600">
+                  Sedang mengirim: {roomProgress.itemLabel}
+                </div>
+              )}
+              {hasFail && roomProgress.errorMessage && (
+                <div className="text-xs font-bold text-red-700">
+                  Catatan gagal: {roomProgress.errorMessage}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {roomError && (
           <div className="flex items-start gap-2 rounded-2xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-red-800 sm:text-sm">
@@ -598,6 +657,50 @@ export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
             </button>
           </div>
         </div>
+
+        {allProgress && allProgress.total > 0 && (() => {
+          const pct = Math.round((allProgress.current / allProgress.total) * 100);
+          const hasFail = allProgress.failed > 0;
+          const isDone = allProgress.current >= allProgress.total && !uploadingAll;
+          return (
+            <div
+              className={`space-y-2 rounded-2xl border-2 p-4 ${
+                hasFail
+                  ? 'border-red-300 bg-red-50'
+                  : isDone
+                  ? 'border-[#8A22A7] bg-[#F5EDFD]'
+                  : 'border-[#8A22A7]/50 bg-[#F5EDFD]/50'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold sm:text-sm">
+                <span className={hasFail ? 'text-red-800' : 'text-[#681882]'}>
+                  {allProgress.current} data dari {allProgress.total} data terupload ({pct}%)
+                </span>
+                <span className="text-[11px] font-bold text-slate-600">
+                  Berhasil: {allProgress.succeeded} • Gagal: {allProgress.failed}
+                </span>
+              </div>
+              <div className="h-3 w-full overflow-hidden rounded-full bg-white ring-1 ring-slate-200">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    hasFail ? 'bg-red-500' : 'bg-[#8A22A7]'
+                  }`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              {allProgress.itemLabel && !isDone && (
+                <div className="text-[11px] font-semibold text-slate-600">
+                  Sedang mengirim: {allProgress.itemLabel}
+                </div>
+              )}
+              {hasFail && allProgress.errorMessage && (
+                <div className="text-xs font-bold text-red-700">
+                  Catatan gagal: {allProgress.errorMessage}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {allError && (
           <div className="flex items-start gap-2 rounded-2xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-red-800 sm:text-sm">

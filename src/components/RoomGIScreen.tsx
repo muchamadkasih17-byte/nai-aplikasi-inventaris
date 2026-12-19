@@ -86,11 +86,14 @@ interface RoomGIScreenProps {
   ) => Promise<void>;
   onEditInventarisItem?: (item: InventarisItem) => void;
   onDeleteInventarisItem?: (item: InventarisItem) => Promise<void>;
+  onDeleteInventarisBatch?: (items: InventarisItem[]) => Promise<void>;
+  onDeleteRoomsBatch?: (roomNames: string[]) => Promise<void>;
   onAdjustOrDeleteBarang?: (params: AdjustOrDeleteBarangParams) => Promise<void>;
   onUploadRoomRows?: (
     roomName: string,
     rows: RoomTemplateRow[],
-    uploadMode: 'tambah' | 'ganti'
+    uploadMode: 'tambah' | 'ganti',
+    onProgress?: (info: import('../types').UploadProgressInfo) => void
   ) => Promise<void>;
   onSubmitChecksImmediate: (
     checks: RoomGICheck[]
@@ -185,6 +188,8 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
   onSaveQuickBarang,
   onEditInventarisItem,
   onDeleteInventarisItem,
+  onDeleteInventarisBatch,
+  onDeleteRoomsBatch,
   onAdjustOrDeleteBarang,
   onUploadRoomRows,
   onSubmitChecksImmediate,
@@ -1219,6 +1224,8 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
               await onDeleteInventarisItem(item);
             }
           }}
+          onDeleteBatch={onDeleteInventarisBatch}
+          onDeleteRoomsBatch={onDeleteRoomsBatch}
           onAdjustOrDeleteBarang={onAdjustOrDeleteBarang}
           onUploadRoomRows={onUploadRoomRows}
           onShowFeedback={onShowFeedback}

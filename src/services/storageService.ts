@@ -19,10 +19,13 @@ import {
   DEFAULT_SPREADSHEET_ID,
 } from '../utils/appsScriptCode';
 
-export const API_URL =
+export const LEGACY_API_URL =
   'https://script.google.com/macros/s/AKfycbzLJyuzwZa-w8lDjBmS3S9GrCquc7xE6EgouIyVDbfOOHGsELQCiOc3kV7CUr/exec';
 
-const STORAGE_KEY = 'nawasena_aset_state_v3';
+export const API_URL =
+  'https://script.google.com/macros/s/AKfycbzdIPbDX_i3Vhqlm-Vdq6Zy6k8nQLyH3lTOQgCHUc_7PZSMSHWO4CZy0CSDFXOqHerN/exec';
+
+const STORAGE_KEY = 'nawasena_aset_state_v4';
 
 export function todayISO(): string {
   const now = new Date();
@@ -52,7 +55,6 @@ export const DEFAULT_ROOMS: string[] = [
   'Aula Luar - Depan',
   'Aula Dalam',
   'Pantry',
-  'Gudang',
 ];
 
 export function getInitialState(): AppDataState {
@@ -73,7 +75,23 @@ export function getInitialState(): AppDataState {
 
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaultState;
+    if (!raw) {
+      // Bersihkan sisa cache lama (v3) & draft pengajuan/cek kamar agar uji coba benar-benar kosong
+      [
+        'nawasena_aset_state_v3',
+        INV_DRAFTS_KEY,
+        PENGAJUAN_DRAFTS_KEY,
+        AJUKAN_BARANG_SESSION_KEY,
+        DAILY_CEK_SESSION_KEY,
+      ].forEach((oldKey) => {
+        try {
+          localStorage.removeItem(oldKey);
+        } catch {
+          // abaikan
+        }
+      });
+      return defaultState;
+    }
     const parsed = JSON.parse(raw) as Partial<AppDataState>;
     const savedRooms =
       Array.isArray(parsed.rooms) && parsed.rooms.length > 0
@@ -82,9 +100,11 @@ export function getInitialState(): AppDataState {
     return {
       ...defaultState,
       ...parsed,
-      appsScriptUrl: isValidAppsScriptUrl(parsed.appsScriptUrl || '')
-        ? parsed.appsScriptUrl!
-        : API_URL,
+      appsScriptUrl:
+        isValidAppsScriptUrl(parsed.appsScriptUrl || '') &&
+        parsed.appsScriptUrl!.trim() !== LEGACY_API_URL
+          ? parsed.appsScriptUrl!.trim()
+          : API_URL,
       inventaris: Array.isArray(parsed.inventaris) ? parsed.inventaris : [],
       customColumns: Array.isArray(parsed.customColumns)
         ? parsed.customColumns

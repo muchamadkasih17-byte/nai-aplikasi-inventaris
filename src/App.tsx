@@ -33,6 +33,7 @@ import {
   PengajuanStatus,
   RoomGICheck,
   StaffFeatureConfig,
+  UploadProgressInfo,
 } from './types';
 import {
   addOwnedPengajuanId,
@@ -45,6 +46,7 @@ import {
   fetchPengajuan,
   fetchStock,
   getInitialState,
+  LEGACY_API_URL,
   loadAdminAuthConfig,
   loadAppPreferences,
   loadDailyCekSession,
@@ -254,11 +256,17 @@ export default function App() {
   }, []);
 
   // Muat data terbaru dari Google Apps Script saat dibuka & kembali ke tab
+  // (lewati auto-pull dari URL lama agar 13 kamar kosong & pengajuan bersih tidak tertimpa data lama 17 kamar)
   useEffect(() => {
+    const activeUrl = (state.appsScriptUrl || '').trim();
+    if (!activeUrl || activeUrl === LEGACY_API_URL) {
+      return;
+    }
+
     let cancelled = false;
     let lastAutoSync = Date.now();
 
-    pullFromAppsScript(state.appsScriptUrl).then((res) => {
+    pullFromAppsScript(activeUrl).then((res) => {
       if (!cancelled && res.ok && res.data) {
         applyRemoteData(res.data);
       }
@@ -269,7 +277,7 @@ export default function App() {
       const now = Date.now();
       if (now - lastAutoSync < 15000) return;
       lastAutoSync = now;
-      pullFromAppsScript(state.appsScriptUrl).then((res) => {
+      pullFromAppsScript(activeUrl).then((res) => {
         if (!cancelled && res.ok && res.data) {
           applyRemoteData(res.data);
         }
@@ -288,7 +296,8 @@ export default function App() {
 
   const syncMenuFromApi = useCallback(
     async (target: MenuScreen) => {
-      const url = state.appsScriptUrl;
+      const url = (state.appsScriptUrl || '').trim();
+      if (!url || url === LEGACY_API_URL) return;
       if (target === 'home' || target === 'laporan') {
         const res = await pullFromAppsScript(url);
         if (res.ok && res.data) applyRemoteData(res.data);
@@ -833,6 +842,71 @@ export default function App() {
     );
   };
 
+  const handleDeleteInventarisBatch = async (itemsToDelete: InventarisItem[]) => {
+    if (!isAdmin) {
+      showFeedback('error', 'Akses Ditolak, Hanya untuk Admin.');
+      return;
+    }
+    if (itemsToDelete.length === 0) return;
+
+    const idSet = new Set(itemsToDelete.map((it) => it.id));
+    const keySet = new Set(
+      itemsToDelete.map(
+        (it) =>
+          `${normalizeTextKey(it.kelompok || '')}__${normalizeTextKey(it.namaBarang)}`
+      )
+    );
+    const roomItemMap = new Map<string, Set<string>>();
+    itemsToDelete.forEach((it) => {
+      const rk = normalizeTextKey(it.kelompok || '');
+      const ik = normalizeTextKey(it.namaBarang);
+      if (!roomItemMap.has(rk)) roomItemMap.set(rk, new Set());
+      roomItemMap.get(rk)!.add(ik);
+    });
+
+    setState((prev) => ({
+      ...prev,
+      inventaris: prev.inventaris.filter((i) => {
+        if (idSet.has(i.id)) return false;
+        const key = `${normalizeTextKey(i.kelompok || '')}__${normalizeTextKey(i.namaBarang)}`;
+        return !keySet.has(key);
+      }),
+      roomChecks: prev.roomChecks.map((chk) => {
+        const delSet = roomItemMap.get(normalizeTextKey(chk.kamar));
+        if (!delSet) return chk;
+        return {
+          ...chk,
+          items: (chk.items || []).filter(
+            (it) => !delSet.has(normalizeTextKey(it.barang))
+          ),
+        };
+      }),
+    }));
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'deleteBarangBatch',
+      items: itemsToDelete.map((it) => ({
+        kelompok: it.kelompok || '',
+        namaBarang: it.namaBarang,
+        nomor: it.nomor,
+      })),
+    });
+
+    if (syncRes.synced) {
+      showFeedback(
+        'success',
+        `${itemsToDelete.length} Barang Berhasil Dihapus`,
+        'Data terpilih dihapus dari aplikasi & Spreadsheet, Inventaris Global otomatis diperbarui.'
+      );
+    } else {
+      showFeedback(
+        'error',
+        `${itemsToDelete.length} Barang Dihapus Lokal — Gagal Sinkron`,
+        syncRes.message || 'Periksa URL Apps Script atau koneksi internet.'
+      );
+    }
+  };
+
   const handleAdjustOrDeleteBarang = async (params: AdjustOrDeleteBarangParams) => {
     if (!isAdmin) {
       showFeedback('error', 'Akses Ditolak, Hanya untuk Admin.');
@@ -990,11 +1064,78 @@ export default function App() {
     );
   };
 
+  // --- HELPER: UPLOAD INVENTARIS PER CHUNK DENGAN PROGRES REAL-TIME ---
+  const uploadInventarisInChunks = async (
+    roomsToEnsure: string[],
+    itemsToUpload: InventarisItem[],
+    onProgress?: (info: UploadProgressInfo) => void
+  ): Promise<{ succeeded: number; failed: number; total: number; errorMessage?: string }> => {
+    const total = itemsToUpload.length;
+    if (total === 0) {
+      const res = await postToAppsScript(state.appsScriptUrl, {
+        action: 'importDataBatch',
+        rooms: roomsToEnsure,
+        inventaris: [],
+        customColumns: state.customColumns,
+      });
+      return res.synced
+        ? { succeeded: 0, failed: 0, total: 0 }
+        : { succeeded: 0, failed: 1, total: 0, errorMessage: res.message };
+    }
+
+    const chunkSize = total <= 10 ? 1 : 5;
+    let succeeded = 0;
+    let failed = 0;
+    let lastError: string | undefined;
+
+    onProgress?.({
+      current: 0,
+      total,
+      succeeded: 0,
+      failed: 0,
+      itemLabel: itemsToUpload[0]?.namaBarang || '',
+    });
+
+    for (let i = 0; i < total; i += chunkSize) {
+      const chunk = itemsToUpload.slice(i, i + chunkSize);
+      const isFirstChunk = i === 0;
+      const isLastChunk = i + chunkSize >= total;
+      const current = Math.min(i + chunk.length, total);
+
+      const syncRes = await postToAppsScript(state.appsScriptUrl, {
+        action: 'importDataBatch',
+        ...(isFirstChunk ? { rooms: roomsToEnsure } : {}),
+        inventaris: chunk,
+        customColumns: state.customColumns,
+        skipPostSync: !isLastChunk,
+      });
+
+      if (syncRes.synced) {
+        succeeded += chunk.length;
+      } else {
+        failed += chunk.length;
+        lastError = syncRes.message || 'Gagal terhubung ke Google Spreadsheet.';
+      }
+
+      onProgress?.({
+        current,
+        total,
+        succeeded,
+        failed,
+        itemLabel: chunk[chunk.length - 1]?.namaBarang || '',
+        errorMessage: lastError,
+      });
+    }
+
+    return { succeeded, failed, total, errorMessage: lastError };
+  };
+
   // --- UPLOAD TEMPLATE EXCEL PER KAMAR ---
   const handleUploadRoomRows = async (
     roomName: string,
     rows: RoomTemplateRow[],
-    uploadMode: 'tambah' | 'ganti'
+    uploadMode: 'tambah' | 'ganti',
+    onProgress?: (info: UploadProgressInfo) => void
   ) => {
     if (!isAdmin) {
       showFeedback('error', 'Akses Ditolak, Hanya untuk Admin.');
@@ -1006,10 +1147,17 @@ export default function App() {
     const today = todayISO();
 
     if (uploadMode === 'ganti') {
-      await postToAppsScript(state.appsScriptUrl, {
+      const clearRes = await postToAppsScript(state.appsScriptUrl, {
         action: 'clearRoomData',
         roomName: cleanRoom,
       });
+      if (!clearRes.synced) {
+        showFeedback(
+          'error',
+          'Gagal Mengosongkan Kamar di Spreadsheet',
+          clearRes.message || 'Periksa URL Apps Script atau koneksi internet.'
+        );
+      }
     }
 
     let createdOrUpdated: InventarisItem[] = [];
@@ -1076,22 +1224,29 @@ export default function App() {
       };
     });
 
-    const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'importDataBatch',
-      rooms: [cleanRoom],
-      inventaris: createdOrUpdated,
-      customColumns: state.customColumns,
-    });
-
-    showFeedback(
-      'success',
-      syncRes.synced
-        ? 'Data Berhasil Disimpan ke Spreadsheet'
-        : 'Data Excel Kamar Tersimpan',
-      `${rows.length} jenis barang di "${cleanRoom}" (${
-        uploadMode === 'ganti' ? 'Mode Ganti Data Kamar' : 'Mode Tambah'
-      }) berhasil disimpan dan Data Global diperbarui.`
+    const uploadResult = await uploadInventarisInChunks(
+      [cleanRoom],
+      createdOrUpdated,
+      onProgress
     );
+
+    if (uploadResult.failed === 0 && uploadResult.total > 0) {
+      showFeedback(
+        'success',
+        `${uploadResult.succeeded} data dari ${uploadResult.total} data terupload`,
+        `Seluruh barang di "${cleanRoom}" (${
+          uploadMode === 'ganti' ? 'Mode Ganti Data Kamar' : 'Mode Tambah'
+        }) berhasil masuk ke Google Spreadsheet & Inventaris Global diperbarui.`
+      );
+    } else {
+      showFeedback(
+        'error',
+        `${uploadResult.succeeded} data dari ${uploadResult.total} data terupload`,
+        `Gagal mengirim ${uploadResult.failed} data ke Google Spreadsheet${
+          uploadResult.errorMessage ? `: ${uploadResult.errorMessage}` : '.'
+        } Data tetap tersimpan di aplikasi lokal.`
+      );
+    }
   };
 
   // --- SUBMIT CEK KAMAR LANGSUNG KE SPREADSHEET ---
@@ -1274,7 +1429,8 @@ export default function App() {
 
   // --- TARIK DATA KAMAR INI KE SPREADSHEET (ADMIN) ---
   const handlePushRoomToSheet = async (
-    roomName: string
+    roomName: string,
+    onProgress?: (info: UploadProgressInfo) => void
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!isAdmin) {
       return { ok: false, error: 'Akses Ditolak, Hanya untuk Admin.' };
@@ -1286,29 +1442,36 @@ export default function App() {
     const roomItems = state.inventaris.filter(
       (it) => normalizeTextKey(it.kelompok || '') === normalizeTextKey(cleanRoom)
     );
-    const res = await postToAppsScript(state.appsScriptUrl, {
-      action: 'importDataBatch',
-      rooms: [cleanRoom],
-      inventaris: roomItems,
-      customColumns: state.customColumns,
-    });
-    if (res.synced) {
+    const uploadResult = await uploadInventarisInChunks(
+      [cleanRoom],
+      roomItems,
+      onProgress
+    );
+    if (uploadResult.failed === 0) {
       showFeedback(
         'success',
-        `Data "${cleanRoom}" Berhasil Ditarik ke Spreadsheet`,
-        `${roomItems.length} item barang dikirim ke Google Spreadsheet.`
+        roomItems.length > 0
+          ? `${uploadResult.succeeded} data dari ${uploadResult.total} data terupload`
+          : `Kamar "${cleanRoom}" Berhasil Didaftarkan`,
+        `Data "${cleanRoom}" berhasil dikirim ke Google Spreadsheet.`
       );
       return { ok: true };
     }
-    const errMsg = res.message || 'Gagal terhubung ke Spreadsheet.';
-    showFeedback('error', `Gagal Tarik Data "${cleanRoom}"`, errMsg);
+    const errMsg =
+      uploadResult.errorMessage || 'Gagal terhubung ke Google Spreadsheet.';
+    showFeedback(
+      'error',
+      `${uploadResult.succeeded} data dari ${uploadResult.total} data terupload`,
+      `Gagal mengirim ${uploadResult.failed} data "${cleanRoom}": ${errMsg}`
+    );
     return { ok: false, error: errMsg };
   };
 
   // --- UPLOAD TEMPLATE EXCEL SELURUH KAMAR (ADMIN) ---
   const handleUploadAllRoomsRows = async (
     rows: AllRoomsTemplateRow[],
-    uploadMode: 'tambah' | 'ganti'
+    uploadMode: 'tambah' | 'ganti',
+    onProgress?: (info: UploadProgressInfo) => void
   ) => {
     if (!isAdmin) {
       showFeedback('error', 'Akses Ditolak, Hanya untuk Admin.');
@@ -1409,22 +1572,29 @@ export default function App() {
       };
     });
 
-    const syncRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'importDataBatch',
-      rooms: uploadedRoomNames,
-      inventaris: createdOrUpdated,
-      customColumns: state.customColumns,
-    });
-
-    showFeedback(
-      'success',
-      syncRes.synced
-        ? 'Upload Seluruh Kamar Berhasil'
-        : 'Tersimpan Lokal — Gagal Sinkron ke Sheets',
-      `${uploadedRoomNames.length} kamar (${createdOrUpdated.length} item barang) telah diperbarui${
-        uploadMode === 'ganti' ? ' (Mode Ganti Data Kamar).' : ' (Mode Tambah).'
-      }`
+    const uploadResult = await uploadInventarisInChunks(
+      uploadedRoomNames,
+      createdOrUpdated,
+      onProgress
     );
+
+    if (uploadResult.failed === 0 && uploadResult.total > 0) {
+      showFeedback(
+        'success',
+        `${uploadResult.succeeded} data dari ${uploadResult.total} data terupload`,
+        `${uploadedRoomNames.length} kamar berhasil diperbarui di Google Spreadsheet${
+          uploadMode === 'ganti' ? ' (Mode Ganti Data Kamar).' : ' (Mode Tambah).'
+        }`
+      );
+    } else {
+      showFeedback(
+        'error',
+        `${uploadResult.succeeded} data dari ${uploadResult.total} data terupload`,
+        `Gagal mengirim ${uploadResult.failed} data ke Google Spreadsheet${
+          uploadResult.errorMessage ? `: ${uploadResult.errorMessage}` : '.'
+        } Data tetap tersimpan di aplikasi lokal.`
+      );
+    }
   };
 
   // --- ADMIN APPROVE / CATATAN RAPAT PENGECEKAN KAMAR ---
@@ -1991,6 +2161,67 @@ export default function App() {
         ? `Ruangan "${target}" dihapus dari aplikasi & Spreadsheet.`
         : `Ruangan "${target}" dihapus dari daftar kamar.`
     );
+  };
+
+  const handleDeleteRoomsBatch = async (roomNames: string[]) => {
+    if (!isAdmin) {
+      showFeedback('error', 'Akses Ditolak, Hanya untuk Admin.');
+      return;
+    }
+    const cleanNames = Array.from(
+      new Set(roomNames.map((n) => n.trim()).filter(Boolean))
+    );
+    if (cleanNames.length === 0) return;
+
+    const targetKeys = new Set(cleanNames.map((n) => normalizeTextKey(n)));
+
+    setState((prev) => ({
+      ...prev,
+      rooms: prev.rooms.filter((r) => !targetKeys.has(normalizeTextKey(r))),
+      inventaris: prev.inventaris.filter(
+        (it) => !targetKeys.has(normalizeTextKey(it.kelompok || ''))
+      ),
+      roomChecks: prev.roomChecks.filter(
+        (chk) => !targetKeys.has(normalizeTextKey(chk.kamar))
+      ),
+    }));
+
+    const session = loadDailyCekSession();
+    const nextDrafts = { ...session.drafts };
+    Object.keys(nextDrafts).forEach((k) => {
+      if (targetKeys.has(normalizeTextKey(k))) {
+        delete nextDrafts[k];
+      }
+    });
+    saveDailyCekSession({
+      ...session,
+      drafts: nextDrafts,
+      skippedRooms: session.skippedRooms.filter(
+        (r) => !targetKeys.has(normalizeTextKey(r))
+      ),
+      sentRooms: session.sentRooms.filter(
+        (r) => !targetKeys.has(normalizeTextKey(r))
+      ),
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'deleteRuanganBatch',
+      roomNames: cleanNames,
+    });
+
+    if (syncRes.synced) {
+      showFeedback(
+        'success',
+        `${cleanNames.length} Kamar Berhasil Dihapus`,
+        `Kamar (${cleanNames.join(', ')}) dan isinya dihapus dari aplikasi & Spreadsheet.`
+      );
+    } else {
+      showFeedback(
+        'error',
+        `${cleanNames.length} Kamar Dihapus Lokal — Gagal Sinkron`,
+        syncRes.message || 'Periksa URL Apps Script atau koneksi internet.'
+      );
+    }
   };
 
   const handleQuickSaveRoomOrInventarisItem = async (
@@ -3019,6 +3250,7 @@ export default function App() {
               }}
               onQuickAddRoom={isAdmin ? () => setShowAddRoomModal(true) : undefined}
               onDeleteRoom={isAdmin ? handleDeleteRoom : undefined}
+              onDeleteRoomsBatch={isAdmin ? handleDeleteRoomsBatch : undefined}
               onEdit={(item) => {
                 if (!isAdmin) {
                   showFeedback('error', 'Akses Ditolak, Hanya untuk Admin.');
@@ -3029,6 +3261,7 @@ export default function App() {
                 navigate('inventaris_form');
               }}
               onDelete={handleDeleteInventaris}
+              onDeleteBatch={isAdmin ? handleDeleteInventarisBatch : undefined}
               onAdjustOrDeleteBarang={handleAdjustOrDeleteBarang}
               onUploadRoomRows={handleUploadRoomRows}
               onOpenVerifyRoom={
@@ -3108,6 +3341,10 @@ export default function App() {
               onDeleteInventarisItem={
                 isAdmin ? handleDeleteInventaris : undefined
               }
+              onDeleteInventarisBatch={
+                isAdmin ? handleDeleteInventarisBatch : undefined
+              }
+              onDeleteRoomsBatch={isAdmin ? handleDeleteRoomsBatch : undefined}
               onAdjustOrDeleteBarang={
                 isAdmin ? handleAdjustOrDeleteBarang : undefined
               }
