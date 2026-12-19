@@ -28,6 +28,7 @@ import {
   MenuScreen,
   OpnameEntry,
   OpnameGroup,
+  OpnameItemDef,
   PengajuanItem,
   PengajuanStatus,
   RoomGICheck,
@@ -36,6 +37,7 @@ import {
 import {
   addOwnedPengajuanId,
   AdminAuthConfig,
+  clearStaffSession,
   fetchCekKamar,
   fetchConfig,
   fetchHasilCek,
@@ -50,6 +52,7 @@ import {
   loadOwnedPengajuanIds,
   loadPengajuanDrafts,
   loadStaffFeatureConfig,
+  loadStaffSession,
   postToAppsScript,
   pullFromAppsScript,
   saveAdminAuthConfig,
@@ -59,6 +62,8 @@ import {
   saveLocalState,
   savePengajuanDrafts,
   saveStaffFeatureConfig,
+  saveStaffSession,
+  StaffSession,
   todayISO,
 } from './services/storageService';
 import { FeedbackBanner, FeedbackMessage } from './components/FeedbackBanner';
@@ -83,7 +88,12 @@ import {
   InitialRoomItemInput,
 } from './components/QuickModals';
 import { AdminPasswordModal } from './components/AdminPasswordModal';
-import { ParsedExternalPayload, RoomTemplateRow } from './utils/dataTransfer';
+import { StaffLoginModal } from './components/StaffLoginModal';
+import {
+  AllRoomsTemplateRow,
+  ParsedExternalPayload,
+  RoomTemplateRow,
+} from './utils/dataTransfer';
 import {
   AdminEditBalancePayload,
   computeEffectiveRoomItems,
@@ -135,7 +145,13 @@ export default function App() {
   );
   const [cekKamarInitialTab, setCekKamarInitialTab] =
     useState<CekKamarTab>('cek_kamar');
+  const [staffSession, setStaffSession] = useState<StaffSession | null>(() =>
+    loadStaffSession()
+  );
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showStaffLoginModal, setShowStaffLoginModal] = useState(
+    () => !loadStaffSession()
+  );
   const [showStaffCheckPopup, setShowStaffCheckPopup] = useState(true);
 
   const [initialRoomToCheck, setInitialRoomToCheck] = useState<string | null>(null);
@@ -204,7 +220,30 @@ export default function App() {
           : prev.pengajuan,
       opnameItems:
         remoteData.opnameItems !== undefined
-          ? remoteData.opnameItems
+          ? remoteData.opnameItems.map((remoteItem) => {
+              const localMatch = prev.opnameItems.find(
+                (loc) =>
+                  loc.group === remoteItem.group &&
+                  loc.name.trim().toLowerCase() ===
+                    remoteItem.name.trim().toLowerCase()
+              );
+              if (!localMatch) return remoteItem;
+              return {
+                ...localMatch,
+                ...remoteItem,
+                minStock:
+                  remoteItem.minStock !== undefined
+                    ? remoteItem.minStock
+                    : localMatch.minStock,
+                unit: remoteItem.unit || localMatch.unit,
+                initialStock:
+                  remoteItem.initialStock !== undefined
+                    ? remoteItem.initialStock
+                    : localMatch.initialStock,
+                createdAt: remoteItem.createdAt || localMatch.createdAt,
+                createdBy: remoteItem.createdBy || localMatch.createdBy,
+              };
+            })
           : prev.opnameItems,
       opnameEntries:
         remoteData.opnameEntries !== undefined
@@ -469,11 +508,13 @@ export default function App() {
 
       let resolvedNext: MenuScreen = next;
       if (next === 'cek_barang' || next === 'hasil_cek' || next === 'laporan') {
+        setInitialRoomToCheck(null);
         setCekKamarInitialTab('laporan');
         resolvedNext = 'room_gi';
       } else if (next === 'data_kamar') {
-        setCekKamarInitialTab('data_kamar');
-        resolvedNext = 'room_gi';
+        setInitialRoomToCheck(null);
+        setCekKamarInitialTab('cek_kamar');
+        resolvedNext = 'data_kamar';
       } else if (next === 'room_gi') {
         setCekKamarInitialTab('cek_kamar');
       }
@@ -570,6 +611,7 @@ export default function App() {
   const handleEnterAdminSuccess = (adminName?: string) => {
     setIsAdmin(true);
     setShowAdminModal(false);
+    setShowStaffLoginModal(false);
     setShowStaffCheckPopup(false);
     if (screen === 'pengajuan_form') {
       const rootStack: MenuScreen[] = ['home'];
@@ -580,15 +622,52 @@ export default function App() {
     showFeedback(
       'success',
       `Mode Admin Aktif (${activeName})`,
-      'Akses penuh terbuka: Data Per Kamar, Inventaris Global, Cek Kamar, Laporan & Balance, Stok Opname, dan Pengaturan.'
+      'Akses penuh terbuka: Cek Kamar, Data Kamar, Stok Opname, List Pengajuan, Tarik & Upload Data, dan Pengaturan Akun.'
     );
+  };
+
+  const handleStaffLoginSuccess = (user: {
+    id: string;
+    name: string;
+    code: string;
+  }) => {
+    const nextSession: StaffSession = {
+      id: user.id,
+      name: user.name,
+      code: user.code,
+      loggedInAt: todayISO(),
+    };
+    saveStaffSession(nextSession);
+    setStaffSession(nextSession);
+    setShowStaffLoginModal(false);
+    setShowStaffCheckPopup(true);
+    showFeedback(
+      'success',
+      'Login Staff Berhasil',
+      `Selamat datang, ${nextSession.name} (${nextSession.code}). Silakan buka menu Cek Kamar.`
+    );
+  };
+
+  const handleStaffLogout = () => {
+    clearStaffSession();
+    setStaffSession(null);
+    setShowStaffLoginModal(true);
+    setShowStaffCheckPopup(false);
+    const rootStack: MenuScreen[] = ['home'];
+    historyStackRef.current = rootStack;
+    setHistoryStack(rootStack);
   };
 
   const handleExitAdmin = () => {
     setIsAdmin(false);
     setMobileAdminMenuOpen(false);
     setFeedback(null);
-    setShowStaffCheckPopup(true);
+    if (!staffSession) {
+      setShowStaffLoginModal(true);
+      setShowStaffCheckPopup(false);
+    } else {
+      setShowStaffCheckPopup(true);
+    }
     if (!canStaffAccess(screen)) {
       const rootStack: MenuScreen[] = ['home'];
       historyStackRef.current = rootStack;
@@ -1023,14 +1102,32 @@ export default function App() {
       return { ok: false, error: 'Tidak ada data kamar untuk disimpan.' };
     }
 
-    const activeActor =
-      isAdmin
-        ? adminAuth.activeAdminName || appPrefs.activeUserName || 'Admin Utama'
-        : '';
+    // Cegah Staff menimpa data yang sudah Disetujui Admin (terkunci)
+    if (!isAdmin) {
+      const lockedHit = checks.find((chk) =>
+        state.roomChecks.some(
+          (old) =>
+            normalizeTextKey(old.kamar) === normalizeTextKey(chk.kamar) &&
+            (old.tanggal || old.periode).slice(0, 10) ===
+              (chk.tanggal || chk.periode).slice(0, 10) &&
+            (old.locked || old.approvalStatus === 'approved')
+        )
+      );
+      if (lockedHit) {
+        const msg = `Kamar "${lockedHit.kamar}" tanggal ${lockedHit.tanggal} sudah Disetujui Admin dan terkunci.`;
+        showFeedback('error', 'Data Sudah Terkunci', msg);
+        return { ok: false, error: msg };
+      }
+    }
+
+    const activeActor = isAdmin
+      ? adminAuth.activeAdminName || appPrefs.activeUserName || 'Admin Utama'
+      : '';
 
     const normalizedChecks: RoomGICheck[] = checks.map((chk) => ({
       ...chk,
       approvalStatus: isAdmin ? 'approved' : 'pending',
+      locked: isAdmin ? true : false,
       ...(isAdmin
         ? { approvedBy: activeActor, approvedAt: todayISO() }
         : {}),
@@ -1162,7 +1259,7 @@ export default function App() {
         'Data Berhasil Disimpan ke Spreadsheet',
         isAdmin
           ? `Hasil cek (${roomListLabel}) diperbarui dan disetujui.`
-          : `Hasil cek (${roomListLabel}) sudah dikirim ke Google Spreadsheet dan menunggu Approve Admin.`
+          : `Hasil cek (${roomListLabel}) masuk ke Spreadsheet & Sistem Admin dengan status "Menunggu Verifikasi Admin".`
       );
       return { ok: true };
     }
@@ -1175,27 +1272,209 @@ export default function App() {
     return { ok: true };
   };
 
+  // --- TARIK DATA KAMAR INI KE SPREADSHEET (ADMIN) ---
+  const handlePushRoomToSheet = async (
+    roomName: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAdmin) {
+      return { ok: false, error: 'Akses Ditolak, Hanya untuk Admin.' };
+    }
+    const cleanRoom = roomName.trim();
+    if (!cleanRoom) {
+      return { ok: false, error: 'Pilih kamar terlebih dahulu.' };
+    }
+    const roomItems = state.inventaris.filter(
+      (it) => normalizeTextKey(it.kelompok || '') === normalizeTextKey(cleanRoom)
+    );
+    const res = await postToAppsScript(state.appsScriptUrl, {
+      action: 'importDataBatch',
+      rooms: [cleanRoom],
+      inventaris: roomItems,
+      customColumns: state.customColumns,
+    });
+    if (res.synced) {
+      showFeedback(
+        'success',
+        `Data "${cleanRoom}" Berhasil Ditarik ke Spreadsheet`,
+        `${roomItems.length} item barang dikirim ke Google Spreadsheet.`
+      );
+      return { ok: true };
+    }
+    const errMsg = res.message || 'Gagal terhubung ke Spreadsheet.';
+    showFeedback('error', `Gagal Tarik Data "${cleanRoom}"`, errMsg);
+    return { ok: false, error: errMsg };
+  };
+
+  // --- UPLOAD TEMPLATE EXCEL SELURUH KAMAR (ADMIN) ---
+  const handleUploadAllRoomsRows = async (
+    rows: AllRoomsTemplateRow[],
+    uploadMode: 'tambah' | 'ganti'
+  ) => {
+    if (!isAdmin) {
+      showFeedback('error', 'Akses Ditolak, Hanya untuk Admin.');
+      return;
+    }
+    if (rows.length === 0) return;
+
+    const today = todayISO();
+    const uploadedRoomNames: string[] = [];
+    const uploadedRoomKeys = new Set<string>();
+    rows.forEach((r) => {
+      const clean = r.ruangan.trim();
+      const key = normalizeTextKey(clean);
+      if (clean && !uploadedRoomKeys.has(key)) {
+        uploadedRoomKeys.add(key);
+        uploadedRoomNames.push(clean);
+      }
+    });
+
+    if (uploadMode === 'ganti') {
+      for (const rn of uploadedRoomNames) {
+        await postToAppsScript(state.appsScriptUrl, {
+          action: 'clearRoomData',
+          roomName: rn,
+        });
+      }
+    }
+
+    let createdOrUpdated: InventarisItem[] = [];
+
+    setState((prev) => {
+      const baseInventaris =
+        uploadMode === 'ganti'
+          ? prev.inventaris.filter(
+              (it) => !uploadedRoomKeys.has(normalizeTextKey(it.kelompok || ''))
+            )
+          : [...prev.inventaris];
+
+      let nextNomor =
+        baseInventaris.length > 0
+          ? Math.max(...baseInventaris.map((i) => i.nomor)) + 1
+          : 1;
+
+      const map = new Map<string, InventarisItem>(
+        baseInventaris.map((it) => [
+          `${normalizeTextKey(it.kelompok || '')}__${normalizeTextKey(it.namaBarang)}`,
+          it,
+        ])
+      );
+
+      const batch: InventarisItem[] = [];
+      rows.forEach((r, idx) => {
+        const cleanRoom = r.ruangan.trim();
+        const cleanName = r.namaBarang.trim();
+        if (!cleanRoom || !cleanName) return;
+        const b = Math.max(0, Number(r.baik || 0));
+        const k = Math.max(0, Number(r.kurang || 0));
+        const br = Math.max(0, Number(r.buruk || 0));
+        const total = b + k + br;
+        const key = `${normalizeTextKey(cleanRoom)}__${normalizeTextKey(cleanName)}`;
+        const existing = map.get(key);
+        const nextItem: InventarisItem = {
+          id: existing?.id || `inv_all_${Date.now()}_${idx}`,
+          nomor: existing?.nomor || nextNomor++,
+          kelompok: cleanRoom,
+          inspectionDate: today,
+          namaBarang: cleanName,
+          stock: total,
+          tanggalMasuk: existing?.tanggalMasuk || today,
+          qtyIn: existing?.qtyIn ?? 0,
+          tanggalKeluar: existing?.tanggalKeluar || '',
+          qtyOut: existing?.qtyOut ?? 0,
+          baik: b,
+          kurang: k,
+          buruk: br,
+          totalStock: total,
+          customValues: existing?.customValues || {},
+          _overwriteExisting: Boolean(existing),
+        };
+        map.set(key, nextItem);
+        batch.push(nextItem);
+      });
+
+      createdOrUpdated = batch;
+
+      const nextRooms = [...prev.rooms];
+      uploadedRoomNames.forEach((rn) => {
+        if (!nextRooms.some((r) => normalizeTextKey(r) === normalizeTextKey(rn))) {
+          nextRooms.push(rn);
+        }
+      });
+
+      return {
+        ...prev,
+        rooms: nextRooms,
+        inventaris: Array.from(map.values()),
+        lastSyncedAt: new Date().toISOString(),
+      };
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'importDataBatch',
+      rooms: uploadedRoomNames,
+      inventaris: createdOrUpdated,
+      customColumns: state.customColumns,
+    });
+
+    showFeedback(
+      'success',
+      syncRes.synced
+        ? 'Upload Seluruh Kamar Berhasil'
+        : 'Tersimpan Lokal — Gagal Sinkron ke Sheets',
+      `${uploadedRoomNames.length} kamar (${createdOrUpdated.length} item barang) telah diperbarui${
+        uploadMode === 'ganti' ? ' (Mode Ganti Data Kamar).' : ' (Mode Tambah).'
+      }`
+    );
+  };
+
   // --- ADMIN APPROVE / CATATAN RAPAT PENGECEKAN KAMAR ---
   const handleApproveRoomCheck = async (
     check: RoomGICheck,
     options: {
-      status: 'approved' | 'needs_review';
+      status: 'approved' | 'needs_review' | 'rejected';
       note?: string;
       syncMaster?: boolean;
+      decision?: 'approved_same' | 'accepted_staff' | 'kept_admin' | 'rejected';
+      lock?: boolean;
     }
   ) => {
     if (!isAdmin) return;
+    if (check.locked || check.approvalStatus === 'approved') {
+      showFeedback(
+        'error',
+        'Data Sudah Terkunci',
+        `Kamar "${check.kamar}" sudah Disetujui Admin dan tidak dapat diubah lagi.`
+      );
+      return;
+    }
+    if (options.status === 'rejected' && !(options.note || '').trim()) {
+      showFeedback(
+        'error',
+        'Alasan Wajib Diisi',
+        'Isi Alasan Tidak ACC sebelum menekan [TIDAK ACC].'
+      );
+      return;
+    }
     const approver =
       adminAuth.activeAdminName || appPrefs.activeUserName || 'Admin Utama';
     const nowDate = todayISO();
+    const shouldLock = Boolean(options.lock || options.status === 'approved');
 
     const updatedCheck: RoomGICheck = {
       ...check,
       approvalStatus: options.status,
+      approvalDecision: options.decision || (options.status === 'rejected' ? 'rejected' : check.approvalDecision),
+      locked: shouldLock,
       approvalNote:
         options.note !== undefined ? options.note : check.approvalNote || '',
-      approvedBy: options.status === 'approved' ? approver : check.approvedBy,
-      approvedAt: options.status === 'approved' ? nowDate : check.approvedAt,
+      approvedBy:
+        options.status === 'approved' || options.status === 'rejected'
+          ? approver
+          : check.approvedBy,
+      approvedAt:
+        options.status === 'approved' || options.status === 'rejected'
+          ? nowDate
+          : check.approvedAt,
     };
 
     const syncedItems: InventarisItem[] = [];
@@ -1276,15 +1555,24 @@ export default function App() {
       }
     }
 
+    const decisionMsg =
+      options.decision === 'accepted_staff'
+        ? 'Keputusan: Terima Data Staff. Data Kamar diperbarui, masuk Inventaris Global & dikunci.'
+        : options.decision === 'kept_admin'
+        ? 'Keputusan: Tetap Pakai Data Admin. Data dikunci.'
+        : options.status === 'rejected'
+        ? 'Data TIDAK masuk Inventaris Global & otomatis tercatat di Laporan Kekurangan / Kelebihan Mingguan.'
+        : 'BALANCE / SAMA — Disetujui Admin, dikunci & masuk Inventaris Global.';
+
     showFeedback(
       'success',
       options.status === 'approved'
-        ? `Kamar "${check.kamar}" Disetujui (Approve)`
+        ? `Disetujui Admin (ACC): "${check.kamar}"`
+        : options.status === 'rejected'
+        ? `Tidak ACC: "${check.kamar}"`
         : `Catatan Rapat "${check.kamar}" Disimpan`,
-      options.status === 'approved'
-        ? options.syncMaster
-          ? 'Persetujuan tersimpan dan Data Per Kamar / Global telah diperbarui.'
-          : 'Persetujuan Admin untuk hasil cek kamar telah dicatat.'
+      options.status === 'approved' || options.status === 'rejected'
+        ? decisionMsg
         : 'Kamar ditandai Perlu Rapat Penggalian Informasi hingga masalah selesai dan di-ACC.'
     );
   };
@@ -1295,6 +1583,13 @@ export default function App() {
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!isAdmin) {
       return { ok: false, error: 'Akses Ditolak, Hanya untuk Admin.' };
+    }
+    const targetCheck = state.roomChecks.find((c) => c.id === payload.checkId);
+    if (targetCheck && (targetCheck.locked || targetCheck.approvalStatus === 'approved')) {
+      return {
+        ok: false,
+        error: 'Data kamar ini sudah Disetujui Admin dan terkunci.',
+      };
     }
 
     const total =
@@ -1958,27 +2253,142 @@ export default function App() {
   };
 
   // --- STOK OPNAME (ADMIN) ---
-  const handleAddOpnameItem = async (group: OpnameGroup, name: string) => {
+  const handleAddOpnameItem = async (
+    group: OpnameGroup,
+    name: string,
+    meta?: {
+      minStock?: number;
+      unit?: string;
+      initialStock?: number;
+      createdAt?: string;
+      createdBy?: string;
+    }
+  ) => {
     if (!isAdmin) return;
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const initStock = Math.max(0, Math.floor(Number(meta?.initialStock ?? 0) || 0));
+    const minStock = Math.max(0, Math.floor(Number(meta?.minStock ?? 0) || 0));
+    const unit = meta?.unit?.trim() || 'Pcs';
+    const createdAt = meta?.createdAt || new Date().toISOString().slice(0, 10);
+    const createdBy = meta?.createdBy?.trim() || activeUserNameDisplay || 'Admin';
+
+    const newItem: OpnameItemDef = {
+      group,
+      name: cleanName,
+      minStock,
+      unit,
+      initialStock: initStock,
+      createdAt,
+      createdBy,
+    };
+
+    const initialEntry: OpnameEntry | null =
+      initStock > 0
+        ? {
+            id: `opn-init-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            group,
+            kategori: cleanName,
+            tanggal: createdAt,
+            namaPJ: createdBy,
+            keteranganSTP: 'Stok Awal',
+            jumlah: 0,
+            stock: initStock,
+            totalSebelumnya: 0,
+            totalKeseluruhan: initStock,
+          }
+        : null;
+
     setState((prev) => ({
       ...prev,
-      opnameItems: [...prev.opnameItems, { group, name }],
+      opnameItems: [...prev.opnameItems, newItem],
+      opnameEntries: initialEntry
+        ? [...prev.opnameEntries, initialEntry]
+        : prev.opnameEntries,
     }));
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
       action: 'addJenisStock',
       group,
-      name,
-      jenis: `${group} - ${name.toUpperCase()}`,
+      name: cleanName,
+      jenis: `${group} - ${cleanName.toUpperCase()}`,
+      minStock,
+      unit,
+      initialStock: initStock,
+      createdAt,
+      createdBy,
+    });
+
+    if (initialEntry) {
+      await postToAppsScript(state.appsScriptUrl, {
+        action: 'addStock',
+        entry: initialEntry,
+        ...initialEntry,
+        jenis: `${group} - ${cleanName.toUpperCase()}`,
+      });
+    }
+
+    showFeedback(
+      'success',
+      'Jenis Barang Baru Ditambahkan',
+      syncRes.synced
+        ? `Barang "${cleanName}" (${group === 'RESIDENT' ? 'Resident' : 'RT'}) ditambahkan ke aplikasi & Spreadsheet.`
+        : `Barang "${cleanName}" (${group === 'RESIDENT' ? 'Resident' : 'RT'}) berhasil disimpan.`
+    );
+  };
+
+  const handleUpdateOpnameItemMeta = async (
+    group: OpnameGroup,
+    name: string,
+    patch: { minStock?: number; unit?: string }
+  ) => {
+    if (!isAdmin) return;
+    const target = name.trim().toLowerCase();
+    setState((prev) => ({
+      ...prev,
+      opnameItems: prev.opnameItems.map((it) =>
+        it.group === group && it.name.trim().toLowerCase() === target
+          ? {
+              ...it,
+              ...(patch.minStock !== undefined
+                ? { minStock: Math.max(0, Math.floor(patch.minStock)) }
+                : {}),
+              ...(patch.unit !== undefined && patch.unit.trim()
+                ? { unit: patch.unit.trim() }
+                : {}),
+            }
+          : it
+      ),
+    }));
+    showFeedback(
+      'success',
+      'Jumlah Minimum Diperbarui',
+      `Pengaturan "${name}" berhasil disimpan.`
+    );
+  };
+
+  const handleAddOpnameStock = async (entry: OpnameEntry): Promise<boolean> => {
+    if (!isAdmin) return false;
+    setState((prev) => ({
+      ...prev,
+      opnameEntries: [...prev.opnameEntries, entry],
+    }));
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'addStock',
+      entry,
+      ...entry,
+      jenis: `${entry.group} - ${entry.kategori.toUpperCase()}`,
     });
 
     showFeedback(
       'success',
-      'Barang Gudang Ditambahkan',
+      'Stok Berhasil Ditambahkan',
       syncRes.synced
-        ? `Barang "${name}" (${group}) ditambahkan ke aplikasi & Spreadsheet.`
-        : `Barang "${name}" (${group}) siap dicatat.`
+        ? `+${entry.stock} ${entry.kategori} tersimpan (Sisa: ${entry.totalKeseluruhan}) & terkirim ke Spreadsheet.`
+        : `+${entry.stock} ${entry.kategori} tersimpan (Sisa sekarang: ${entry.totalKeseluruhan}).`
     );
+    return true;
   };
 
   const handleRenameOpnameItem = async (
@@ -2272,8 +2682,8 @@ export default function App() {
   // --- IDENTITAS USER & TANGGAL HEADER ---
   const activeUserNameDisplay = isAdmin
     ? adminAuth.activeAdminName || appPrefs.activeUserName || 'Admin Utama'
-    : appPrefs.users.find((u) => u.role === 'staff')?.name ||
-      appPrefs.activeUserName ||
+    : staffSession?.name ||
+      appPrefs.users.find((u) => u.role === 'staff')?.name ||
       'Staff Operasional';
   const todayFormatted = new Date().toLocaleDateString('id-ID', {
     day: '2-digit',
@@ -2281,7 +2691,7 @@ export default function App() {
     year: 'numeric',
   });
 
-  // --- STRUKTUR MENU ADMIN & STAFF ---
+  // --- STRUKTUR MENU ADMIN (6 MENU UTAMA) & STAFF ---
   const allMenusV8: Array<{
     label: string;
     screen: MenuScreen;
@@ -2291,37 +2701,30 @@ export default function App() {
     staffOnly?: boolean;
     staffKey?: keyof StaffFeatureConfig;
   }> = [
-    { label: '1. Dashboard', screen: 'home', match: ['home'], icon: Home },
+    { label: 'Dashboard', screen: 'home', match: ['home'], icon: Home },
     {
-      label: '2. Inventaris Global',
-      screen: 'inventaris',
-      match: ['inventaris'],
-      icon: Package,
-      staffKey: 'showInventaris',
-    },
-    {
-      label: '3. Cek Kamar & Data Kamar',
+      label: 'Cek Kamar',
       screen: 'room_gi',
-      match: [
-        'room_gi',
-        'data_kamar',
-        'inventaris_form',
-        'cek_barang',
-        'hasil_cek',
-        'laporan',
-      ],
+      match: ['room_gi', 'cek_barang', 'hasil_cek', 'laporan'],
       icon: BedDouble,
       staffKey: 'showRoomGi',
     },
     {
-      label: '4. Stok Opname',
+      label: 'Data Kamar',
+      screen: 'data_kamar',
+      match: ['data_kamar', 'inventaris_form', 'inventaris'],
+      icon: Package,
+      adminOnly: true,
+    },
+    {
+      label: 'Stok Opname',
       screen: 'opname',
       match: ['opname'],
       icon: PackageCheck,
       staffKey: 'showOpname',
     },
     {
-      label: '5. List Pengajuan',
+      label: 'List Pengajuan',
       screen: 'pengajuan',
       match: ['pengajuan'],
       icon: ShoppingCart,
@@ -2336,14 +2739,14 @@ export default function App() {
       staffKey: 'allowStaffCreatePengajuan',
     },
     {
-      label: '6. Tarik & Upload Data',
+      label: 'Tarik & Upload Data',
       screen: 'data_transfer',
       match: ['data_transfer'],
       icon: ArrowLeftRight,
       adminOnly: true,
     },
     {
-      label: '7. Pengaturan Akun',
+      label: 'Pengaturan Akun',
       screen: 'settings',
       match: ['settings'],
       icon: Settings,
@@ -2503,6 +2906,14 @@ export default function App() {
                   </span>
                   <button
                     type="button"
+                    onClick={handleStaffLogout}
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-extrabold text-slate-700 hover:bg-slate-100 whitespace-nowrap sm:text-sm"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Ganti Staff</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShowAdminModal(true)}
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#478A16] px-3 py-1.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#2B5B0C] whitespace-nowrap sm:text-sm"
                   >
@@ -2561,7 +2972,7 @@ export default function App() {
               foundationName={appPrefs.foundationName}
               staffConfig={staffConfig}
               ownedPengajuanIds={ownedPengajuanIds}
-              showStaffCheckPopup={showStaffCheckPopup}
+              showStaffCheckPopup={showStaffCheckPopup && Boolean(staffSession)}
               onDismissStaffCheckPopup={() => setShowStaffCheckPopup(false)}
               onNavigate={navigate}
               onSelectRoomForCheck={(roomName) => {
@@ -2607,6 +3018,7 @@ export default function App() {
                 navigate('inventaris_form');
               }}
               onQuickAddRoom={isAdmin ? () => setShowAddRoomModal(true) : undefined}
+              onDeleteRoom={isAdmin ? handleDeleteRoom : undefined}
               onEdit={(item) => {
                 if (!isAdmin) {
                   showFeedback('error', 'Akses Ditolak, Hanya untuk Admin.');
@@ -2619,6 +3031,15 @@ export default function App() {
               onDelete={handleDeleteInventaris}
               onAdjustOrDeleteBarang={handleAdjustOrDeleteBarang}
               onUploadRoomRows={handleUploadRoomRows}
+              onOpenVerifyRoom={
+                isAdmin
+                  ? (roomName) => {
+                      setInitialRoomToCheck(roomName);
+                      setCekKamarInitialTab('cek_kamar');
+                      navigate('room_gi');
+                    }
+                  : undefined
+              }
               onShowFeedback={showFeedback}
             />
           )}
@@ -2645,8 +3066,10 @@ export default function App() {
               customColumns={state.customColumns}
               isAdmin={isAdmin}
               activeUserName={activeUserNameDisplay}
+              defaultStaffName={staffSession?.name || ''}
               initialTab={cekKamarInitialTab}
               initialRoomName={initialRoomToCheck}
+              onTabChange={setCekKamarInitialTab}
               staffVisible={staffConfig.showRoomGi}
               onToggleStaffVisible={
                 isAdmin ? () => handleToggleStaffFeature('showRoomGi') : undefined
@@ -2742,6 +3165,7 @@ export default function App() {
               opnameItems={state.opnameItems}
               entries={state.opnameEntries}
               isAdmin={isAdmin}
+              activeUserName={activeUserNameDisplay}
               showStokAwal={staffConfig.showOpnameStokAwal}
               showOpnameRekap={staffConfig.showOpnameRekap}
               staffVisible={staffConfig.showOpname}
@@ -2752,6 +3176,8 @@ export default function App() {
               onBack={() => goBack(false)}
               onSelectStockItem={handleSelectStockItem}
               onAddOpnameItem={handleAddOpnameItem}
+              onUpdateOpnameItemMeta={isAdmin ? handleUpdateOpnameItemMeta : undefined}
+              onAddOpnameStock={isAdmin ? handleAddOpnameStock : undefined}
               onRenameOpnameItem={isAdmin ? handleRenameOpnameItem : undefined}
               onDeleteOpnameItem={isAdmin ? handleDeleteOpnameItem : undefined}
               onSaveAllEntries={handleSaveOpnameBatch}
@@ -2770,6 +3196,8 @@ export default function App() {
               onSyncFromMainSheet={() => handleSyncFromSheet(false)}
               onApplyImportedData={handleApplyImportedData}
               onUploadRoomRows={handleUploadRoomRows}
+              onPushRoomToSheet={handlePushRoomToSheet}
+              onUploadAllRoomsRows={handleUploadAllRoomsRows}
               onRecordBarangKeluar={handleRecordBarangKeluar}
               onShowFeedback={showFeedback}
             />
@@ -2849,6 +3277,19 @@ export default function App() {
         onUpdateAdminAuth={handleUpdateAdminAuth}
         onClose={() => setShowAdminModal(false)}
         onSuccess={handleEnterAdminSuccess}
+      />
+
+      <StaffLoginModal
+        isOpen={!isAdmin && showStaffLoginModal}
+        users={appPrefs.users}
+        foundationName={appPrefs.foundationName}
+        canClose={Boolean(staffSession)}
+        onClose={() => setShowStaffLoginModal(false)}
+        onSwitchToAdmin={() => {
+          setShowStaffLoginModal(false);
+          setShowAdminModal(true);
+        }}
+        onSuccess={handleStaffLoginSuccess}
       />
 
       {isAdmin && (

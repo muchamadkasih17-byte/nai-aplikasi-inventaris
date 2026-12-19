@@ -20,6 +20,7 @@ import {
 import {
   AdminEditBalancePayload,
   buildCekBarangRecapRows,
+  buildWeeklyDiscrepancies,
   CekBarangRecapRow,
   computeEffectiveRoomItems,
   computeGlobalInventory,
@@ -214,6 +215,52 @@ export const LaporanScreen: React.FC<LaporanScreenProps> = ({
     return { total: filteredCekRows.length, bal, unbal, rusak };
   }, [filteredCekRows]);
 
+  const allDiscrepancies = useMemo(
+    () => buildWeeklyDiscrepancies(roomChecks, inventaris),
+    [roomChecks, inventaris]
+  );
+
+  const filteredDiscrepancies = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allDiscrepancies.filter((d) => {
+      if (filterRoom && d.kamar.toLowerCase() !== filterRoom.toLowerCase()) {
+        return false;
+      }
+      if (filterPj && d.namaStaff.toLowerCase() !== filterPj.toLowerCase()) {
+        return false;
+      }
+      if (!matchesPeriod(d.tanggal)) return false;
+      if (
+        q &&
+        !d.namaBarang.toLowerCase().includes(q) &&
+        !d.kamar.toLowerCase().includes(q) &&
+        !d.namaStaff.toLowerCase().includes(q) &&
+        !d.selisihText.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    allDiscrepancies,
+    filterRoom,
+    filterPj,
+    periodMode,
+    filterDate,
+    filterMonth,
+    filterYear,
+    weekBounds,
+    search,
+  ]);
+
+  const lockedCheckIds = useMemo(() => {
+    const set = new Set<string>();
+    roomChecks.forEach((chk) => {
+      if (chk.locked || chk.approvalStatus === 'approved') set.add(chk.id);
+    });
+    return set;
+  }, [roomChecks]);
+
   const filteredPengajuan = useMemo(() => {
     const q = search.trim().toLowerCase();
     return pengajuan.filter((p) => {
@@ -324,6 +371,48 @@ export const LaporanScreen: React.FC<LaporanScreenProps> = ({
     if (dataset === 'balance') {
       exportBalanceXlsx(filteredCekRows);
       exportCekBarangXlsx(filteredCekRows, `Laporan_Cek_Balance_${roomLabel}`);
+      if (filteredDiscrepancies.length > 0) {
+        const wbDisc = XLSX.utils.book_new();
+        const discHeaders = [
+          'Tanggal Cek',
+          'Kamar',
+          'Nama Barang',
+          'Data Admin',
+          'Data Staff',
+          'Selisih',
+          'Jenis (Kekurangan / Kelebihan)',
+          'Alasan Admin',
+          'Nama Staff',
+          'Nama Admin',
+        ];
+        const discRows = filteredDiscrepancies.map((d) => [
+          d.tanggal,
+          d.kamar,
+          d.namaBarang,
+          d.masterTotal,
+          d.staffTotal,
+          d.selisihAbs,
+          d.jenis,
+          d.approvalNote || '-',
+          d.namaStaff,
+          d.approvedBy || '-',
+        ]);
+        const wsDisc = XLSX.utils.aoa_to_sheet([discHeaders, ...discRows]);
+        wsDisc['!cols'] = [
+          { wch: 12 },
+          { wch: 18 },
+          { wch: 22 },
+          { wch: 12 },
+          { wch: 12 },
+          { wch: 10 },
+          { wch: 24 },
+          { wch: 30 },
+          { wch: 18 },
+          { wch: 18 },
+        ];
+        XLSX.utils.book_append_sheet(wbDisc, wsDisc, 'Kekurangan & Kelebihan');
+        XLSX.writeFile(wbDisc, `Laporan_Kekurangan_Kelebihan_${todayISO()}.xlsx`);
+      }
       return;
     }
     // Pengajuan
@@ -437,45 +526,54 @@ export const LaporanScreen: React.FC<LaporanScreenProps> = ({
       ).length;
       const unbalCount = filteredCekRows.length - balCount;
       printPdfReport({
-        title: 'Laporan Hasil Pengecekan Kamar & Balance',
+        title: 'Laporan Mingguan Kekurangan & Kelebihan',
         subtitle:
-          'Rekap pemeriksaan harian barang per kamar & perbandingan stok awal',
+          'Rekap otomatis perbedaan hasil cek Staff vs Data Admin (TIDAK ACC / Belum Balance)',
         filterInfo: `${roomLabel} · ${periodLabel}`,
         summaryCards: [
           { label: 'Total Item', value: filteredCekRows.length },
           { label: 'BALANCE', value: balCount },
           { label: 'TIDAK BALANCE', value: unbalCount },
-          {
-            label: 'Rusak',
-            value: filteredCekRows.filter((r) => r.hasilBuruk > 0).length,
-          },
+          { label: 'Kekurangan / Kelebihan', value: filteredDiscrepancies.length },
         ],
         columns: [
-          { label: 'Tanggal' },
-          { label: 'Nama PJ' },
-          { label: 'Ruangan' },
+          { label: 'Tanggal Cek' },
+          { label: 'Kamar' },
           { label: 'Nama Barang' },
-          { label: 'Stok Awal', align: 'right' },
-          { label: 'Baik', align: 'right' },
-          { label: 'Kurang', align: 'right' },
-          { label: 'Rusak', align: 'right' },
-          { label: 'Total Cek', align: 'right' },
+          { label: 'Data Admin', align: 'right' },
+          { label: 'Data Staff', align: 'right' },
           { label: 'Selisih', align: 'right' },
-          { label: 'Status', align: 'center' },
+          { label: 'Jenis', align: 'center' },
+          { label: 'Alasan Admin' },
+          { label: 'Nama Staff' },
+          { label: 'Nama Admin' },
         ],
-        rows: filteredCekRows.map((r) => [
-          r.tanggal,
-          r.namaPJ,
-          r.ruangan,
-          r.namaBarang,
-          r.stokAwal,
-          r.hasilBaik,
-          r.hasilKurang,
-          r.hasilBuruk,
-          r.hasilTotal,
-          r.selisih > 0 ? `+${r.selisih}` : r.selisih,
-          r.statusBalance,
-        ]),
+        rows:
+          filteredDiscrepancies.length > 0
+            ? filteredDiscrepancies.map((d) => [
+                d.tanggal,
+                d.kamar,
+                d.namaBarang,
+                d.masterTotal,
+                d.staffTotal,
+                d.selisihAbs,
+                d.jenis,
+                d.approvalNote || '-',
+                d.namaStaff,
+                d.approvedBy || '-',
+              ])
+            : filteredCekRows.map((r) => [
+                r.tanggal,
+                r.ruangan,
+                r.namaBarang,
+                r.stokAwal,
+                r.hasilTotal,
+                Math.abs(r.selisih),
+                r.selisih < 0 ? 'Kekurangan' : r.selisih > 0 ? 'Kelebihan' : 'Balance',
+                r.editReason || '-',
+                r.namaPJ,
+                r.editedBy || '-',
+              ]),
       });
       return;
     }
@@ -797,12 +895,111 @@ export const LaporanScreen: React.FC<LaporanScreenProps> = ({
               </div>
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
                 <div className="text-[11px] font-bold text-amber-900">
-                  Ada Barang Rusak
+                  Selisih Admin vs Staff
                 </div>
                 <div className="font-num mt-0.5 text-xl font-extrabold text-amber-800">
-                  {balanceSummary.rusak}
+                  {filteredDiscrepancies.length}
                 </div>
               </div>
+            </div>
+
+            {/* LAPORAN KEKURANGAN / KELEBIHAN (OTOMATIS MASUK LAPORAN MINGGUAN) */}
+            <div className="rounded-2xl border-2 border-[#8A22A7]/30 bg-[#F5EDFD]/60 p-3.5 sm:p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#681882]">
+                    Laporan Kekurangan &amp; Kelebihan (Mingguan)
+                  </h3>
+                  <p className="text-[11px] font-medium text-slate-600">
+                    Data Staff &lt; Data Admin = <strong>Kekurangan</strong> · Data Staff &gt; Data Admin = <strong>Kelebihan</strong>. Data yang TIDAK ACC tidak masuk Inventaris Global.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold">
+                  <span className="font-num rounded-xl bg-red-100 px-2.5 py-1 text-red-800">
+                    Kekurangan: {filteredDiscrepancies.filter((d) => d.jenis === 'Kekurangan').length}
+                  </span>
+                  <span className="font-num rounded-xl bg-blue-100 px-2.5 py-1 text-blue-800">
+                    Kelebihan: {filteredDiscrepancies.filter((d) => d.jenis === 'Kelebihan').length}
+                  </span>
+                </div>
+              </div>
+
+              {filteredDiscrepancies.length === 0 ? (
+                <div className="rounded-xl border border-[#478A16]/20 bg-white px-3 py-3 text-xs font-bold text-[#2B5B0C]">
+                  Tidak ada Kekurangan atau Kelebihan antara Data Admin dan Data Staff pada periode ini.
+                </div>
+              ) : (
+                <div className="max-h-80 overflow-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full min-w-[980px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="bg-[#681882] text-white">
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5">Tanggal Cek</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5">Kamar</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5">Nama Barang</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5 text-right">Data Admin</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5 text-right">Data Staff</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5 text-right">Selisih</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5 text-center">Jenis</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5">Alasan Admin</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5">Nama Staff</th>
+                        <th className="sticky top-0 bg-[#681882] px-3 py-2.5">Nama Admin</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredDiscrepancies.map((d) => (
+                        <tr key={d.id} className="hover:bg-[#F7F9F4]">
+                          <td className="font-num px-3 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
+                            {d.tanggal}
+                          </td>
+                          <td className="px-3 py-2.5 font-bold text-[#2B5B0C]">
+                            {d.kamar}
+                          </td>
+                          <td className="px-3 py-2.5 font-extrabold text-slate-900">
+                            {d.namaBarang}
+                          </td>
+                          <td className="font-num px-3 py-2.5 text-right font-bold text-slate-900">
+                            {d.masterTotal}
+                          </td>
+                          <td className="font-num px-3 py-2.5 text-right font-bold text-slate-900">
+                            {d.staffTotal}
+                          </td>
+                          <td className="font-num px-3 py-2.5 text-right font-extrabold text-red-700">
+                            {d.selisihAbs}
+                          </td>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-block rounded-lg px-2.5 py-0.5 text-[11px] font-extrabold ${
+                                d.jenis === 'Kekurangan'
+                                  ? 'bg-red-100 text-red-800'
+                                  : d.jenis === 'Kelebihan'
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-[#F5EDFD] text-[#681882]'
+                              }`}
+                            >
+                              {d.jenis}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 font-medium text-slate-700 max-w-[220px]">
+                            {d.approvalNote || (
+                              <span className="italic text-slate-400">
+                                {d.approvalStatus === 'rejected'
+                                  ? 'Tidak ACC'
+                                  : 'Menunggu verifikasi Admin'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold text-slate-800">
+                            {d.namaStaff}
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold text-[#2B5B0C]">
+                            {d.approvedBy || '-'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             <div className="max-h-[60vh] overflow-auto rounded-2xl border border-slate-200">
@@ -912,7 +1109,12 @@ export const LaporanScreen: React.FC<LaporanScreenProps> = ({
                         </td>
                         {onAdminEditBalanceRow && (
                           <td className="px-3 py-2.5 text-center">
-                            {r.statusBalance === 'TIDAK BALANCE' ? (
+                            {lockedCheckIds.has(r.checkId) ? (
+                              <span className="inline-flex items-center gap-1 rounded-xl bg-[#EEF7E2] px-2.5 py-1 text-[11px] font-extrabold text-[#2B5B0C]">
+                                <Lock className="h-3 w-3" />
+                                <span>Terkunci</span>
+                              </span>
+                            ) : r.statusBalance === 'TIDAK BALANCE' ? (
                               <button
                                 type="button"
                                 onClick={() => handleOpenEdit(r)}

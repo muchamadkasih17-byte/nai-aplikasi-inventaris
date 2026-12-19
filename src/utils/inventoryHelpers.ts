@@ -411,3 +411,213 @@ export function formatTimeNowWib(): string {
 export function formatDateTimeNowWib(): string {
   return `${todayISO()} ${formatTimeNowWib()}`;
 }
+
+export type DiscrepancyJenis = 'Kekurangan' | 'Kelebihan' | 'Beda Kondisi';
+
+export interface AdminStaffDiscrepancyItem {
+  id: string;
+  checkId: string;
+  tanggal: string;
+  kamar: string;
+  namaBarang: string;
+  namaStaff: string;
+  masterBaik: number;
+  masterKurang: number;
+  masterBuruk: number;
+  masterTotal: number;
+  staffBaik: number;
+  staffKurang: number;
+  staffBuruk: number;
+  staffTotal: number;
+  selisihTotal: number;
+  selisihAbs: number;
+  jenis: DiscrepancyJenis;
+  selisihText: string;
+  approvalStatus: 'pending' | 'needs_review' | 'approved' | 'rejected';
+  approvalDecision?: 'approved_same' | 'accepted_staff' | 'kept_admin' | 'rejected';
+  approvedBy?: string;
+  approvedAt?: string;
+  approvalNote?: string;
+}
+
+function buildConditionSummaryParts(baik: number, kurang: number, buruk: number): string {
+  const parts: string[] = [];
+  if (baik > 0) parts.push(`${baik} Baik`);
+  if (kurang > 0) parts.push(`${kurang} Kurang Baik`);
+  if (buruk > 0) parts.push(`${buruk} Perlu Diganti`);
+  return parts.length > 0 ? parts.join(', ') : '0 Baik';
+}
+
+export function determineDiscrepancyJenis(
+  masterTotal: number,
+  staffTotal: number
+): DiscrepancyJenis {
+  if (staffTotal < masterTotal) return 'Kekurangan';
+  if (staffTotal > masterTotal) return 'Kelebihan';
+  return 'Beda Kondisi';
+}
+
+export function formatDiscrepancyNote(
+  kamar: string,
+  namaBarang: string,
+  masterBaik: number,
+  masterKurang: number,
+  masterBuruk: number,
+  staffBaik: number,
+  staffKurang: number,
+  staffBuruk: number
+): string {
+  const mTotal = masterBaik + masterKurang + masterBuruk;
+  const sTotal = staffBaik + staffKurang + staffBuruk;
+  const jenis = determineDiscrepancyJenis(mTotal, sTotal);
+  const diffAbs = Math.abs(sTotal - mTotal);
+
+  if (jenis === 'Kekurangan' || jenis === 'Kelebihan') {
+    return `${jenis} - ${kamar} - ${namaBarang} - Admin: ${mTotal}, Staff: ${sTotal}. ${jenis}: ${diffAbs}.`;
+  }
+
+  const diffs: Array<{ label: string; m: number; s: number; abs: number }> = [];
+  if (masterBaik !== staffBaik) {
+    diffs.push({ label: 'Baik', m: masterBaik, s: staffBaik, abs: Math.abs(masterBaik - staffBaik) });
+  }
+  if (masterKurang !== staffKurang) {
+    diffs.push({ label: 'Kurang Baik', m: masterKurang, s: staffKurang, abs: Math.abs(masterKurang - staffKurang) });
+  }
+  if (masterBuruk !== staffBuruk) {
+    diffs.push({ label: 'Perlu Diganti', m: masterBuruk, s: staffBuruk, abs: Math.abs(masterBuruk - staffBuruk) });
+  }
+
+  if (diffs.length === 1) {
+    const d = diffs[0];
+    return `Selisih Kondisi - ${kamar} - ${namaBarang} - Admin: ${d.m} ${d.label}, Staff: ${d.s} ${d.label}. Selisih ${d.abs}.`;
+  }
+
+  const adminDesc = buildConditionSummaryParts(masterBaik, masterKurang, masterBuruk);
+  const staffDesc = buildConditionSummaryParts(staffBaik, staffKurang, staffBuruk);
+  const maxCondDiff = diffs.reduce((acc, d) => Math.max(acc, d.abs), 0);
+  return `Selisih Kondisi - ${kamar} - ${namaBarang} - Admin: ${adminDesc}, Staff: ${staffDesc}. Selisih ${maxCondDiff}.`;
+}
+
+export function buildWeeklyDiscrepancies(
+  roomChecks: RoomGICheck[],
+  inventaris: InventarisItem[]
+): AdminStaffDiscrepancyItem[] {
+  // Ambil cek terbaru per kamar
+  const latestByRoom = new Map<string, RoomGICheck>();
+  roomChecks.forEach((chk) => {
+    const rKey = normalizeTextKey(chk.kamar);
+    if (!rKey) return;
+    const stamp = `${getCheckDateStr(chk)} ${chk.jamCek || '00:00'}`;
+    const prev = latestByRoom.get(rKey);
+    const prevStamp = prev ? `${getCheckDateStr(prev)} ${prev.jamCek || '00:00'}` : '';
+    if (!prev || stamp >= prevStamp) {
+      latestByRoom.set(rKey, chk);
+    }
+  });
+
+  // Index Master terbaru per kamar+barang
+  const masterMap = new Map<string, InventarisItem>();
+  inventaris.forEach((it) => {
+    const rKey = normalizeTextKey(it.kelompok);
+    const bKey = normalizeTextKey(it.namaBarang);
+    if (!rKey || !bKey) return;
+    masterMap.set(`${rKey}||${bKey}`, it);
+  });
+
+  const result: AdminStaffDiscrepancyItem[] = [];
+
+  latestByRoom.forEach((chk) => {
+    const rKey = normalizeTextKey(chk.kamar);
+    const tanggal = getCheckDateStr(chk) || todayISO();
+    const namaStaff = chk.petugas || '-';
+    const staffItemMap = new Map<string, { nama: string; baik: number; kurang: number; buruk: number }>();
+
+    (chk.items || []).forEach((it) => {
+      const bKey = normalizeTextKey(it.barang);
+      if (!bKey) return;
+      staffItemMap.set(bKey, {
+        nama: it.barang,
+        baik: Number(it.baik || 0),
+        kurang: Number(it.kurang || 0),
+        buruk: Number(it.buruk || 0),
+      });
+    });
+
+    // Kumpulkan semua barang di kamar ini (Master & Staff)
+    const allBKeys = new Set<string>(Array.from(staffItemMap.keys()));
+    masterMap.forEach((_it, key) => {
+      if (key.startsWith(`${rKey}||`)) {
+        allBKeys.add(key.slice(rKey.length + 2));
+      }
+    });
+
+    allBKeys.forEach((bKey) => {
+      const m = masterMap.get(`${rKey}||${bKey}`);
+      const s = staffItemMap.get(bKey);
+      const mBaik = Number(m?.baik || 0);
+      const mKurang = Number(m?.kurang || 0);
+      const mBuruk = Number(m?.buruk || 0);
+      const sBaik = Number(s?.baik || 0);
+      const sKurang = Number(s?.kurang || 0);
+      const sBuruk = Number(s?.buruk || 0);
+
+      if (mBaik === sBaik && mKurang === sKurang && mBuruk === sBuruk) return;
+
+      const masterTotal = mBaik + mKurang + mBuruk;
+      const staffTotal = sBaik + sKurang + sBuruk;
+      const selisihTotal = staffTotal - masterTotal;
+      const jenis = determineDiscrepancyJenis(masterTotal, staffTotal);
+      const maxCondDiff = Math.max(
+        Math.abs(sBaik - mBaik),
+        Math.abs(sKurang - mKurang),
+        Math.abs(sBuruk - mBuruk)
+      );
+      const selisihAbs = Math.abs(selisihTotal) > 0 ? Math.abs(selisihTotal) : maxCondDiff;
+
+      const namaBarang = m?.namaBarang || s?.nama || bKey;
+      const selisihText = formatDiscrepancyNote(
+        chk.kamar,
+        namaBarang,
+        mBaik,
+        mKurang,
+        mBuruk,
+        sBaik,
+        sKurang,
+        sBuruk
+      );
+
+      result.push({
+        id: `disc_${chk.id}_${bKey}`,
+        checkId: chk.id,
+        tanggal,
+        kamar: chk.kamar,
+        namaBarang,
+        namaStaff,
+        masterBaik: mBaik,
+        masterKurang: mKurang,
+        masterBuruk: mBuruk,
+        masterTotal,
+        staffBaik: sBaik,
+        staffKurang: sKurang,
+        staffBuruk: sBuruk,
+        staffTotal,
+        selisihTotal,
+        selisihAbs,
+        jenis,
+        selisihText,
+        approvalStatus: chk.approvalStatus || 'needs_review',
+        approvalDecision: chk.approvalDecision,
+        approvedBy: chk.approvedBy,
+        approvedAt: chk.approvedAt,
+        approvalNote: chk.approvalNote,
+      });
+    });
+  });
+
+  return result.sort((a, b) => {
+    const dCmp = b.tanggal.localeCompare(a.tanggal);
+    if (dCmp !== 0) return dCmp;
+    const rCmp = a.kamar.localeCompare(b.kamar, 'id');
+    return rCmp !== 0 ? rCmp : a.namaBarang.localeCompare(b.namaBarang, 'id');
+  });
+}

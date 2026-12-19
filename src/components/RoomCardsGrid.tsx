@@ -171,7 +171,7 @@ export const RoomCardsGrid: React.FC<RoomCardsGridProps> = ({
                   </button>
 
                   {isAdmin && (onRenameRoom || onDeleteRoom) && (
-                    <div className="hidden justify-end gap-1 sm:flex">
+                    <div className="flex flex-wrap justify-center gap-1 pt-0.5 sm:justify-end">
                       {onRenameRoom && (
                         <button
                           type="button"
@@ -184,20 +184,21 @@ export const RoomCardsGrid: React.FC<RoomCardsGridProps> = ({
                           className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
                         >
                           <Edit2 className="h-3 w-3" />
-                          <span>Ubah</span>
+                          <span className="hidden sm:inline">Ubah</span>
                         </button>
                       )}
                       {onDeleteRoom && (
                         <button
                           type="button"
-                          title={`Hapus ${rm.roomName}`}
+                          title={`Hapus Kamar ${rm.roomName}`}
                           onClick={() => {
                             setEditingRoom(null);
                             setConfirmDelete(rm.roomName);
                           }}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-red-200 bg-white px-2 text-[10px] font-bold text-red-700 hover:bg-red-50"
+                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-1.5 text-[9px] font-extrabold text-red-700 hover:bg-red-100 sm:px-2 sm:text-[10px]"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3 w-3 shrink-0" />
+                          <span className="whitespace-nowrap">HAPUS KAMAR</span>
                         </button>
                       )}
                     </div>
@@ -239,8 +240,8 @@ export const RoomCardsGrid: React.FC<RoomCardsGridProps> = ({
 
                 {isAdmin && confirmDelete === rm.roomName && onDeleteRoom && (
                   <div className="mt-2 space-y-1.5 rounded-xl border border-red-300 bg-red-50 p-2">
-                    <p className="text-[10px] font-bold text-red-900">
-                      Hapus {rm.roomName}?
+                    <p className="text-[10px] font-bold leading-snug text-red-900">
+                      Yakin hapus Kamar ini? Semua data barang di kamar ini akan terhapus.
                     </p>
                     <div className="flex gap-1">
                       <button
@@ -249,9 +250,9 @@ export const RoomCardsGrid: React.FC<RoomCardsGridProps> = ({
                           await onDeleteRoom(rm.roomName);
                           setConfirmDelete(null);
                         }}
-                        className="flex-1 rounded-lg bg-red-600 py-1 text-[10px] font-extrabold text-white"
+                        className="flex-1 rounded-lg bg-red-600 py-1 text-[10px] font-extrabold text-white hover:bg-red-700"
                       >
-                        Hapus
+                        Ya, Hapus
                       </button>
                       <button
                         type="button"

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeftRight,
   BedDouble,
   ChevronRight,
@@ -28,7 +27,7 @@ import {
 } from '../utils/inventoryHelpers';
 import { NaiTreeLogo } from './NaiTreeLogo';
 import { RoomCardsGrid } from './RoomCardsGrid';
-import { StaffVisibilityToggle } from './StaffVisibilityToggle';
+import { DashboardAnalytics } from './DashboardAnalytics';
 
 interface HomeScreenProps {
   state: AppDataState;
@@ -61,7 +60,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onSyncSheet,
   onRenameRoom,
   onDeleteRoom,
-  onToggleStaffFeature,
+  onToggleStaffFeature: _onToggleStaffFeature,
 }) => {
   const [syncing, setSyncing] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(todayISO());
@@ -91,27 +90,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     (sum, g) => sum + g.totalKeseluruhan,
     0
   );
-  const totalBaik = globalItems.reduce((sum, g) => sum + g.totalBaik, 0);
-  const totalKurang = globalItems.reduce((sum, g) => sum + g.totalKurang, 0);
-  const totalBuruk = globalItems.reduce((sum, g) => sum + g.totalBuruk, 0);
-
-  const pctBaik = totalUnitGlobal > 0 ? Math.round((totalBaik / totalUnitGlobal) * 100) : 0;
-  const pctKurang = totalUnitGlobal > 0 ? Math.round((totalKurang / totalUnitGlobal) * 100) : 0;
-  const pctBuruk = totalUnitGlobal > 0 ? Math.max(0, 100 - pctBaik - pctKurang) : 0;
-
-  // Peringatan 3 kamar paling banyak Rusak / Perlu Diganti
-  const topDamagedRooms = useMemo(() => {
-    const map = new Map<string, number>();
-    effectiveItems.forEach((it) => {
-      if (it.buruk > 0) {
-        map.set(it.ruangan, (map.get(it.ruangan) || 0) + it.buruk);
-      }
-    });
-    return Array.from(map.entries())
-      .map(([ruangan, jumlahRusak]) => ({ ruangan, jumlahRusak }))
-      .sort((a, b) => b.jumlahRusak - a.jumlahRusak)
-      .slice(0, 3);
-  }, [effectiveItems]);
 
   // 5 Pengajuan Terbaru (Staff hanya melihat pengajuan miliknya)
   const newestPengajuan = useMemo(() => {
@@ -162,20 +140,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     adminOnly?: boolean;
   }> = [
     {
-      title: 'Inventaris Global',
-      subtitle: `${globalItems.length} jenis · ${totalUnitGlobal} unit`,
-      screen: 'inventaris',
-      icon: Package,
-      accent: 'green',
-      staffKey: 'showInventaris',
-    },
-    {
       title: 'Cek Kamar',
-      subtitle: `Data Per Kamar · ${checkedCount}/${roomSummaries.length} dicek`,
+      subtitle: `${checkedCount}/${roomSummaries.length} dicek hari ini`,
       screen: 'room_gi',
       icon: BedDouble,
-      accent: 'purple',
+      accent: 'green',
       staffKey: 'showRoomGi',
+    },
+    {
+      title: 'Data Kamar',
+      subtitle: `${state.rooms.length} ruangan · ${totalUnitGlobal} unit`,
+      screen: 'data_kamar',
+      icon: Package,
+      accent: 'purple',
+      adminOnly: true,
     },
     {
       title: 'Stok Opname',
@@ -195,7 +173,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     },
     {
       title: 'Tarik & Upload Data',
-      subtitle: 'Excel, CSV & Sheets',
+      subtitle: 'Per kamar & template seluruh kamar',
       screen: 'data_transfer',
       icon: ArrowLeftRight,
       accent: 'green',
@@ -203,20 +181,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     },
     {
       title: 'Pengaturan Akun',
-      subtitle: 'Akun, sandi & sistem',
+      subtitle: 'Koneksi & daftar pegawai',
       screen: 'settings',
       icon: Settings,
       accent: 'purple',
       adminOnly: true,
     },
   ];
-
-  // SVG Donut calculation (circumference = 2 * pi * 42 = 263.89)
-  const radius = 42;
-  const circumference = 2 * Math.PI * radius;
-  const dashBaik = totalUnitGlobal > 0 ? (totalBaik / totalUnitGlobal) * circumference : 0;
-  const dashKurang = totalUnitGlobal > 0 ? (totalKurang / totalUnitGlobal) * circumference : 0;
-  const dashBuruk = totalUnitGlobal > 0 ? (totalBuruk / totalUnitGlobal) * circumference : 0;
 
   return (
     <div className="space-y-5">
@@ -315,65 +286,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           {adminMenuCards.map((card) => {
             const Icon = card.icon;
             const isGreen = card.accent === 'green';
-            const isStaffVisible = card.staffKey
-              ? Boolean(staffConfig[card.staffKey])
-              : false;
             return (
-              <div
+              <button
                 key={card.screen}
-                className={`flex flex-col justify-between rounded-2xl border-2 bg-white p-3.5 text-left shadow-xs transition-colors ${
+                type="button"
+                onClick={() => onNavigate(card.screen)}
+                className={`flex flex-col justify-between rounded-2xl border-2 bg-white p-4 text-left shadow-xs transition-colors ${
                   isGreen
                     ? 'border-[#478A16]/25 hover:border-[#478A16] hover:bg-[#EEF7E2]/40'
                     : 'border-[#8A22A7]/25 hover:border-[#8A22A7] hover:bg-[#F5EDFD]/40'
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => onNavigate(card.screen)}
-                  className="w-full text-left"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
-                        isGreen
-                          ? 'bg-[#EEF7E2] text-[#478A16]'
-                          : 'bg-[#F5EDFD] text-[#8A22A7]'
-                      }`}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <ChevronRight
-                      className={`h-4 w-4 shrink-0 ${
-                        isGreen ? 'text-[#478A16]' : 'text-[#8A22A7]'
-                      }`}
-                    />
+                <div className="flex items-start justify-between gap-2">
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                      isGreen
+                        ? 'bg-[#EEF7E2] text-[#478A16]'
+                        : 'bg-[#F5EDFD] text-[#8A22A7]'
+                    }`}
+                  >
+                    <Icon className="h-5 w-5" />
                   </div>
-                  <div className="mt-3">
-                    <div
-                      className={`text-sm font-extrabold leading-tight ${
-                        isGreen ? 'text-[#2B5B0C]' : 'text-[#681882]'
-                      }`}
-                    >
-                      {card.title}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] font-semibold text-slate-600">
-                      {card.subtitle}
-                    </div>
-                  </div>
-                </button>
-                <div className="mt-2.5 border-t border-slate-100 pt-2">
-                  <StaffVisibilityToggle
-                    compact
-                    adminOnly={card.adminOnly}
-                    visible={isStaffVisible}
-                    onToggle={
-                      card.staffKey && onToggleStaffFeature
-                        ? () => onToggleStaffFeature(card.staffKey!)
-                        : undefined
-                    }
+                  <ChevronRight
+                    className={`h-4 w-4 shrink-0 ${
+                      isGreen ? 'text-[#478A16]' : 'text-[#8A22A7]'
+                    }`}
                   />
                 </div>
-              </div>
+                <div className="mt-3">
+                  <div
+                    className={`text-sm font-extrabold leading-tight ${
+                      isGreen ? 'text-[#2B5B0C]' : 'text-[#681882]'
+                    }`}
+                  >
+                    {card.title}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] font-semibold text-slate-600">
+                    {card.subtitle}
+                  </div>
+                </div>
+              </button>
             );
           })}
         </section>
@@ -500,94 +452,65 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </section>
       )}
 
-      {/* TAMPILAN DASHBOARD DESKTOP/TABLET: MENU KARTU ADMIN (2 BERDERET) + 4 BLOK RINGKASAN */}
-      <div className="hidden gap-5 md:grid lg:grid-cols-12">
-        {isAdmin && (
-          <section
-            aria-label="Menu Dashboard Admin Desktop"
-            className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-xs sm:p-5 lg:col-span-12"
-          >
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
-                Menu Utama Admin
-              </h2>
-              <span className="text-xs font-semibold text-slate-500">
-                Klik tombol &ldquo;Staff: Tampil / Sembunyi&rdquo; pada tiap kartu untuk mengatur tampilan menu Staff.
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-3.5">
-              {adminMenuCards.map((card) => {
-                const Icon = card.icon;
-                const isGreen = card.accent === 'green';
-                const isStaffVisible = card.staffKey
-                  ? Boolean(staffConfig[card.staffKey])
-                  : false;
-                return (
-                  <div
-                    key={card.screen}
-                    className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 bg-[#F7F9F4]/60 p-4 text-left transition-colors ${
-                      isGreen
-                        ? 'border-[#478A16]/20 hover:border-[#478A16] hover:bg-[#EEF7E2]/50'
-                        : 'border-[#8A22A7]/20 hover:border-[#8A22A7] hover:bg-[#F5EDFD]/50'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(card.screen)}
-                      className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+      {/* TAMPILAN DASHBOARD DESKTOP/TABLET: ADMIN HANYA 6 KARTU; STAFF TETAP RINGKASAN */}
+      {isAdmin ? (
+        <section
+          aria-label="Menu Dashboard Admin Desktop"
+          className="hidden rounded-3xl border border-[#478A16]/20 bg-white p-5 shadow-xs md:block"
+        >
+          <h2 className="mb-4 text-lg font-extrabold text-[#2B5B0C]">
+            Menu Utama Admin
+          </h2>
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+            {adminMenuCards.map((card) => {
+              const Icon = card.icon;
+              const isGreen = card.accent === 'green';
+              return (
+                <button
+                  key={card.screen}
+                  type="button"
+                  onClick={() => onNavigate(card.screen)}
+                  className={`flex items-center justify-between gap-3 rounded-2xl border-2 bg-[#F7F9F4]/60 p-4 text-left transition-colors ${
+                    isGreen
+                      ? 'border-[#478A16]/20 hover:border-[#478A16] hover:bg-[#EEF7E2]/50'
+                      : 'border-[#8A22A7]/20 hover:border-[#8A22A7] hover:bg-[#F5EDFD]/50'
+                  }`}
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                    <div
+                      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
+                        isGreen
+                          ? 'bg-[#EEF7E2] text-[#478A16]'
+                          : 'bg-[#F5EDFD] text-[#8A22A7]'
+                      }`}
                     >
+                      <Icon className="h-6 w-6" />
+                    </div>
+                    <div className="min-w-0 flex-1">
                       <div
-                        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
-                          isGreen
-                            ? 'bg-[#EEF7E2] text-[#478A16]'
-                            : 'bg-[#F5EDFD] text-[#8A22A7]'
+                        className={`truncate text-base font-extrabold ${
+                          isGreen ? 'text-[#2B5B0C]' : 'text-[#681882]'
                         }`}
                       >
-                        <Icon className="h-6 w-6" />
+                        {card.title}
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className={`truncate text-base font-extrabold ${
-                            isGreen ? 'text-[#2B5B0C]' : 'text-[#681882]'
-                          }`}
-                        >
-                          {card.title}
-                        </div>
-                        <div className="mt-0.5 truncate text-xs font-semibold text-slate-600">
-                          {card.subtitle}
-                        </div>
+                      <div className="mt-0.5 truncate text-xs font-semibold text-slate-600">
+                        {card.subtitle}
                       </div>
-                    </button>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <StaffVisibilityToggle
-                        compact
-                        adminOnly={card.adminOnly}
-                        visible={isStaffVisible}
-                        onToggle={
-                          card.staffKey && onToggleStaffFeature
-                            ? () => onToggleStaffFeature(card.staffKey!)
-                            : undefined
-                        }
-                      />
-                      <button
-                        type="button"
-                        aria-label={`Buka ${card.title}`}
-                        onClick={() => onNavigate(card.screen)}
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white ${
-                          isGreen
-                            ? 'text-[#478A16] hover:bg-[#EEF7E2]'
-                            : 'text-[#8A22A7] hover:bg-[#F5EDFD]'
-                        }`}
-                      >
-                        <ChevronRight className="h-5 w-5" />
-                      </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
+                  <ChevronRight
+                    className={`h-5 w-5 shrink-0 ${
+                      isGreen ? 'text-[#478A16]' : 'text-[#8A22A7]'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
+      <div className="hidden gap-5 md:grid lg:grid-cols-12">
         {/* BLOK 1: INFORMASI KAMAR YANG DICEK PER TANGGAL ITU */}
         <section className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-xs sm:p-5 lg:col-span-12">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -626,183 +549,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           />
         </section>
 
-        {/* BLOK 2 & BLOK 3: TOTAL BARANG GLOBAL + KONDISI GLOBAL */}
-        <section className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-xs sm:p-5 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
-                2. Total Barang &amp; 3. Kondisi Global
-              </h2>
-              <p className="text-xs text-slate-500">
-                Dihitung otomatis dari seluruh ruangan ({globalItems.length} jenis barang).
-              </p>
-            </div>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => onNavigate('inventaris')}
-                className="inline-flex items-center gap-1 text-xs font-extrabold text-[#478A16] hover:underline"
-              >
-                <span>Buka Inventaris Global</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+        {/* BLOK 2: NERACA, BAGAN & PERSENTASE INVENTARIS (DESKTOP STAFF) */}
+        <div className="lg:col-span-12">
+          <DashboardAnalytics
+            state={state}
+            globalItems={globalItems}
+            roomSummaries={roomSummaries}
+            isAdmin={isAdmin}
+            onNavigate={onNavigate}
+            onSelectRoomForCheck={onSelectRoomForCheck}
+          />
+        </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-12 sm:items-center">
-            {/* Total Barang Global + Donut Diagram */}
-            <div className="flex flex-col items-center justify-center rounded-2xl bg-[#F7F9F4] p-4 sm:col-span-5">
-              <div className="relative h-32 w-32">
-                <svg viewBox="0 0 110 110" className="h-full w-full -rotate-90">
-                  <circle
-                    cx="55"
-                    cy="55"
-                    r={radius}
-                    fill="none"
-                    stroke="#E2E8F0"
-                    strokeWidth="14"
-                  />
-                  {totalUnitGlobal > 0 && (
-                    <>
-                      <circle
-                        cx="55"
-                        cy="55"
-                        r={radius}
-                        fill="none"
-                        stroke="#478A16"
-                        strokeWidth="14"
-                        strokeDasharray={`${dashBaik} ${circumference}`}
-                        strokeDashoffset={0}
-                      />
-                      <circle
-                        cx="55"
-                        cy="55"
-                        r={radius}
-                        fill="none"
-                        stroke="#F59E0B"
-                        strokeWidth="14"
-                        strokeDasharray={`${dashKurang} ${circumference}`}
-                        strokeDashoffset={-dashBaik}
-                      />
-                      <circle
-                        cx="55"
-                        cy="55"
-                        r={radius}
-                        fill="none"
-                        stroke="#DC2626"
-                        strokeWidth="14"
-                        strokeDasharray={`${dashBuruk} ${circumference}`}
-                        strokeDashoffset={-(dashBaik + dashKurang)}
-                      />
-                    </>
-                  )}
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-[10px] font-bold uppercase text-slate-500">
-                    Total Global
-                  </span>
-                  <span className="font-num text-2xl font-extrabold text-[#2B5B0C]">
-                    {totalUnitGlobal}
-                  </span>
-                </div>
-              </div>
-              <div className="mt-2 flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                <Package className="h-3.5 w-3.5 text-[#8A22A7]" />
-                <span>{globalItems.length} Jenis Barang</span>
-              </div>
-            </div>
-
-            {/* Tabel Kondisi Global */}
-            <div className="space-y-3 sm:col-span-7">
-              <div className="overflow-hidden rounded-2xl border border-slate-200">
-                <table className="w-full text-xs sm:text-sm">
-                  <thead className="bg-[#F7F9F4] text-slate-700">
-                    <tr>
-                      <th className="px-3 py-2 text-left font-extrabold">Kondisi</th>
-                      <th className="px-3 py-2 text-right font-extrabold">Jumlah</th>
-                      <th className="px-3 py-2 text-right font-extrabold">Persentase</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-bold">
-                    <tr>
-                      <td className="px-3 py-2 text-[#2B5B0C]">
-                        <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-[#478A16]" />
-                        Baik
-                      </td>
-                      <td className="font-num px-3 py-2 text-right text-[#478A16]">
-                        {totalBaik}
-                      </td>
-                      <td className="font-num px-3 py-2 text-right text-slate-600">
-                        {pctBaik}%
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="px-3 py-2 text-amber-800">
-                        <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-amber-500" />
-                        Kurang Baik
-                      </td>
-                      <td className="font-num px-3 py-2 text-right text-amber-700">
-                        {totalKurang}
-                      </td>
-                      <td className="font-num px-3 py-2 text-right text-slate-600">
-                        {pctKurang}%
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="px-3 py-2 text-red-700">
-                        <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-red-600" />
-                        Perlu Diganti / Rusak
-                      </td>
-                      <td className="font-num px-3 py-2 text-right text-red-700">
-                        {totalBuruk}
-                      </td>
-                      <td className="font-num px-3 py-2 text-right text-slate-600">
-                        {pctBuruk}%
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Peringatan 3 Kamar Paling Banyak Rusak */}
-              <div className="rounded-2xl border border-red-200 bg-red-50/70 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-red-800">
-                  <AlertTriangle className="h-4 w-4 text-red-600" />
-                  <span>Peringatan: 3 Kamar Paling Banyak Perlu Diganti / Rusak</span>
-                </div>
-                {topDamagedRooms.length === 0 ? (
-                  <p className="mt-1 text-xs font-semibold text-[#478A16]">
-                    Aman — Belum ada kamar dengan barang rusak saat ini.
-                  </p>
-                ) : (
-                  <div className="mt-2 grid grid-cols-3 gap-2">
-                    {topDamagedRooms.map((item, idx) => (
-                      <button
-                        key={item.ruangan}
-                        type="button"
-                        onClick={() => onSelectRoomForCheck(item.ruangan)}
-                        className="rounded-xl border border-red-200 bg-white px-2.5 py-2 text-left hover:bg-red-50"
-                      >
-                        <div className="text-[10px] font-extrabold text-red-600">
-                          #{idx + 1} Terbanyak
-                        </div>
-                        <div className="truncate text-xs font-extrabold text-slate-900">
-                          {item.ruangan}
-                        </div>
-                        <div className="font-num text-xs font-extrabold text-red-700">
-                          {item.jumlahRusak} rusak
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* BLOK 4: PENGAJUAN BARU (5 TERBARU) */}
-        <section className="rounded-3xl border border-[#8A22A7]/20 bg-white p-4 shadow-xs sm:p-5 lg:col-span-5">
+        {/* BLOK 3: PENGAJUAN BARU (5 TERBARU) */}
+        <section className="rounded-3xl border border-[#8A22A7]/20 bg-white p-4 shadow-xs sm:p-5 lg:col-span-12">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-extrabold text-[#681882] sm:text-lg">
@@ -897,6 +657,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             )}
           </div>
         </section>
+      </div>
+      )}
+
+      {/* NERACA, BAGAN & PERSENTASE INVENTARIS (ADMIN HP & DESKTOP, STAFF HP) */}
+      <div className={isAdmin ? 'block' : 'md:hidden'}>
+        <DashboardAnalytics
+          state={state}
+          globalItems={globalItems}
+          roomSummaries={roomSummaries}
+          isAdmin={isAdmin}
+          onNavigate={onNavigate}
+          onSelectRoomForCheck={onSelectRoomForCheck}
+        />
       </div>
 
       {/* POPUP SAMBUTAN STAFF */}

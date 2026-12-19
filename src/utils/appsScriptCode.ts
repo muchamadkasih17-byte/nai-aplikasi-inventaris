@@ -13,9 +13,10 @@ export function buildAppsScriptCode(
  * Folder Drive   : ${driveFolderId}
  *
  * SHEET UTAMA:
+ * - Dashboard Neraca  : Ringkasan KPI, Neraca Kondisi, Neraca Cek Kamar, Opname & Grafik Otomatis
  * - Data Per Kamar    : Ruangan | Nama Barang | Baik | Kurang Baik | Perlu Diganti / Rusak | Total
- * - Inventaris Global : Otomatis dihitung ulang dari seluruh Data Per Kamar
- * - Cek Kamar         : Tanggal | Nama PJ | Ruangan | Nama Barang | Stok Awal | Hasil Cek Baik | Hasil Cek Kurang Baik | Hasil Cek Perlu Diganti / Rusak | Selisih | Keterangan
+ * - Inventaris Global : Otomatis dihitung ulang + % Kondisi Baik + Baris TOTAL
+ * - Cek Kamar         : Data harian baru SELALU ditulis DI ATAS data kemarin (tidak menimpa!)
  * - Hasil Pengecekan  : Rekap Balance / Selisih per Ruangan & Barang
  * - List Pengajuan    : Daftar pengajuan + foto Drive
  * - Stok Opname       : Log harian stok opname + Ringkasan Opname
@@ -60,7 +61,7 @@ const DATA_KAMAR_HEADERS = [
 ];
 
 const INVENTARIS_GLOBAL_HEADERS = [
-  'Nama Barang', 'Total Baik', 'Total Kurang Baik', 'Total Perlu Diganti / Rusak', 'Total Keseluruhan'
+  'Nama Barang', 'Total Baik', 'Total Kurang Baik', 'Total Perlu Diganti / Rusak', 'Total Keseluruhan', '% Kondisi Baik', 'Status Kondisi'
 ];
 
 const CEK_KAMAR_HEADERS = [
@@ -88,45 +89,104 @@ const OPNAME_HEADERS = [
 ];
 
 const SHEET_KOP_META = {
+  'Dashboard Neraca': {
+    title: 'DASHBOARD NERACA & RINGKASAN INVENTARIS',
+    subtitle: 'Ringkasan Otomatis Kondisi Barang, Neraca Verifikasi Cek Kamar & Grafik Sebaran Aset Yayasan',
+    legend: 'Hijau = Baik / Aman | Kuning = Kurang Baik | Merah = Rusak / Hilang | Ungu = Identitas Yayasan NAI',
+    bannerBg: '#2B5B0C',
+    subBg: '#EEF7E2',
+    subColor: '#2B5B0C',
+    headerBg: '#681882',
+    borderColor: '#8A22A7',
+    tabColor: '#478A16'
+  },
   'Data Per Kamar': {
     title: '1. DATA INVENTARIS PER KAMAR / RUANGAN',
-    subtitle: 'Data barang dikumpulkan per ruangan · Total = Baik + Kurang Baik + Perlu Diganti / Rusak',
-    legend: 'Warna: Hijau = Baik | Kuning = Kurang Baik | Merah = Perlu Diganti / Rusak | Hijau Tua = Total'
+    subtitle: 'Master data barang dikumpulkan per ruangan · Total = Baik + Kurang Baik + Perlu Diganti / Rusak',
+    legend: 'Hijau = Baik | Kuning = Kurang Baik | Merah = Perlu Diganti / Rusak | Hijau Tua = Total Unit',
+    bannerBg: '#2B5B0C',
+    subBg: '#EEF7E2',
+    subColor: '#2B5B0C',
+    headerBg: '#478A16',
+    borderColor: '#8A22A7',
+    tabColor: '#2E7D32'
   },
   'Inventaris Global': {
-    title: '2. DATA INVENTARIS GLOBAL (OTOMATIS)',
-    subtitle: 'Rekap otomatis penjumlahan seluruh barang dari semua ruangan (tidak diinput manual)',
-    legend: 'Dihitung ulang otomatis setiap kali Data Per Kamar atau Cek Kamar diperbarui'
+    title: '2. DATA INVENTARIS GLOBAL & PERSENTASE (OTOMATIS)',
+    subtitle: 'Rekap otomatis seluruh barang dari semua ruangan lengkap dengan % Kondisi Baik & baris TOTAL',
+    legend: 'Dihitung ulang otomatis setiap ada perubahan Data Per Kamar atau Cek Kamar',
+    bannerBg: '#3B7712',
+    subBg: '#EEF7E2',
+    subColor: '#2B5B0C',
+    headerBg: '#478A16',
+    borderColor: '#8A22A7',
+    tabColor: '#5BA21D'
   },
   'Cek Kamar': {
-    title: '3. RIWAYAT CEK BARANG PER KAMAR',
-    subtitle: 'Catatan pemeriksaan barang per ruangan lengkap dengan Nama PJ, Stok Awal, Selisih, dan Keterangan',
-    legend: 'Keterangan: Sama (Hijau) | Bertambah (Biru) | Rusak (Kuning) | Hilang (Merah)'
+    title: '3. RIWAYAT CEK BARANG PER KAMAR (TERBARU DI ATAS)',
+    subtitle: 'Setiap input harian ditulis DI ATAS data kemarin — data lama tetap tersimpan rapi di bawah data baru',
+    legend: 'Keterangan: Sama (Hijau) | Bertambah (Biru) | Rusak (Kuning) | Hilang (Merah) · TIDAK MENIMPA DATA LAMA',
+    bannerBg: '#681882',
+    subBg: '#F5EDFD',
+    subColor: '#681882',
+    headerBg: '#8A22A7',
+    borderColor: '#478A16',
+    tabColor: '#8A22A7'
   },
   'Hasil Pengecekan': {
     title: '4. HASIL PENGECEKAN KAMAR (BALANCE)',
-    subtitle: 'Perbandingan Total Hasil Cek ruangan terhadap Inventaris Awal yayasan',
-    legend: 'Status: Hijau (pas/BALANCE) | Biru (menambah) | Kuning/Merah (mengurang/TIDAK BALANCE)'
+    subtitle: 'Perbandingan Total Hasil Cek ruangan terhadap Inventaris Awal Yayasan',
+    legend: 'Hijau = Pas / BALANCE | Biru = Bertambah | Kuning / Merah = Berkurang / TIDAK BALANCE',
+    bannerBg: '#681882',
+    subBg: '#F5EDFD',
+    subColor: '#681882',
+    headerBg: '#478A16',
+    borderColor: '#8A22A7',
+    tabColor: '#681882'
   },
   'Pengajuan Barang': {
-    title: '5. AJUKAN BARANG / DAFTAR PENGAJUAN PEMBELIAN',
-    subtitle: 'Usulan barang baru atau pengganti beserta link foto Google Drive (Folder ID: ${driveFolderId})',
-    legend: 'Status: Kuning = Menunggu | Biru = Disetujui | Hijau = Sudah Dibeli | Merah = Ditolak'
+    title: '5. DAFTAR PENGAJUAN PEMBELIAN BARANG',
+    subtitle: 'Usulan barang baru atau pengganti beserta dokumentasi foto Google Drive (Folder ID: ${driveFolderId})',
+    legend: 'Kuning = Menunggu | Biru = Disetujui | Hijau = Sudah Dibeli | Merah = Ditolak',
+    bannerBg: '#8A22A7',
+    subBg: '#F5EDFD',
+    subColor: '#681882',
+    headerBg: '#681882',
+    borderColor: '#478A16',
+    tabColor: '#B45309'
   },
   'List Pengajuan': {
     title: '5. DAFTAR PENGAJUAN PEMBELIAN BARANG',
     subtitle: 'Pengajuan kebutuhan barang lengkap dengan dokumentasi Google Drive',
-    legend: 'Status: Oranye = PENGAJUAN | Biru = ACC | Hijau = SELESAI'
+    legend: 'Oranye = PENGAJUAN | Biru = ACC | Hijau = SELESAI',
+    bannerBg: '#8A22A7',
+    subBg: '#F5EDFD',
+    subColor: '#681882',
+    headerBg: '#681882',
+    borderColor: '#478A16',
+    tabColor: '#B45309'
   },
   'Stok Opname': {
-    title: '6. LOG HARIAN STOK OPNAME',
-    subtitle: 'Catatan harian barang keluar & masuk kebutuhan Resident dan Rumah Tangga',
-    legend: 'Ungu = Resident | Oranye = Rumah Tangga | Hijau Tua = Sisa Stock Akhir'
+    title: '6. LOG HARIAN STOK OPNAME GUDANG',
+    subtitle: 'Catatan harian barang keluar & masuk kebutuhan Resident dan Rumah Tangga (RT)',
+    legend: 'Ungu = Resident | Oranye = Rumah Tangga | Hijau Tua = Sisa Stock Akhir',
+    bannerBg: '#0F766E',
+    subBg: '#E6FFFA',
+    subColor: '#115E59',
+    headerBg: '#0F766E',
+    borderColor: '#8A22A7',
+    tabColor: '#0F766E'
   },
   'Ringkasan Opname': {
     title: 'RINGKASAN SISA STOCK OPNAME TERKINI',
-    subtitle: 'Pantauan sisa stock terakhir seluruh barang opname',
-    legend: 'Hijau Tua = Stock Tersedia | Merah Muda = Stock Habis (0)'
+    subtitle: 'Pantauan sisa stock terakhir seluruh barang gudang Resident & RT',
+    legend: 'Hijau Tua = Stock Tersedia | Merah Muda = Stock Habis (0)',
+    bannerBg: '#15803D',
+    subBg: '#DCFCE7',
+    subColor: '#166534',
+    headerBg: '#15803D',
+    borderColor: '#8A22A7',
+    tabColor: '#15803D'
   }
 };
 
@@ -282,6 +342,20 @@ function setupSpreadsheet() {
   if (hasilSheet) updateHasilPengecekanFormulas(hasilSheet);
   const ringkasanSheet = ss.getSheetByName('Ringkasan Opname');
   if (ringkasanSheet) styleRingkasanOpname(ringkasanSheet);
+  rebuildDashboardNeracaSheet();
+  applyAllSheetTabColors();
+}
+
+function applyAllSheetTabColors() {
+  const ss = getSS();
+  Object.keys(SHEET_KOP_META).forEach(name => {
+    const sh = ss.getSheetByName(name);
+    if (sh && SHEET_KOP_META[name].tabColor) {
+      try {
+        sh.setTabColor(SHEET_KOP_META[name].tabColor);
+      } catch (e) {}
+    }
+  });
 }
 
 function ensureAllSheetsInitialized() {
@@ -373,73 +447,99 @@ function ensureKopOnly(sheet, numCols) {
 }
 
 function applyKopBanner(sheet, numCols) {
-  const cols = Math.max(numCols, 3);
+  const cols = Math.max(numCols, 5);
   const meta = SHEET_KOP_META[sheet.getName()] || {
     title: sheet.getName().toUpperCase(),
     subtitle: 'Sistem Pendataan Barang Yayasan Nawasena Arsa Indonesia',
-    legend: 'Data tersinkron otomatis dari Aplikasi Inventaris Nawasena'
+    legend: 'Data tersinkron otomatis dari Aplikasi Inventaris Nawasena',
+    bannerBg: '#2B5B0C',
+    subBg: '#EEF7E2',
+    subColor: '#2B5B0C',
+    headerBg: '#478A16',
+    borderColor: '#8A22A7'
   };
+
+  const bannerBg = meta.bannerBg || '#2B5B0C';
+  const subBg = meta.subBg || '#EEF7E2';
+  const subColor = meta.subColor || '#2B5B0C';
+  const borderColor = meta.borderColor || '#8A22A7';
 
   const nowStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd MMM yyyy HH:mm');
   try {
     sheet.getRange(1, 1, 4, sheet.getMaxColumns()).breakApart();
   } catch (e) {}
 
+  // Baris 1: Kop Utama Yayasan NAI
   const r1 = sheet.getRange(1, 1, 1, cols);
   r1.merge();
-  sheet.getRange(1, 1).setValue(KOP_MARKER + '   |   ' + meta.title);
-  r1.setBackground('#1B5E20')
+  sheet.getRange(1, 1).setValue('✦  ' + KOP_MARKER + '   •   ' + meta.title + '  ✦');
+  r1.setBackground(bannerBg)
     .setFontColor('#FFFFFF')
+    .setFontFamily('Arial')
     .setFontWeight('bold')
     .setFontSize(13)
     .setHorizontalAlignment('center')
-    .setVerticalAlignment('middle');
-  sheet.setRowHeight(1, 42);
+    .setVerticalAlignment('middle')
+    .setBorder(true, true, false, true, false, false, bannerBg, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  sheet.setRowHeight(1, 44);
 
+  // Baris 2: Subjudul Deskriptif
   const r2 = sheet.getRange(2, 1, 1, cols);
   r2.merge();
   sheet.getRange(2, 1).setValue(meta.subtitle);
-  r2.setBackground('#E8F5E9')
-    .setFontColor('#1B5E20')
+  r2.setBackground(subBg)
+    .setFontColor(subColor)
+    .setFontFamily('Arial')
     .setFontWeight('bold')
     .setFontStyle('italic')
     .setFontSize(10)
     .setHorizontalAlignment('center')
     .setVerticalAlignment('middle')
-    .setWrap(true);
+    .setWrap(true)
+    .setBorder(false, true, false, true, false, false, bannerBg, SpreadsheetApp.BorderStyle.SOLID);
   sheet.setRowHeight(2, 28);
 
+  // Baris 3: Legenda Warna + Waktu Update
   const r3 = sheet.getRange(3, 1, 1, cols);
   r3.merge();
-  sheet.getRange(3, 1).setValue(meta.legend + '   •   Update Terakhir: ' + nowStr + ' WIB');
-  r3.setBackground('#FAF8F2')
-    .setFontColor('#5D4037')
+  sheet.getRange(3, 1).setValue(meta.legend + '   |   Update Terakhir: ' + nowStr + ' WIB');
+  r3.setBackground('#FFFDF7')
+    .setFontColor('#475569')
+    .setFontFamily('Arial')
     .setFontWeight('bold')
     .setFontSize(9)
     .setHorizontalAlignment('center')
     .setVerticalAlignment('middle')
-    .setWrap(true);
+    .setWrap(true)
+    .setBorder(true, true, true, true, false, false, '#E2E8F0', SpreadsheetApp.BorderStyle.SOLID);
   sheet.setRowHeight(3, 24);
 
+  // Baris 4: Pita Aksen Pembatas (Hijau/Ungu Yayasan NAI)
   const r4 = sheet.getRange(4, 1, 1, cols);
-  r4.setBackground('#FFFFFF')
-    .setBorder(false, false, true, false, false, false, '#2E7D32', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
-  sheet.setRowHeight(4, 10);
+  r4.setBackground(borderColor)
+    .setBorder(false, false, true, false, false, false, bannerBg, SpreadsheetApp.BorderStyle.SOLID);
+  sheet.setRowHeight(4, 6);
+  try {
+    sheet.setHiddenGridlines(false);
+  } catch (e) {}
 }
 
 function styleTableHeaderRow(sheet, numCols) {
   const cols = Math.max(numCols, 1);
+  const meta = SHEET_KOP_META[sheet.getName()];
+  const headerBg = (meta && meta.headerBg) ? meta.headerBg : '#478A16';
   const range = sheet.getRange(HEADER_ROW, 1, 1, cols);
   range
-    .setBackground('#2E7D32')
+    .setBackground(headerBg)
     .setFontColor('#FFFFFF')
+    .setFontFamily('Arial')
     .setFontWeight('bold')
     .setFontSize(10)
     .setHorizontalAlignment('center')
     .setVerticalAlignment('middle')
     .setWrap(true)
-    .setBorder(true, true, true, true, true, true, '#1B5E20', SpreadsheetApp.BorderStyle.SOLID);
-  sheet.setRowHeight(HEADER_ROW, 36);
+    .setBorder(true, true, true, true, true, true, '#1E293B', SpreadsheetApp.BorderStyle.SOLID);
+  sheet.setRowHeight(HEADER_ROW, 38);
   sheet.setFrozenRows(HEADER_ROW);
 
   for (let c = 1; c <= cols; c++) {
@@ -447,6 +547,223 @@ function styleTableHeaderRow(sheet, numCols) {
       sheet.setColumnWidth(c, 130);
     }
   }
+}
+
+function rebuildDashboardNeracaSheet() {
+  const ss = getSS();
+  let sheet = ss.getSheetByName('Dashboard Neraca');
+  if (!sheet) {
+    sheet = ss.insertSheet('Dashboard Neraca', 0);
+  } else {
+    try {
+      ss.setActiveSheet(sheet);
+      ss.moveActiveSheet(1);
+    } catch (e) {}
+  }
+
+  // Hapus grafik lama agar tidak menumpuk saat refresh
+  try {
+    sheet.getCharts().forEach(ch => sheet.removeChart(ch));
+  } catch (e) {}
+
+  try {
+    sheet.clear();
+  } catch (e) {}
+
+  const totalCols = 8;
+  applyKopBanner(sheet, totalCols);
+  sheet.setHiddenGridlines(true);
+
+  const widths = [210, 115, 115, 145, 36, 210, 115, 115];
+  widths.forEach((w, idx) => sheet.setColumnWidth(idx + 1, w));
+  sheet.setRowHeight(5, 12);
+
+  // KARTU KPI RINGKAS (BARIS 6-8)
+  const kpis = [
+    { c: 1, label: 'TOTAL JENIS BARANG', formula: '=COUNTIFS(\\'Inventaris Global\\'!A6:A1000,"<>",\\'Inventaris Global\\'!A6:A1000,"<>TOTAL KESELURUHAN")', bg: '#EEF7E2', fg: '#2B5B0C', fmt: '#,##0' },
+    { c: 2, label: 'TOTAL UNIT GLOBAL', formula: '=SUMIF(\\'Inventaris Global\\'!A6:A1000,"<>TOTAL KESELURUHAN",\\'Inventaris Global\\'!E6:E1000)', bg: '#478A16', fg: '#FFFFFF', fmt: '#,##0' },
+    { c: 3, label: '% KONDISI BAIK', formula: '=IFERROR(SUMIF(\\'Inventaris Global\\'!A6:A1000,"<>TOTAL KESELURUHAN",\\'Inventaris Global\\'!B6:B1000)/SUMIF(\\'Inventaris Global\\'!A6:A1000,"<>TOTAL KESELURUHAN",\\'Inventaris Global\\'!E6:E1000),0)', bg: '#DCFCE7', fg: '#166534', fmt: '0.0%' },
+    { c: 4, label: 'TOTAL PERLU DIGANTI', formula: '=SUMIF(\\'Inventaris Global\\'!A6:A1000,"<>TOTAL KESELURUHAN",\\'Inventaris Global\\'!D6:D1000)', bg: '#FEE2E2', fg: '#991B1B', fmt: '#,##0' },
+    { c: 6, label: 'TOTAL RIWAYAT CEK', formula: '=COUNTA(\\'Cek Kamar\\'!A6:A5000)', bg: '#F5EDFD', fg: '#681882', fmt: '#,##0' },
+    { c: 7, label: 'ITEM OPNAME', formula: '=COUNTA(\\'Ringkasan Opname\\'!B6:B1000)', bg: '#E0F2FE', fg: '#075985', fmt: '#,##0' },
+    { c: 8, label: 'OPNAME HABIS (0)', formula: '=COUNTIF(\\'Ringkasan Opname\\'!C6:C1000,0)', bg: '#FFEDD5', fg: '#9A3412', fmt: '#,##0' }
+  ];
+
+  sheet.setRowHeight(6, 22);
+  sheet.setRowHeight(7, 36);
+  sheet.setRowHeight(8, 12);
+  kpis.forEach(k => {
+    sheet.getRange(6, k.c)
+      .setValue(k.label)
+      .setBackground(k.bg)
+      .setFontColor(k.fg)
+      .setFontWeight('bold')
+      .setFontSize(8)
+      .setHorizontalAlignment('center')
+      .setVerticalAlignment('middle')
+      .setBorder(true, true, false, true, false, false, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+    sheet.getRange(7, k.c)
+      .setFormula(k.formula)
+      .setNumberFormat(k.fmt)
+      .setBackground(k.bg)
+      .setFontColor(k.fg)
+      .setFontWeight('bold')
+      .setFontSize(16)
+      .setHorizontalAlignment('center')
+      .setVerticalAlignment('middle')
+      .setBorder(false, true, true, true, false, false, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+  });
+
+  // TABEL KIRI: NERACA KONDISI INVENTARIS GLOBAL (BARIS 9-14, KOLOM A-D)
+  sheet.getRange(9, 1, 1, 4).merge()
+    .setValue('NERACA KONDISI INVENTARIS GLOBAL')
+    .setBackground('#2B5B0C')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(10)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  sheet.setRowHeight(9, 28);
+
+  sheet.getRange(10, 1, 1, 4).setValues([['Kondisi Barang', 'Jumlah Unit', 'Persentase', 'Keterangan Status']])
+    .setBackground('#478A16')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  sheet.setRowHeight(10, 26);
+
+  const kondisiRows = [
+    ['Baik', '=SUMIF(\\'Inventaris Global\\'!A6:A1000,"<>TOTAL KESELURUHAN",\\'Inventaris Global\\'!B6:B1000)', '=IFERROR(B11/$B$14,0)', 'Layak Pakai', '#DCFCE7', '#166534'],
+    ['Kurang Baik', '=SUMIF(\\'Inventaris Global\\'!A6:A1000,"<>TOTAL KESELURUHAN",\\'Inventaris Global\\'!C6:C1000)', '=IFERROR(B12/$B$14,0)', 'Perlu Perawatan', '#FEF9C3', '#854D0E'],
+    ['Perlu Diganti / Rusak', '=SUMIF(\\'Inventaris Global\\'!A6:A1000,"<>TOTAL KESELURUHAN",\\'Inventaris Global\\'!D6:D1000)', '=IFERROR(B13/$B$14,0)', 'Segera Tindak Lanjut', '#FEE2E2', '#991B1B'],
+    ['TOTAL KESELURUHAN', '=SUM(B11:B13)', '=IF(B14>0,SUM(C11:C13),0)', '100% Terdata', '#1B5E20', '#FFFFFF']
+  ];
+  kondisiRows.forEach((kr, i) => {
+    const r = 11 + i;
+    sheet.getRange(r, 1, 1, 4)
+      .setValues([[kr[0], kr[1], kr[2], kr[3]]])
+      .setBackground(kr[4])
+      .setFontColor(kr[5])
+      .setFontWeight('bold')
+      .setFontSize(9)
+      .setVerticalAlignment('middle')
+      .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+    sheet.getRange(r, 2).setNumberFormat('#,##0').setHorizontalAlignment('right');
+    sheet.getRange(r, 3).setNumberFormat('0.0%').setHorizontalAlignment('right');
+    sheet.getRange(r, 4).setHorizontalAlignment('center');
+    sheet.setRowHeight(r, 26);
+  });
+
+  // TABEL KANAN: NERACA HASIL CEK KAMAR (BARIS 9-14, KOLOM F-H)
+  sheet.getRange(9, 6, 1, 3).merge()
+    .setValue('NERACA BALANCE CEK KAMAR')
+    .setBackground('#681882')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(10)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+
+  sheet.getRange(10, 6, 1, 3).setValues([['Hasil Pengecekan', 'Jumlah Baris', 'Persentase']])
+    .setBackground('#8A22A7')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+
+  const cekRows = [
+    ['Sama', '=COUNTIF(\\'Cek Kamar\\'!J6:J5000,"Sama")', '=IFERROR(G11/$G$15,0)', '#DCFCE7', '#166534'],
+    ['Bertambah', '=COUNTIF(\\'Cek Kamar\\'!J6:J5000,"Bertambah")', '=IFERROR(G12/$G$15,0)', '#DBEAFE', '#1E40AF'],
+    ['Rusak', '=COUNTIF(\\'Cek Kamar\\'!J6:J5000,"Rusak")', '=IFERROR(G13/$G$15,0)', '#FEF9C3', '#854D0E'],
+    ['Hilang', '=COUNTIF(\\'Cek Kamar\\'!J6:J5000,"Hilang")', '=IFERROR(G14/$G$15,0)', '#FEE2E2', '#991B1B'],
+    ['TOTAL CEK KAMAR', '=SUM(G11:G14)', '=IF(G15>0,SUM(H11:H14),0)', '#681882', '#FFFFFF']
+  ];
+  cekRows.forEach((cr, i) => {
+    const r = 11 + i;
+    sheet.getRange(r, 6, 1, 3)
+      .setValues([[cr[0], cr[1], cr[2]]])
+      .setBackground(cr[3])
+      .setFontColor(cr[4])
+      .setFontWeight('bold')
+      .setFontSize(9)
+      .setVerticalAlignment('middle')
+      .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+    sheet.getRange(r, 7).setNumberFormat('#,##0').setHorizontalAlignment('right');
+    sheet.getRange(r, 8).setNumberFormat('0.0%').setHorizontalAlignment('right');
+    sheet.setRowHeight(r, 26);
+  });
+
+  // TABEL RINGKASAN STOK OPNAME (BARIS 17-20, KOLOM A-D)
+  sheet.setRowHeight(16, 14);
+  sheet.getRange(17, 1, 1, 4).merge()
+    .setValue('NERACA STOK OPNAME GUDANG')
+    .setBackground('#0F766E')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(10)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  sheet.setRowHeight(17, 26);
+
+  sheet.getRange(18, 1, 1, 4).setValues([['Status Stock Gudang', 'Jumlah Jenis', 'Persentase', 'Catatan']])
+    .setBackground('#14B8A6')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(9)
+    .setHorizontalAlignment('center');
+  sheet.setRowHeight(18, 24);
+
+  const opRows = [
+    ['Tersedia (> 0)', '=COUNTIF(\\'Ringkasan Opname\\'!C6:C1000,">0")', '=IFERROR(B19/$B$21,0)', 'Stok Aman', '#DCFCE7', '#166534'],
+    ['Habis (0)', '=COUNTIF(\\'Ringkasan Opname\\'!C6:C1000,0)', '=IFERROR(B20/$B$21,0)', 'Perlu Restock', '#FEE2E2', '#991B1B'],
+    ['TOTAL JENIS OPNAME', '=SUM(B19:B20)', '=IF(B21>0,SUM(C19:C20),0)', 'Resident + RT', '#0F766E', '#FFFFFF']
+  ];
+  opRows.forEach((orw, i) => {
+    const r = 19 + i;
+    sheet.getRange(r, 1, 1, 4)
+      .setValues([[orw[0], orw[1], orw[2], orw[3]]])
+      .setBackground(orw[4])
+      .setFontColor(orw[5])
+      .setFontWeight('bold')
+      .setFontSize(9)
+      .setVerticalAlignment('middle')
+      .setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+    sheet.getRange(r, 2).setNumberFormat('#,##0').setHorizontalAlignment('right');
+    sheet.getRange(r, 3).setNumberFormat('0.0%').setHorizontalAlignment('right');
+    sheet.getRange(r, 4).setHorizontalAlignment('center');
+    sheet.setRowHeight(r, 24);
+  });
+
+  // GRAFIK OTOMATIS (PIE & COLUMN CHART)
+  try {
+    const pieChart = sheet.newChart()
+      .setChartType(Charts.ChartType.PIE)
+      .addRange(sheet.getRange('A11:B13'))
+      .setPosition(23, 1, 0, 0)
+      .setOption('title', 'Persentase Kondisi Barang Global')
+      .setOption('pieHole', 0.42)
+      .setOption('colors', ['#478A16', '#F59E0B', '#DC2626'])
+      .setOption('legend', { position: 'bottom' })
+      .setOption('width', 520)
+      .setOption('height', 300)
+      .build();
+    sheet.insertChart(pieChart);
+
+    const cekChart = sheet.newChart()
+      .setChartType(Charts.ChartType.COLUMN)
+      .addRange(sheet.getRange('F11:G14'))
+      .setPosition(23, 6, 0, 0)
+      .setOption('title', 'Sebaran Hasil Balance Cek Kamar')
+      .setOption('colors', ['#8A22A7'])
+      .setOption('legend', { position: 'none' })
+      .setOption('width', 440)
+      .setOption('height', 300)
+      .build();
+    sheet.insertChart(cekChart);
+  } catch (e) {}
 }
 
 function jsonResponse(obj) {
@@ -685,7 +1002,8 @@ function rebuildInventarisGlobalSheet() {
 
   const lastRowGlobal = globalSheet.getLastRow();
   if (lastRowGlobal >= DATA_START_ROW) {
-    globalSheet.getRange(DATA_START_ROW, 1, lastRowGlobal - DATA_START_ROW + 1, INVENTARIS_GLOBAL_HEADERS.length).clearContent();
+    globalSheet.getRange(DATA_START_ROW, 1, lastRowGlobal - DATA_START_ROW + 1, Math.max(globalSheet.getLastColumn(), INVENTARIS_GLOBAL_HEADERS.length)).clearContent();
+    globalSheet.getRange(DATA_START_ROW, 1, lastRowGlobal - DATA_START_ROW + 1, Math.max(globalSheet.getLastColumn(), INVENTARIS_GLOBAL_HEADERS.length)).setBackground('#FFFFFF').setFontColor('#000000');
   }
 
   applyKopBanner(globalSheet, INVENTARIS_GLOBAL_HEADERS.length);
@@ -695,23 +1013,54 @@ function rebuildInventarisGlobalSheet() {
   const keys = Object.keys(map).sort();
   if (keys.length === 0) return;
 
+  let grandBaik = 0;
+  let grandKurang = 0;
+  let grandBuruk = 0;
   const outRows = keys.map(k => {
     const it = map[k];
-    return [it.nama, it.baik, it.kurang, it.buruk, it.baik + it.kurang + it.buruk];
+    const total = it.baik + it.kurang + it.buruk;
+    grandBaik += it.baik;
+    grandKurang += it.kurang;
+    grandBuruk += it.buruk;
+    const pctBaik = total > 0 ? it.baik / total : 0;
+    const status = total === 0 ? 'Kosong' : (it.buruk > 0 ? 'Ada Rusak' : (it.kurang > 0 ? 'Perlu Cek' : 'Prima'));
+    return [it.nama, it.baik, it.kurang, it.buruk, total, pctBaik, status];
   });
 
   globalSheet.getRange(DATA_START_ROW, 1, outRows.length, INVENTARIS_GLOBAL_HEADERS.length).setValues(outRows);
   for (let i = 0; i < outRows.length; i++) {
     const r = DATA_START_ROW + i;
-    const zebra = i % 2 === 0 ? '#FFFFFF' : '#FAF8F2';
-    globalSheet.getRange(r, 1, 1, 5).setBackground(zebra).setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
+    const zebra = i % 2 === 0 ? '#FFFFFF' : '#F7F9F4';
+    globalSheet.getRange(r, 1, 1, 7).setBackground(zebra).setBorder(true, true, true, true, true, true, '#CBD5E1', SpreadsheetApp.BorderStyle.SOLID);
     globalSheet.getRange(r, 1).setFontWeight('bold');
-    globalSheet.getRange(r, 2).setBackground('#C8E6C9').setHorizontalAlignment('right').setNumberFormat('#,##0');
-    globalSheet.getRange(r, 3).setBackground('#FFF9C4').setHorizontalAlignment('right').setNumberFormat('#,##0');
-    globalSheet.getRange(r, 4).setBackground('#FFCDD2').setHorizontalAlignment('right').setNumberFormat('#,##0');
-    globalSheet.getRange(r, 5).setBackground('#1B5E20').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.getRange(r, 2).setBackground('#DCFCE7').setFontColor('#166534').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.getRange(r, 3).setBackground('#FEF9C3').setFontColor('#854D0E').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.getRange(r, 4).setBackground('#FEE2E2').setFontColor('#991B1B').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.getRange(r, 5).setBackground('#2B5B0C').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('right').setNumberFormat('#,##0');
+    globalSheet.getRange(r, 6).setHorizontalAlignment('right').setFontWeight('bold').setNumberFormat('0.0%');
+    const st = String(outRows[i][6]);
+    const stCell = globalSheet.getRange(r, 7).setHorizontalAlignment('center').setFontWeight('bold');
+    if (st === 'Prima') stCell.setBackground('#DCFCE7').setFontColor('#166534');
+    else if (st === 'Ada Rusak') stCell.setBackground('#FEE2E2').setFontColor('#991B1B');
+    else if (st === 'Perlu Cek') stCell.setBackground('#FEF9C3').setFontColor('#854D0E');
+    else stCell.setBackground('#F1F5F9').setFontColor('#475569');
     globalSheet.setRowHeight(r, 26);
   }
+
+  // Baris TOTAL KESELURUHAN
+  const totalRowNum = DATA_START_ROW + outRows.length;
+  const grandTotal = grandBaik + grandKurang + grandBuruk;
+  const grandPct = grandTotal > 0 ? grandBaik / grandTotal : 0;
+  globalSheet.getRange(totalRowNum, 1, 1, 7)
+    .setValues([['TOTAL KESELURUHAN', grandBaik, grandKurang, grandBuruk, grandTotal, grandPct, 'REKAP GLOBAL']])
+    .setBackground('#681882')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setBorder(true, true, true, true, true, true, '#2B5B0C', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  globalSheet.getRange(totalRowNum, 2, 1, 4).setHorizontalAlignment('right').setNumberFormat('#,##0');
+  globalSheet.getRange(totalRowNum, 6).setHorizontalAlignment('right').setNumberFormat('0.0%');
+  globalSheet.getRange(totalRowNum, 7).setHorizontalAlignment('center');
+  globalSheet.setRowHeight(totalRowNum, 30);
 }
 
 // ============================================================================
@@ -1026,12 +1375,7 @@ function handleSaveRoomGI(check, options) {
   const dilarangLabel = normalizeDilarangLabel(check.dilarang);
   const catatanVal = String(check.keteranganKamar || check.catatan || '').trim();
 
-  const existingLastRow = ckSheet.getLastRow();
-  const existingData = existingLastRow >= DATA_START_ROW
-    ? ckSheet.getRange(DATA_START_ROW, 1, existingLastRow - DATA_START_ROW + 1, CEK_KAMAR_HEADERS.length).getValues()
-    : [];
-
-  const rowsToAppend = [];
+  const rowsToInsertTop = [];
   items.forEach(it => {
     const baik = Number(it.baik || 0);
     const kurang = Number(it.kurang || 0);
@@ -1041,7 +1385,7 @@ function handleSaveRoomGI(check, options) {
     const selisih = totalHasil - stokAwal;
     const ket = selisih < 0 ? 'Hilang' : (selisih > 0 ? 'Bertambah' : (buruk > 0 ? 'Rusak' : 'Sama'));
 
-    const rowData = [
+    rowsToInsertTop.push([
       checkDate,
       check.petugas || '',
       check.kamar || '',
@@ -1059,32 +1403,21 @@ function handleSaveRoomGI(check, options) {
       it.editedBy || check.editedBy || '',
       it.editedAt || check.editedAt || '',
       it.editReason || check.editReason || ''
-    ];
-
-    let foundIdx = -1;
-    for (let i = existingData.length - 1; i >= 0; i--) {
-      if (
-        formatSheetDateCell(existingData[i][0]) === String(checkDate) &&
-        String(existingData[i][1] || '').trim().toLowerCase() === String(check.petugas || '').trim().toLowerCase() &&
-        String(existingData[i][2] || '').trim().toLowerCase() === String(check.kamar || '').trim().toLowerCase() &&
-        String(existingData[i][3] || '').trim().toLowerCase() === String(it.barang || '').trim().toLowerCase()
-      ) {
-        foundIdx = i + DATA_START_ROW;
-        break;
-      }
-    }
-    if (foundIdx >= DATA_START_ROW) {
-      ckSheet.getRange(foundIdx, 1, 1, CEK_KAMAR_HEADERS.length).setValues([rowData]);
-      formatCekKamarSheetRows(ckSheet, foundIdx, 1);
-    } else {
-      rowsToAppend.push(rowData);
-    }
+    ]);
   });
 
-  if (rowsToAppend.length > 0) {
-    const startRow = Math.max(ckSheet.getLastRow() + 1, DATA_START_ROW);
-    ckSheet.getRange(startRow, 1, rowsToAppend.length, CEK_KAMAR_HEADERS.length).setValues(rowsToAppend);
-    formatCekKamarSheetRows(ckSheet, startRow, rowsToAppend.length);
+  // PENTING: Data baru SELALU disisipkan DI ATAS data sebelumnya (tidak pernah menimpa hari kemarin!)
+  if (rowsToInsertTop.length > 0) {
+    if (ckSheet.getLastRow() >= DATA_START_ROW) {
+      ckSheet.insertRowsBefore(DATA_START_ROW, rowsToInsertTop.length);
+    } else if (ckSheet.getMaxRows() < DATA_START_ROW + rowsToInsertTop.length - 1) {
+      ckSheet.insertRowsAfter(
+        ckSheet.getMaxRows(),
+        (DATA_START_ROW + rowsToInsertTop.length - 1) - ckSheet.getMaxRows()
+      );
+    }
+    ckSheet.getRange(DATA_START_ROW, 1, rowsToInsertTop.length, CEK_KAMAR_HEADERS.length).setValues(rowsToInsertTop);
+    formatCekKamarSheetRows(ckSheet, DATA_START_ROW, rowsToInsertTop.length);
   }
 
   // Perbarui Data Per Kamar hanya untuk ruangan yang dicek (kamar lain tetap mempertahankan data terakhirnya!)
@@ -1129,6 +1462,7 @@ function handleSaveRoomGI(check, options) {
     if (dk) formatDataPerKamarSheet(dk);
     rebuildInventarisGlobalSheet();
     updateHasilPengecekanFormulas(hasil);
+    rebuildDashboardNeracaSheet();
   }
 
   let driveResult = {};
@@ -1258,6 +1592,11 @@ function formatCekKamarSheet(sheet) {
   sheet.getRange(HEADER_ROW, 1, 1, CEK_KAMAR_HEADERS.length).setValues([CEK_KAMAR_HEADERS]);
   styleTableHeaderRow(sheet, CEK_KAMAR_HEADERS.length);
   if (lastRow >= DATA_START_ROW) {
+    // Urutkan otomatis agar tanggal terbaru berada di PALING ATAS & data lama turun ke bawah
+    try {
+      const dataRange = sheet.getRange(DATA_START_ROW, 1, lastRow - DATA_START_ROW + 1, CEK_KAMAR_HEADERS.length);
+      dataRange.sort({ column: 1, ascending: false });
+    } catch (e) {}
     formatCekKamarSheetRows(sheet, DATA_START_ROW, lastRow - DATA_START_ROW + 1);
   }
 }

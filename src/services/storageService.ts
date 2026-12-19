@@ -482,8 +482,8 @@ const APP_PREFERENCES_KEY = 'nawasena_app_preferences_v1';
 const OWNED_PENGAJUAN_IDS_KEY = 'nawasena_owned_pengajuan_ids_v1';
 
 export const DEFAULT_APP_USERS: AppUserAccount[] = [
-  { id: 'usr_admin_1', name: 'Admin Utama', role: 'admin' },
-  { id: 'usr_staff_1', name: 'Staff Operasional', role: 'staff' },
+  { id: 'usr_admin_1', code: 'ADM-01', name: 'Admin Utama', role: 'admin' },
+  { id: 'usr_staff_1', code: 'STF-01', name: 'Staff Operasional', role: 'staff' },
 ];
 
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
@@ -507,6 +507,10 @@ export function loadAppPreferences(): AppPreferences {
           .filter((u): u is AppUserAccount => !!u && typeof u.name === 'string' && u.name.trim() !== '')
           .map((u, idx) => ({
             id: u.id || `usr_${idx}`,
+            code:
+              typeof u.code === 'string' && u.code.trim()
+                ? u.code.trim()
+                : `${u.role === 'admin' ? 'ADM' : 'STF'}-${String(idx + 1).padStart(2, '0')}`,
             name: u.name.trim(),
             role: (u.role === 'admin' ? 'admin' : 'staff') as 'admin' | 'staff',
           }))
@@ -562,6 +566,53 @@ export function addOwnedPengajuanId(id: string): string[] {
   const next = Array.from(new Set([...prev, id]));
   saveOwnedPengajuanIds(next);
   return next;
+}
+
+export interface StaffSession {
+  id: string;
+  name: string;
+  code: string;
+  loggedInAt: string;
+}
+
+const STAFF_SESSION_KEY = 'nawasena_staff_session_v1';
+
+export function loadStaffSession(): StaffSession | null {
+  try {
+    const raw = localStorage.getItem(STAFF_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StaffSession>;
+    if (!parsed || typeof parsed.name !== 'string' || !parsed.name.trim()) {
+      return null;
+    }
+    return {
+      id: typeof parsed.id === 'string' && parsed.id ? parsed.id : `stf_${Date.now()}`,
+      name: parsed.name.trim(),
+      code: typeof parsed.code === 'string' ? parsed.code.trim() : '',
+      loggedInAt:
+        typeof parsed.loggedInAt === 'string' && parsed.loggedInAt
+          ? parsed.loggedInAt
+          : todayISO(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveStaffSession(session: StaffSession): void {
+  try {
+    localStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Abaikan
+  }
+}
+
+export function clearStaffSession(): void {
+  try {
+    localStorage.removeItem(STAFF_SESSION_KEY);
+  } catch {
+    // Abaikan
+  }
 }
 
 export function isValidAppsScriptUrl(url: string): boolean {
@@ -855,6 +906,30 @@ export function normalizeRoomChecks(raw: unknown): RoomGICheck[] {
       editedBy: pickStr(r, 'editedBy', 'Diedit Oleh') || undefined,
       editedAt: pickStr(r, 'editedAt', 'Tanggal Edit') || undefined,
       editReason: pickStr(r, 'editReason', 'Alasan Edit') || undefined,
+      approvalStatus: (() => {
+        const s = pickStr(r, 'approvalStatus', 'Status Approve', 'Status Verifikasi').toLowerCase();
+        if (s === 'approved' || s === 'needs_review' || s === 'pending' || s === 'rejected') return s;
+        if (s.includes('disetujui')) return 'approved';
+        if (s.includes('tidak acc')) return 'rejected';
+        if (s.includes('menunggu')) return 'pending';
+        return undefined;
+      })(),
+      approvalDecision: (() => {
+        const d = pickStr(r, 'approvalDecision').toLowerCase();
+        if (
+          d === 'approved_same' ||
+          d === 'accepted_staff' ||
+          d === 'kept_admin' ||
+          d === 'rejected'
+        ) {
+          return d;
+        }
+        return undefined;
+      })(),
+      locked: r.locked === true || String(r.locked || '').toLowerCase() === 'true',
+      approvedBy: pickStr(r, 'approvedBy', 'Disetujui Oleh', 'Nama Admin') || undefined,
+      approvedAt: pickStr(r, 'approvedAt', 'Tanggal Approve', 'Tanggal ACC') || undefined,
+      approvalNote: pickStr(r, 'approvalNote', 'Catatan Approve', 'Alasan', 'Alasan Tidak ACC') || undefined,
     }));
   }
 
@@ -874,6 +949,34 @@ export function normalizeRoomChecks(raw: unknown): RoomGICheck[] {
     const editedBy = pickStr(r, 'editedBy', 'Diedit Oleh') || undefined;
     const editedAt = pickStr(r, 'editedAt', 'Tanggal Edit') || undefined;
     const editReason = pickStr(r, 'editReason', 'Alasan Edit') || undefined;
+    const approvalStatusRaw = pickStr(r, 'approvalStatus', 'Status Approve', 'Status Verifikasi').toLowerCase();
+    const approvalStatus: 'approved' | 'needs_review' | 'pending' | 'rejected' | undefined =
+      approvalStatusRaw === 'approved' ||
+      approvalStatusRaw === 'needs_review' ||
+      approvalStatusRaw === 'pending' ||
+      approvalStatusRaw === 'rejected'
+        ? (approvalStatusRaw as 'approved' | 'needs_review' | 'pending' | 'rejected')
+        : approvalStatusRaw.includes('disetujui')
+        ? 'approved'
+        : approvalStatusRaw.includes('tidak acc')
+        ? 'rejected'
+        : approvalStatusRaw.includes('menunggu')
+        ? 'pending'
+        : undefined;
+    const approvalDecisionRaw = pickStr(r, 'approvalDecision').toLowerCase();
+    const approvalDecision: 'approved_same' | 'accepted_staff' | 'kept_admin' | 'rejected' | undefined =
+      approvalDecisionRaw === 'approved_same' ||
+      approvalDecisionRaw === 'accepted_staff' ||
+      approvalDecisionRaw === 'kept_admin' ||
+      approvalDecisionRaw === 'rejected'
+        ? (approvalDecisionRaw as 'approved_same' | 'accepted_staff' | 'kept_admin' | 'rejected')
+        : undefined;
+    const locked =
+      r.locked === true || String(r.locked || '').toLowerCase() === 'true';
+    const approvedBy = pickStr(r, 'approvedBy', 'Disetujui Oleh', 'Nama Admin') || undefined;
+    const approvedAt = pickStr(r, 'approvedAt', 'Tanggal Approve', 'Tanggal ACC') || undefined;
+    const approvalNote =
+      pickStr(r, 'approvalNote', 'Catatan Approve', 'Alasan', 'Alasan Tidak ACC') || undefined;
 
     if (!grouped.has(key)) {
       grouped.set(key, {
@@ -892,6 +995,12 @@ export function normalizeRoomChecks(raw: unknown): RoomGICheck[] {
         editedBy,
         editedAt,
         editReason,
+        approvalStatus,
+        approvalDecision,
+        locked: locked || approvalStatus === 'approved',
+        approvedBy,
+        approvedAt,
+        approvalNote,
       });
     }
 
@@ -899,6 +1008,12 @@ export function normalizeRoomChecks(raw: unknown): RoomGICheck[] {
     if (editedBy && !entry.editedBy) entry.editedBy = editedBy;
     if (editedAt && !entry.editedAt) entry.editedAt = editedAt;
     if (editReason && !entry.editReason) entry.editReason = editReason;
+    if (approvalStatus && !entry.approvalStatus) entry.approvalStatus = approvalStatus;
+    if (approvalDecision && !entry.approvalDecision) entry.approvalDecision = approvalDecision;
+    if (locked || approvalStatus === 'approved') entry.locked = true;
+    if (approvedBy && !entry.approvedBy) entry.approvedBy = approvedBy;
+    if (approvedAt && !entry.approvedAt) entry.approvedAt = approvedAt;
+    if (approvalNote && !entry.approvalNote) entry.approvalNote = approvalNote;
 
     const baik = pickNum(r, 'baik', 'Baik', 'Hasil Cek Baik');
     const kurang = pickNum(
@@ -1180,9 +1295,27 @@ export async function fetchConfig(appsScriptUrl: string): Promise<{
             const g = pickStr(obj, 'group', 'Kategori').toUpperCase();
             const name = pickStr(obj, 'name', 'Nama Barang', 'nama');
             if (!name) return null;
+            const rawMin = obj.minStock ?? obj.jumlahMinimum ?? obj['Jumlah Minimum'];
+            const rawInit = obj.initialStock ?? obj.stockAwal ?? obj['Stock Awal'];
+            const unit = pickStr(obj, 'unit', 'satuan', 'Satuan');
+            const createdAt = pickStr(obj, 'createdAt', 'tanggalInput', 'Tanggal Input');
+            const createdBy = pickStr(obj, 'createdBy', 'namaAdmin', 'Nama Admin');
+            const minStock =
+              rawMin !== undefined && rawMin !== '' && Number.isFinite(Number(rawMin))
+                ? Math.max(0, Number(rawMin))
+                : undefined;
+            const initialStock =
+              rawInit !== undefined && rawInit !== '' && Number.isFinite(Number(rawInit))
+                ? Math.max(0, Number(rawInit))
+                : undefined;
             return {
               group: g === 'RUMAH TANGGA' ? 'RUMAH TANGGA' : 'RESIDENT',
               name,
+              ...(minStock !== undefined ? { minStock } : {}),
+              ...(unit ? { unit } : {}),
+              ...(initialStock !== undefined ? { initialStock } : {}),
+              ...(createdAt ? { createdAt } : {}),
+              ...(createdBy ? { createdBy } : {}),
             };
           }
           return null;

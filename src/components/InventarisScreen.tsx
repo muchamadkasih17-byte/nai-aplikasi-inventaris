@@ -64,6 +64,7 @@ interface InventarisListProps {
   onSyncSheet?: () => Promise<boolean>;
   onAddNew: (defaultRoom?: string) => void;
   onQuickAddRoom?: () => void;
+  onDeleteRoom?: (roomName: string) => Promise<void>;
   onEdit: (item: InventarisItem) => void;
   onDelete: (item: InventarisItem) => void;
   onAdjustOrDeleteBarang?: (params: AdjustOrDeleteBarangParams) => Promise<void>;
@@ -72,6 +73,7 @@ interface InventarisListProps {
     rows: RoomTemplateRow[],
     uploadMode: 'tambah' | 'ganti'
   ) => Promise<void>;
+  onOpenVerifyRoom?: (roomName: string) => void;
   onShowFeedback?: (
     type: 'success' | 'error',
     title: string,
@@ -92,10 +94,12 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   onSyncSheet,
   onAddNew,
   onQuickAddRoom,
+  onDeleteRoom,
   onEdit,
   onDelete,
   onAdjustOrDeleteBarang,
   onUploadRoomRows,
+  onOpenVerifyRoom,
   onShowFeedback,
 }) => {
   const [search, setSearch] = useState('');
@@ -103,6 +107,8 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
   const [condFilter, setCondFilter] = useState<ConditionFilter>('Semua');
   const [syncing, setSyncing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<InventarisItem | null>(null);
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState<string | null>(null);
+  const [deletingRoom, setDeletingRoom] = useState(false);
   const [expandedGlobalItem, setExpandedGlobalItem] = useState<string | null>(null);
 
   // Upload Excel Per Kamar
@@ -527,7 +533,7 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
             >
               <Plus className="h-4 w-4" />
               <span>
-                {mode === 'global' ? '+ Tambah Barang di Kamar' : '+ Tambah Barang'}
+                {mode === 'global' ? 'TAMBAH BARANG DI KAMAR' : 'TAMBAH BARANG'}
               </span>
             </button>
           )}
@@ -575,18 +581,39 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
               </p>
             </div>
             {selectedRoom && (
-              <button
-                type="button"
-                onClick={() => setSelectedRoom('')}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#478A16] bg-[#EEF7E2] px-3 py-1.5 text-xs font-extrabold text-[#2B5B0C]"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Tampilkan Semua Kamar</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && onOpenVerifyRoom && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenVerifyRoom(selectedRoom)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#478A16] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#2B5B0C]"
+                  >
+                    <span>Verifikasi / ACC {selectedRoom}</span>
+                  </button>
+                )}
+                {isAdmin && onDeleteRoom && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteRoom(selectedRoom)}
+                    className="inline-flex items-center gap-1 rounded-xl border-2 border-red-300 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-700 hover:bg-red-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>HAPUS KAMAR</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedRoom('')}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#478A16] bg-[#EEF7E2] px-3 py-1.5 text-xs font-extrabold text-[#2B5B0C]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Tampilkan Semua Kamar</span>
+                </button>
+              </div>
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
             {rooms.map((rm) => {
               const st = roomStatsMap.get(normalizeTextKey(rm)) || {
                 jenis: 0,
@@ -597,39 +624,58 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
                 selectedRoom &&
                 normalizeTextKey(selectedRoom) === normalizeTextKey(rm);
               return (
-                <button
+                <div
                   key={rm}
-                  type="button"
-                  onClick={() => setSelectedRoom(active ? '' : rm)}
-                  className={`flex min-h-[82px] flex-col justify-between rounded-2xl border-2 p-2.5 text-left transition-all sm:min-h-[92px] sm:p-3.5 ${
+                  className={`flex min-h-[82px] flex-col justify-between rounded-2xl border-2 p-2.5 text-left transition-all sm:min-h-[96px] sm:p-3.5 ${
                     active
                       ? 'border-[#478A16] bg-[#EEF7E2] shadow-sm ring-2 ring-[#478A16]/25'
                       : 'border-slate-200 bg-[#F7F9F4] hover:border-[#7EC226] hover:bg-white'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-1">
-                    <span className="line-clamp-2 text-[11px] font-extrabold leading-tight text-slate-900 sm:text-sm">
-                      {rm}
-                    </span>
-                    <BedDouble
-                      className={`h-4 w-4 shrink-0 ${
-                        active ? 'text-[#478A16]' : 'text-slate-400'
-                      }`}
-                    />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold sm:text-xs">
-                    <span className="font-num text-[#2B5B0C]">
-                      {st.total} unit
-                    </span>
-                    {st.rusak > 0 ? (
-                      <span className="font-num rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-extrabold text-red-700">
-                        Rusak: {st.rusak}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRoom(active ? '' : rm)}
+                    className="flex flex-1 flex-col justify-between text-left"
+                  >
+                    <div className="flex w-full items-start justify-between gap-1">
+                      <span className="line-clamp-2 text-[11px] font-extrabold leading-tight text-slate-900 sm:text-sm">
+                        {rm}
                       </span>
-                    ) : (
-                      <span className="text-slate-500">{st.jenis} jenis</span>
-                    )}
-                  </div>
-                </button>
+                      <BedDouble
+                        className={`h-4 w-4 shrink-0 ${
+                          active ? 'text-[#478A16]' : 'text-slate-400'
+                        }`}
+                      />
+                    </div>
+                    <div className="mt-2 flex w-full flex-wrap items-center justify-between gap-1 text-[10px] font-bold sm:text-xs">
+                      <span className="font-num text-[#2B5B0C]">
+                        {st.total} unit
+                      </span>
+                      {st.rusak > 0 ? (
+                        <span className="font-num rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-extrabold text-red-700">
+                          Rusak: {st.rusak}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">{st.jenis} jenis</span>
+                      )}
+                    </div>
+                  </button>
+                  {isAdmin && onDeleteRoom && (
+                    <div className="mt-2 flex justify-end border-t border-slate-200/70 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteRoom(rm);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-[10px] font-extrabold text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>HAPUS KAMAR</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -1500,6 +1546,49 @@ export const InventarisListScreen: React.FC<InventarisListProps> = ({
                 className="min-h-[44px] flex-1 rounded-2xl bg-red-600 text-sm font-extrabold text-white hover:bg-red-700"
               >
                 Ya, Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL KONFIRMASI HAPUS KAMAR */}
+      {confirmDeleteRoom && onDeleteRoom && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
+          <div className="animate-pop-in w-full max-w-sm rounded-3xl border-2 border-red-300 bg-white p-6 text-center shadow-2xl">
+            <h3 className="text-lg font-extrabold text-slate-900">
+              Hapus Kamar: {confirmDeleteRoom}
+            </h3>
+            <p className="mt-2 text-sm font-semibold text-red-900">
+              Yakin hapus Kamar ini? Semua data barang di kamar ini akan terhapus.
+            </p>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                disabled={deletingRoom}
+                onClick={() => setConfirmDeleteRoom(null)}
+                className="min-h-[44px] flex-1 rounded-2xl border border-slate-300 bg-white text-sm font-bold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingRoom}
+                onClick={async () => {
+                  setDeletingRoom(true);
+                  await onDeleteRoom(confirmDeleteRoom);
+                  if (
+                    selectedRoom &&
+                    normalizeTextKey(selectedRoom) ===
+                      normalizeTextKey(confirmDeleteRoom)
+                  ) {
+                    setSelectedRoom('');
+                  }
+                  setDeletingRoom(false);
+                  setConfirmDeleteRoom(null);
+                }}
+                className="min-h-[44px] flex-1 rounded-2xl bg-red-600 text-sm font-extrabold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {deletingRoom ? 'Menghapus...' : 'Ya, Hapus Kamar'}
               </button>
             </div>
           </div>

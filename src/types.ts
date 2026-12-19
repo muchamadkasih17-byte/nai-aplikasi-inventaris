@@ -73,7 +73,9 @@ export interface RoomGICheck {
   editedBy?: string;
   editedAt?: string;
   editReason?: string;
-  approvalStatus?: 'pending' | 'needs_review' | 'approved';
+  approvalStatus?: 'pending' | 'needs_review' | 'approved' | 'rejected';
+  approvalDecision?: 'approved_same' | 'accepted_staff' | 'kept_admin' | 'rejected';
+  locked?: boolean;
   approvedBy?: string;
   approvedAt?: string;
   approvalNote?: string;
@@ -110,6 +112,11 @@ export type OpnameGroup = 'RESIDENT' | 'RUMAH TANGGA';
 export interface OpnameItemDef {
   group: OpnameGroup;
   name: string;
+  minStock?: number;
+  unit?: string;
+  initialStock?: number;
+  createdAt?: string;
+  createdBy?: string;
 }
 
 export interface OpnameEntry {
@@ -159,6 +166,7 @@ export interface StaffFeatureConfig {
 
 export interface AppUserAccount {
   id: string;
+  code?: string;
   name: string;
   role: 'admin' | 'staff';
 }

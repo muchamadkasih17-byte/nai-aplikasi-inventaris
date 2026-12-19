@@ -1678,6 +1678,140 @@ export async function parseRoomTemplateFile(
   return result;
 }
 
+export interface AllRoomsTemplateRow {
+  ruangan: string;
+  namaBarang: string;
+  baik: number;
+  kurang: number;
+  buruk: number;
+}
+
+export function downloadAllRoomsTemplateXlsx(
+  rooms: string[],
+  inventaris: InventarisItem[]
+): void {
+  const wb = XLSX.utils.book_new();
+  const headers = [
+    'Ruangan',
+    'Nama Barang',
+    'Baik',
+    'Kurang Baik',
+    'Perlu Diganti',
+    'Total',
+  ];
+
+  const dataRows: Array<(string | number)[]> = [];
+  const sortedRooms = rooms.length > 0 ? rooms : ['Kamar 1'];
+
+  // Kelompokkan data saat ini per ruangan (jika kosong, sertakan 1 baris kosong per kamar siap isi)
+  sortedRooms.forEach((rm) => {
+    const rmLow = rm.trim().toLowerCase();
+    const itemsInRoom = inventaris.filter(
+      (it) => String(it.kelompok || '').trim().toLowerCase() === rmLow
+    );
+    if (itemsInRoom.length === 0) {
+      dataRows.push([rm, '', 0, 0, 0, 0]);
+    } else {
+      itemsInRoom.forEach((it) => {
+        const b = Number(it.baik || 0);
+        const k = Number(it.kurang || 0);
+        const r = Number(it.buruk || 0);
+        dataRows.push([rm, it.namaBarang, b, k, r, b + k + r]);
+      });
+    }
+  });
+
+  // Sertakan juga kamar dari inventaris yang mungkin belum ada di daftar rooms
+  const knownKeys = new Set(sortedRooms.map((r) => r.trim().toLowerCase()));
+  inventaris.forEach((it) => {
+    const rm = String(it.kelompok || '').trim();
+    if (!rm || knownKeys.has(rm.toLowerCase())) return;
+    const b = Number(it.baik || 0);
+    const k = Number(it.kurang || 0);
+    const r = Number(it.buruk || 0);
+    dataRows.push([rm, it.namaBarang, b, k, r, b + k + r]);
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+  ws['!cols'] = [
+    { wch: 28 },
+    { wch: 30 },
+    { wch: 10 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 10 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Template Seluruh Kamar');
+  XLSX.writeFile(wb, `Template_Seluruh_Kamar_${todayISO()}.xlsx`);
+}
+
+export async function parseAllRoomsTemplateFile(
+  file: File
+): Promise<AllRoomsTemplateRow[]> {
+  const nameLower = file.name.toLowerCase();
+  let matrix: string[][] = [];
+
+  if (nameLower.endsWith('.xlsx') || nameLower.endsWith('.xls')) {
+    const buffer = await file.arrayBuffer();
+    const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
+    const firstSheetName = wb.SheetNames[0];
+    if (!firstSheetName) return [];
+    const ws = wb.Sheets[firstSheetName];
+    const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+      header: 1,
+      defval: '',
+      blankrows: false,
+    });
+    matrix = rawMatrix.map((row) =>
+      (Array.isArray(row) ? row : []).map((cell) => formatCellValue(cell))
+    );
+  } else {
+    const text = await file.text();
+    matrix = parseCsvRows(text);
+  }
+
+  if (matrix.length < 2) return [];
+  const headerIdx = findHeaderRowIndex(matrix);
+  const headers = matrix[headerIdx].map((h) => normalizeHeaderToken(h));
+
+  const idxRoom = headers.findIndex((h) =>
+    ['ruangan', 'kamar', 'namakamar', 'namaruangan', 'kelompok', 'room'].includes(h)
+  );
+  const idxNama = headers.findIndex((h) =>
+    ['namabarang', 'barang', 'nama', 'item', 'aset'].includes(h)
+  );
+  const idxBaik = headers.findIndex((h) => ['baik', 'kondisibaik'].includes(h));
+  const idxKurang = headers.findIndex((h) =>
+    ['kurangbaik', 'kurang', 'sedang'].includes(h)
+  );
+  const idxBuruk = headers.findIndex((h) =>
+    ['perludiganti', 'perludigantirusak', 'rusak', 'buruk'].includes(h)
+  );
+
+  const roomCol = idxRoom >= 0 ? idxRoom : 0;
+  const nameCol = idxNama >= 0 ? idxNama : 1;
+  const baikCol = idxBaik >= 0 ? idxBaik : 2;
+  const kurangCol = idxKurang >= 0 ? idxKurang : 3;
+  const burukCol = idxBuruk >= 0 ? idxBuruk : 4;
+
+  const result: AllRoomsTemplateRow[] = [];
+  for (let r = headerIdx + 1; r < matrix.length; r++) {
+    const row = matrix[r];
+    if (!row) continue;
+    const ruangan = String(row[roomCol] || '').trim();
+    const namaBarang = String(row[nameCol] || '').trim();
+    if (!ruangan || !namaBarang) continue;
+    result.push({
+      ruangan,
+      namaBarang,
+      baik: Math.max(0, Math.round(parseNumberLoose(row[baikCol]))),
+      kurang: Math.max(0, Math.round(parseNumberLoose(row[kurangCol]))),
+      buruk: Math.max(0, Math.round(parseNumberLoose(row[burukCol]))),
+    });
+  }
+  return result;
+}
+
 export function exportDataPerKamarXlsx(
   rows: Array<{
     ruangan: string;

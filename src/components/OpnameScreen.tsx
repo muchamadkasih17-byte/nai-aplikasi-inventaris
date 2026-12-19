@@ -27,11 +27,13 @@ import {
   todayISO,
 } from '../services/storageService';
 import { StaffVisibilityToggle } from './StaffVisibilityToggle';
+import { AdminOpnameView, NewOpnameItemMeta } from './AdminOpnameView';
 
 interface OpnameScreenProps {
   opnameItems: OpnameItemDef[];
   entries: OpnameEntry[];
   isAdmin: boolean;
+  activeUserName?: string;
   showStokAwal?: boolean;
   showOpnameRekap?: boolean;
   staffVisible?: boolean;
@@ -39,7 +41,17 @@ interface OpnameScreenProps {
   backLabel?: string;
   onBack: () => void;
   onSelectStockItem?: (group: OpnameGroup, itemName: string) => void;
-  onAddOpnameItem: (group: OpnameGroup, name: string) => Promise<void>;
+  onAddOpnameItem: (
+    group: OpnameGroup,
+    name: string,
+    meta?: NewOpnameItemMeta
+  ) => Promise<void>;
+  onUpdateOpnameItemMeta?: (
+    group: OpnameGroup,
+    name: string,
+    patch: { minStock?: number; unit?: string }
+  ) => Promise<void>;
+  onAddOpnameStock?: (entry: OpnameEntry) => Promise<boolean>;
   onRenameOpnameItem?: (
     group: OpnameGroup,
     oldName: string,
@@ -58,7 +70,29 @@ interface OpnameScreenProps {
 const makeItemKey = (grp: OpnameGroup, name: string) =>
   `${grp}__${name.trim().toUpperCase()}`;
 
-export const OpnameScreen: React.FC<OpnameScreenProps> = ({
+export const OpnameScreen: React.FC<OpnameScreenProps> = (props) => {
+  if (props.isAdmin) {
+    return (
+      <AdminOpnameView
+        opnameItems={props.opnameItems}
+        entries={props.entries}
+        activeUserName={props.activeUserName}
+        staffVisible={props.staffVisible}
+        onToggleStaffVisible={props.onToggleStaffVisible}
+        backLabel={props.backLabel}
+        onBack={props.onBack}
+        onAddOpnameItem={props.onAddOpnameItem}
+        onUpdateOpnameItemMeta={props.onUpdateOpnameItemMeta}
+        onAddOpnameStock={props.onAddOpnameStock}
+        onSaveAllEntries={props.onSaveAllEntries}
+        onValidationError={props.onValidationError}
+      />
+    );
+  }
+  return <StaffOpnameScreen {...props} />;
+};
+
+const StaffOpnameScreen: React.FC<OpnameScreenProps> = ({
   opnameItems,
   entries,
   isAdmin,

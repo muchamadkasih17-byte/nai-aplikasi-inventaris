@@ -41,6 +41,7 @@ import {
   computeGlobalInventory,
   computeRoomCardsSummary,
   determineCekKeterangan,
+  formatDiscrepancyNote,
   formatTimeNowWib,
   getCheckDateStr,
   getMasterRoomStock,
@@ -66,8 +67,10 @@ interface RoomGIScreenProps {
   customColumns?: CustomColumn[];
   isAdmin: boolean;
   activeUserName?: string;
+  defaultStaffName?: string;
   initialTab?: CekKamarTab;
   initialRoomName?: string | null;
+  onTabChange?: (tab: CekKamarTab) => void;
   onClearInitialRoom?: () => void;
   onBack: () => void;
   onDoneToDashboard: () => void;
@@ -98,9 +101,11 @@ interface RoomGIScreenProps {
   onApproveRoomCheck?: (
     check: RoomGICheck,
     options: {
-      status: 'approved' | 'needs_review';
+      status: 'approved' | 'needs_review' | 'rejected';
       note?: string;
       syncMaster?: boolean;
+      decision?: 'approved_same' | 'accepted_staff' | 'kept_admin' | 'rejected';
+      lock?: boolean;
     }
   ) => Promise<void>;
   staffVisible?: boolean;
@@ -126,7 +131,8 @@ interface AdminCompareItemRow {
   staffTotal: number;
   hasStaff: boolean;
   selisih: number;
-  status: 'cocok' | 'bertambah' | 'berkurang' | 'rusak' | 'belum_dicek';
+  status: 'sama' | 'beda' | 'belum_dicek';
+  discrepancyText?: string;
 }
 
 interface AdminRoomMatchSummary {
@@ -149,7 +155,9 @@ interface AdminRoomMatchSummary {
   compareRows: AdminCompareItemRow[];
   mismatchCount: number;
   hasIssue: boolean;
-  approvalStatus: 'pending' | 'needs_review' | 'approved';
+  approvalStatus: 'pending' | 'needs_review' | 'approved' | 'rejected';
+  approvalDecision?: 'approved_same' | 'accepted_staff' | 'kept_admin' | 'rejected';
+  locked: boolean;
   approvedBy: string;
   approvedAt: string;
   approvalNote: string;
@@ -163,8 +171,10 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
   customColumns = [],
   isAdmin,
   activeUserName = 'Admin',
+  defaultStaffName = '',
   initialTab = 'cek_kamar',
   initialRoomName = null,
+  onTabChange,
   onClearInitialRoom,
   onBack,
   onDoneToDashboard,
@@ -196,7 +206,16 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
 
   // Identitas PJ & Tanggal (HANYA Tanggal & Nama PJ — Tanpa No HP & Jabatan)
   const [tanggal, setTanggal] = useState<string>(sharedOp.tanggal || todayISO());
-  const [namaPJ, setNamaPJ] = useState<string>(sharedOp.petugas || '');
+  const [namaPJ, setNamaPJ] = useState<string>(
+    sharedOp.petugas || (!isAdmin && defaultStaffName ? defaultStaffName : '')
+  );
+
+  useEffect(() => {
+    if (!isAdmin && defaultStaffName && !namaPJ.trim()) {
+      setNamaPJ(defaultStaffName);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, defaultStaffName]);
 
   // Kamar aktif yang sedang dibuka
   const [activeRoom, setActiveRoom] = useState<string | null>(
@@ -207,15 +226,17 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
   const [adminEditCheckMode, setAdminEditCheckMode] = useState<boolean>(false);
 
   // Filter & Pencarian Khusus Admin Cek Kamar
+  const [adminSummaryDate, setAdminSummaryDate] = useState<string>(todayISO());
   const [adminSearch, setAdminSearch] = useState('');
   const [adminFilter, setAdminFilter] = useState<
-    'semua' | 'sudah' | 'belum' | 'selisih'
+    'semua' | 'menunggu' | 'sudah' | 'belum' | 'selisih'
   >('semua');
   const [adminEditingRoom, setAdminEditingRoom] = useState<string | null>(null);
   const [adminEditRoomValue, setAdminEditRoomValue] = useState('');
   const [adminConfirmDeleteRoom, setAdminConfirmDeleteRoom] = useState<
     string | null
   >(null);
+  const [adminDecisionError, setAdminDecisionError] = useState<string>('');
 
   // Modal Tambah Barang Cepat (untuk Admin di Cek Kamar / Data Per Kamar)
   const [quickBarangModalOpen, setQuickBarangModalOpen] = useState(false);
@@ -262,6 +283,20 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
   const namaPjInputRef = useRef<HTMLInputElement | null>(null);
 
   const isPjValid = namaPJ.trim().length > 0 && tanggal.trim().length > 0;
+
+  const lockedActiveRoomCheck = useMemo(() => {
+    if (!activeRoom) return null;
+    const rKey = normalizeTextKey(activeRoom);
+    const targetDate = (tanggal || todayISO()).slice(0, 10);
+    return (
+      roomChecks.find(
+        (chk) =>
+          normalizeTextKey(chk.kamar) === rKey &&
+          getCheckDateStr(chk) === targetDate &&
+          (chk.locked || chk.approvalStatus === 'approved')
+      ) || null
+    );
+  }, [activeRoom, tanggal, roomChecks]);
 
   // Sinkronkan tab jika initialTab berubah dari navigasi luar
   useEffect(() => {
@@ -360,6 +395,12 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
     [rooms, inventaris, roomChecks]
   );
 
+  const adminSummaryCards = useMemo(
+    () =>
+      computeRoomCardsSummary(rooms, inventaris, roomChecks, adminSummaryDate),
+    [rooms, inventaris, roomChecks, adminSummaryDate]
+  );
+
   // Data Pencocokan Admin: Data Kamar (Master) vs Hasil Cek Staff per kamar
   const adminRoomMatchCards = useMemo<AdminRoomMatchSummary[]>(() => {
     const today = todayISO();
@@ -436,11 +477,23 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
 
           const selisih = latestChk ? sTotal - mTotal : 0;
           let status: AdminCompareItemRow['status'] = 'belum_dicek';
+          let discrepancyText: string | undefined;
           if (latestChk) {
-            if (selisih > 0) status = 'bertambah';
-            else if (selisih < 0) status = 'berkurang';
-            else if (sBuruk > 0) status = 'rusak';
-            else status = 'cocok';
+            if (mBaik === sBaik && mKurang === sKurang && mBuruk === sBuruk) {
+              status = 'sama';
+            } else {
+              status = 'beda';
+              discrepancyText = formatDiscrepancyNote(
+                roomName,
+                namaBarang,
+                mBaik,
+                mKurang,
+                mBuruk,
+                sBaik,
+                sKurang,
+                sBuruk
+              );
+            }
           }
 
           return {
@@ -458,6 +511,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
             hasStaff: Boolean(s),
             selisih,
             status,
+            discrepancyText,
           };
         })
         .sort((a, b) => a.namaBarang.localeCompare(b.namaBarang, 'id'));
@@ -480,7 +534,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
       const staffTotalUnits = staffBaik + staffKurang + staffBuruk;
 
       const mismatchCount = latestChk
-        ? compareRows.filter((r) => r.status !== 'cocok').length
+        ? compareRows.filter((r) => r.status === 'beda').length
         : 0;
 
       const bersih = normalizeBersihLabel(latestChk?.bersih);
@@ -491,9 +545,12 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
         latestChk && (bersih === 'Belum' || rapi === 'Belum' || dilarang === 'Ada')
       );
 
-      const approvalStatus: 'pending' | 'needs_review' | 'approved' =
+      const approvalStatus: 'pending' | 'needs_review' | 'approved' | 'rejected' =
         latestChk?.approvalStatus ||
-        (latestChk && mismatchCount > 0 ? 'needs_review' : 'pending');
+        (latestChk ? 'pending' : 'pending');
+      const locked = Boolean(
+        latestChk?.locked || approvalStatus === 'approved'
+      );
 
       return {
         roomName,
@@ -514,8 +571,10 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
         staffBuruk,
         compareRows,
         mismatchCount,
-        hasIssue: mismatchCount > 0 || hasConditionIssue,
+        hasIssue: mismatchCount > 0 || hasConditionIssue || approvalStatus === 'rejected',
         approvalStatus,
+        approvalDecision: latestChk?.approvalDecision,
+        locked,
         approvedBy: latestChk?.approvedBy || '',
         approvedAt: latestChk?.approvedAt || '',
         approvalNote: latestChk?.approvalNote || '',
@@ -531,6 +590,14 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
         const hitPJ = card.latestPJ.toLowerCase().includes(q);
         const hitNote = card.catatan.toLowerCase().includes(q);
         if (!hitName && !hitPJ && !hitNote) return false;
+      }
+      if (adminFilter === 'menunggu') {
+        return Boolean(
+          card.latestCheck &&
+            !card.locked &&
+            card.approvalStatus !== 'approved' &&
+            card.approvalStatus !== 'rejected'
+        );
       }
       if (adminFilter === 'sudah') return card.checkedToday;
       if (adminFilter === 'belum') return !card.checkedToday;
@@ -551,20 +618,47 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
 
   useEffect(() => {
     setMeetingNoteDraft(activeAdminCard?.approvalNote || '');
+    setAdminDecisionError('');
   }, [activeAdminCard?.roomName, activeAdminCard?.approvalNote]);
 
   const handleAdminApprovalAction = async (
     card: AdminRoomMatchSummary,
-    status: 'approved' | 'needs_review',
+    status: 'approved' | 'needs_review' | 'rejected',
     syncMaster = false,
-    noteOverride?: string
+    noteOverride?: string,
+    decision?: 'approved_same' | 'accepted_staff' | 'kept_admin' | 'rejected',
+    lock = false
   ) => {
     if (!card.latestCheck || !onApproveRoomCheck) return;
+    if (card.locked) {
+      setAdminDecisionError('Data kamar ini sudah Disetujui Admin dan terkunci.');
+      return;
+    }
+    const finalNote = (
+      noteOverride !== undefined ? noteOverride : meetingNoteDraft
+    ).trim();
+    if (
+      (status === 'rejected' ||
+        decision === 'rejected' ||
+        decision === 'accepted_staff' ||
+        decision === 'kept_admin') &&
+      !finalNote
+    ) {
+      setAdminDecisionError(
+        status === 'rejected' || decision === 'rejected'
+          ? 'Alasan Tidak ACC wajib diisi sebelum menekan [TIDAK ACC].'
+          : 'Alasan wajib diisi sebelum memilih [TERIMA DATA STAFF] atau [TETAP PAKAI DATA ADMIN].'
+      );
+      return;
+    }
+    setAdminDecisionError('');
     setApprovingRoomKey(card.roomName);
     await onApproveRoomCheck(card.latestCheck, {
       status,
-      note: noteOverride !== undefined ? noteOverride : meetingNoteDraft.trim(),
+      note: finalNote,
       syncMaster,
+      decision,
+      lock,
     });
     setApprovingRoomKey(null);
   };
@@ -647,28 +741,6 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
     setInlineRoomItemBaik(1);
     setInlineRoomItemKurang(0);
     setInlineRoomItemBuruk(0);
-  };
-
-  const handleSyncStaffItemToMaster = async (row: AdminCompareItemRow) => {
-    if (!activeRoom || !onSaveQuickBarang) return;
-    await onSaveQuickBarang({
-      id: row.masterItem?.id,
-      nomor: row.masterItem?.nomor,
-      kelompok: activeRoom,
-      inspectionDate: todayISO(),
-      namaBarang: row.namaBarang,
-      stock: row.staffTotal,
-      tanggalMasuk: row.masterItem?.tanggalMasuk || '',
-      qtyIn: row.masterItem?.qtyIn || 0,
-      tanggalKeluar: row.masterItem?.tanggalKeluar || '',
-      qtyOut: row.masterItem?.qtyOut || 0,
-      baik: row.staffBaik,
-      kurang: row.staffKurang,
-      buruk: row.staffBuruk,
-      totalStock: row.staffTotal,
-      customValues: row.masterItem?.customValues || {},
-      _overwriteExisting: true,
-    });
   };
 
   // Total kamar aktif & total global proyeksi
@@ -882,8 +954,16 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
     setCheckUnlocked(false);
   };
 
-  // [SUBMIT SELURUH KAMAR]: Validasi & buka popup rekap konfirmasi sebelum kirim ke Sheets
+  // [SIMPAN HASIL CEK]: Validasi & buka popup rekap konfirmasi sebelum kirim ke Sheets
   const handleClickFinishOrSubmit = () => {
+    if (!isAdmin && lockedActiveRoomCheck) {
+      onShowFeedback?.(
+        'error',
+        'Data Sudah Terkunci',
+        `Hasil cek "${activeRoom}" tanggal ${tanggal} sudah Disetujui Admin dan tidak dapat diubah lagi.`
+      );
+      return;
+    }
     if (!namaPJ.trim()) {
       triggerPjRequiredPopup();
       return;
@@ -898,7 +978,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
       onShowFeedback?.(
         'error',
         'Belum Ada Barang Dicek',
-        'Tambahkan atau cek minimal 1 barang di kamar sebelum submit.'
+        'Tambahkan atau cek minimal 1 barang di kamar sebelum simpan.'
       );
       return;
     }
@@ -971,7 +1051,11 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
       );
       return;
     }
+    if (tab !== 'cek_kamar') {
+      onClearInitialRoom?.();
+    }
     setActiveTab(tab);
+    onTabChange?.(tab);
   };
 
   return (
@@ -1124,10 +1208,11 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
           rooms={rooms}
           isAdmin={isAdmin}
           embedded
-          onBack={() => setActiveTab('cek_kamar')}
+          onBack={() => handleTabSelect('cek_kamar')}
           onSyncSheet={onSyncSheet}
           onAddNew={(defaultRoom) => openQuickBarangModal(defaultRoom)}
           onQuickAddRoom={onAddRoom}
+          onDeleteRoom={onDeleteRoom}
           onEdit={(item) => onEditInventarisItem?.(item)}
           onDelete={async (item) => {
             if (onDeleteInventarisItem) {
@@ -1150,7 +1235,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
           isAdmin={isAdmin}
           activeUserName={activeUserName}
           embedded
-          onBack={() => setActiveTab('cek_kamar')}
+          onBack={() => handleTabSelect('cek_kamar')}
           onAdminEditBalanceRow={onAdminEditBalanceRow}
         />
       )}
@@ -1181,6 +1266,42 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
             isAdmin ? (
               /* TAMPILAN KARTU CEK KAMAR KHUSUS ADMIN: HASIL STAFF VS DATA PER KAMAR */
               <div className="space-y-4">
+                {/* INFORMASI KAMAR YANG DICEK PER TANGGAL (DIPINDAHKAN DARI MENU UTAMA ADMIN) */}
+                <section className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-xs sm:p-5">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <div>
+                      <h2 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
+                        Informasi Kamar yang Dicek Per Tanggal
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        Pilih tanggal untuk melihat status kamar sudah dicek atau belum.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <CalendarDays className="h-4 w-4 text-[#478A16]" />
+                      <input
+                        type="date"
+                        value={adminSummaryDate}
+                        onChange={(e) => setAdminSummaryDate(e.target.value)}
+                        className="font-num min-h-[40px] rounded-xl border border-[#478A16]/30 bg-[#F7F9F4] px-3 text-xs font-extrabold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none sm:text-sm"
+                      />
+                    </div>
+                  </div>
+                  <RoomCardsGrid
+                    summaries={adminSummaryCards}
+                    onSelectRoom={(rm) => {
+                      setActiveRoom(rm);
+                      setAdminEditCheckMode(false);
+                      setCheckUnlocked(false);
+                    }}
+                    showSearch={false}
+                    isAdmin={isAdmin}
+                    onRenameRoom={onRenameRoom}
+                    onDeleteRoom={onDeleteRoom}
+                    title={`Status Pengecekan Tanggal ${adminSummaryDate}`}
+                  />
+                </section>
+
                 {/* Ringkasan Cepat + Filter */}
                 <section className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-xs sm:p-5">
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -1249,6 +1370,27 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => setAdminFilter('menunggu')}
+                        className={`min-h-[36px] rounded-xl px-3 text-xs font-extrabold transition-colors ${
+                          adminFilter === 'menunggu'
+                            ? 'bg-amber-600 text-white'
+                            : 'text-amber-800 hover:bg-amber-50'
+                        }`}
+                      >
+                        Menunggu Verifikasi (
+                        {
+                          adminRoomMatchCards.filter(
+                            (c) =>
+                              c.latestCheck &&
+                              !c.locked &&
+                              c.approvalStatus !== 'approved' &&
+                              c.approvalStatus !== 'rejected'
+                          ).length
+                        }
+                        )
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setAdminFilter('sudah')}
                         className={`min-h-[36px] rounded-xl px-3 text-xs font-extrabold transition-colors ${
                           adminFilter === 'sudah'
@@ -1280,7 +1422,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                             : 'text-[#681882] hover:bg-[#F5EDFD]'
                         }`}
                       >
-                        Perlu Rapat / Selisih (
+                        Kekurangan / Kelebihan (
                         {adminRoomMatchCards.filter((c) => c.hasIssue).length})
                       </button>
                     </div>
@@ -1298,17 +1440,22 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                       const hasCheck = Boolean(card.latestCheck);
                       const isApproved =
                         hasCheck && card.approvalStatus === 'approved';
+                      const isRejected =
+                        hasCheck && card.approvalStatus === 'rejected';
+                      const isWaiting =
+                        hasCheck && !isApproved && !isRejected;
                       const needsMeeting =
                         hasCheck &&
                         !isApproved &&
                         (card.mismatchCount > 0 ||
-                          card.approvalStatus === 'needs_review');
+                          card.approvalStatus === 'needs_review' ||
+                          isRejected);
                       const statusBorder = isApproved
                         ? 'border-[#478A16]'
-                        : needsMeeting
-                        ? 'border-[#8A22A7]/40'
-                        : card.checkedToday
-                        ? 'border-blue-300'
+                        : isRejected
+                        ? 'border-red-400'
+                        : isWaiting
+                        ? 'border-amber-400'
                         : 'border-slate-200';
                       return (
                         <div
@@ -1325,10 +1472,14 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                                       <CheckCircle2 className="h-3 w-3" />
                                       Disetujui Admin
                                     </span>
-                                  ) : card.checkedToday ? (
-                                    <span className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
-                                      <CheckCircle2 className="h-3 w-3" />
-                                      Dicek Staff Hari Ini
+                                  ) : isRejected ? (
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                                      <AlertTriangle className="h-3 w-3" />
+                                      Tidak ACC
+                                    </span>
+                                  ) : isWaiting ? (
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                                      Menunggu Verifikasi Admin
                                     </span>
                                   ) : (
                                     <span className="inline-flex items-center gap-1 rounded-lg bg-[#EEF7E2] px-2.5 py-0.5 text-[11px] font-extrabold text-[#2B5B0C]">
@@ -1336,9 +1487,9 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                                       Tidak Dicek · Dianggap Lengkap
                                     </span>
                                   )}
-                                  {needsMeeting && (
+                                  {needsMeeting && !isRejected && (
                                     <span className="inline-flex items-center gap-1 rounded-lg bg-[#F5EDFD] px-2 py-0.5 text-[10px] font-extrabold text-[#681882]">
-                                      Perlu Rapat
+                                      Tidak Balance
                                     </span>
                                   )}
                                 </div>
@@ -1366,14 +1517,15 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                                   {onDeleteRoom && (
                                     <button
                                       type="button"
-                                      title={`Hapus ${card.roomName}`}
+                                      title={`Hapus Kamar ${card.roomName}`}
                                       onClick={() => {
                                         setAdminEditingRoom(null);
                                         setAdminConfirmDeleteRoom(card.roomName);
                                       }}
-                                      className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-red-200 bg-white text-red-600 hover:bg-red-50"
+                                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-red-300 bg-red-50 px-2.5 text-[10px] font-extrabold text-red-700 hover:bg-red-100"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />
+                                      <span>HAPUS KAMAR</span>
                                     </button>
                                   )}
                                 </div>
@@ -1420,7 +1572,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                               onDeleteRoom && (
                                 <div className="space-y-1.5 rounded-2xl border border-red-300 bg-red-50 p-2.5">
                                   <p className="text-xs font-bold text-red-900">
-                                    Hapus ruangan &ldquo;{card.roomName}&rdquo;?
+                                    Yakin hapus Kamar ini? Semua data barang di kamar ini akan terhapus.
                                   </p>
                                   <div className="flex gap-1.5">
                                     <button
@@ -1429,7 +1581,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                                         await onDeleteRoom(card.roomName);
                                         setAdminConfirmDeleteRoom(null);
                                       }}
-                                      className="flex-1 rounded-xl bg-red-600 py-1.5 text-xs font-extrabold text-white"
+                                      className="flex-1 rounded-xl bg-red-600 py-1.5 text-xs font-extrabold text-white hover:bg-red-700"
                                     >
                                       Ya, Hapus
                                     </button>
@@ -1538,15 +1690,15 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                                   </div>
                                 ) : isApproved ? (
                                   <div className="rounded-xl bg-[#EEF7E2] px-2.5 py-1.5 text-center text-[11px] font-extrabold text-[#2B5B0C]">
-                                    Sudah Di-Approve Admin ({card.approvedBy || 'Admin'})
+                                    Disetujui Admin · {card.approvedBy || 'Admin'} ({card.approvedAt || '-'})
                                   </div>
                                 ) : card.mismatchCount === 0 ? (
                                   <div className="rounded-xl bg-blue-50 px-2.5 py-1.5 text-center text-[11px] font-extrabold text-blue-800">
-                                    Data Cocok · Siap Di-Approve Admin
+                                    Data Sama · Siap Di-Approve Admin
                                   </div>
                                 ) : (
                                   <div className="rounded-xl bg-[#F5EDFD] px-2.5 py-1.5 text-center text-[11px] font-extrabold text-[#681882]">
-                                    Selisih {card.mismatchCount} Barang · Perlu Rapat / Penggalian Info
+                                    Beda {card.mismatchCount} Barang · Masuk Laporan Mingguan
                                   </div>
                                 )}
                               </div>
@@ -1556,14 +1708,21 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                           {/* Tombol Aksi Bawah Kartu */}
                           <div className="mt-3 flex flex-wrap gap-2 pt-1">
                             {hasCheck &&
-                              !isApproved &&
+                              !card.locked &&
                               card.mismatchCount === 0 &&
                               onApproveRoomCheck && (
                                 <button
                                   type="button"
                                   disabled={approvingRoomKey === card.roomName}
                                   onClick={() =>
-                                    handleAdminApprovalAction(card, 'approved', false)
+                                    handleAdminApprovalAction(
+                                      card,
+                                      'approved',
+                                      false,
+                                      '',
+                                      'approved_same',
+                                      true
+                                    )
                                   }
                                   className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-2xl bg-[#478A16] px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#2B5B0C] disabled:opacity-60"
                                 >
@@ -1571,7 +1730,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                                   <span>
                                     {approvingRoomKey === card.roomName
                                       ? 'Menyimpan...'
-                                      : 'Approve'}
+                                      : 'ACC'}
                                   </span>
                                 </button>
                               )}
@@ -1650,13 +1809,13 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                           <span className="rounded-lg bg-[#478A16] px-2.5 py-0.5 text-xs font-extrabold text-white">
                             Disetujui Admin
                           </span>
-                        ) : activeAdminCard?.checkedToday ? (
-                          <span className="rounded-lg bg-blue-600 px-2.5 py-0.5 text-xs font-extrabold text-white">
-                            Sudah Dicek Hari Ini
+                        ) : activeAdminCard?.approvalStatus === 'rejected' ? (
+                          <span className="rounded-lg bg-red-600 px-2.5 py-0.5 text-xs font-extrabold text-white">
+                            Tidak ACC
                           </span>
                         ) : activeAdminCard?.latestCheck ? (
-                          <span className="rounded-lg bg-[#EEF7E2] px-2.5 py-0.5 text-xs font-extrabold text-[#2B5B0C]">
-                            Tidak Dicek Hari Ini · Cek Terakhir: {activeAdminCard.latestDate}
+                          <span className="rounded-lg bg-amber-500 px-2.5 py-0.5 text-xs font-extrabold text-white">
+                            Menunggu Verifikasi Admin
                           </span>
                         ) : (
                           <span className="rounded-lg bg-[#EEF7E2] px-2.5 py-0.5 text-xs font-extrabold text-[#2B5B0C]">
@@ -1671,7 +1830,17 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    {onSaveQuickBarang && (
+                    {onDeleteRoom && (
+                      <button
+                        type="button"
+                        onClick={() => setAdminConfirmDeleteRoom(activeRoom)}
+                        className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border-2 border-red-300 bg-red-50 px-3.5 py-2 text-xs font-extrabold text-red-700 hover:bg-red-100 sm:text-sm"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        <span>HAPUS KAMAR</span>
+                      </button>
+                    )}
+                    {onSaveQuickBarang && !activeAdminCard?.locked && (
                       <button
                         type="button"
                         onClick={() => openQuickBarangModal(activeRoom)}
@@ -1681,19 +1850,50 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                         <span>+ Tambah Barang</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminEditCheckMode(true);
-                        if (namaPJ.trim()) setCheckUnlocked(true);
-                      }}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[#8A22A7]/30 bg-[#F5EDFD] px-4 py-2 text-xs font-extrabold text-[#681882] hover:bg-[#EAD6FA] sm:text-sm"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                      <span>Isi / Edit Cek Kamar</span>
-                    </button>
+                    {!activeAdminCard?.locked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminEditCheckMode(true);
+                          if (namaPJ.trim()) setCheckUnlocked(true);
+                        }}
+                        className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-[#8A22A7]/30 bg-[#F5EDFD] px-4 py-2 text-xs font-extrabold text-[#681882] hover:bg-[#EAD6FA] sm:text-sm"
+                      >
+                        <Edit2 className="h-4 w-4" />
+                        <span>Isi / Edit Cek Kamar</span>
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                {adminConfirmDeleteRoom === activeRoom && onDeleteRoom && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-300 bg-red-50 p-3.5">
+                    <p className="text-xs font-extrabold text-red-900 sm:text-sm">
+                      Yakin hapus Kamar ini? Semua data barang di kamar ini akan terhapus.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const target = activeRoom;
+                          await onDeleteRoom(target);
+                          setAdminConfirmDeleteRoom(null);
+                          setActiveRoom(null);
+                        }}
+                        className="min-h-[38px] rounded-xl bg-red-600 px-4 text-xs font-extrabold text-white hover:bg-red-700"
+                      >
+                        Ya, Hapus Kamar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminConfirmDeleteRoom(null)}
+                        className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Info Cek Staff Terbaru */}
                 <div className="mt-4 rounded-2xl border border-slate-200 bg-[#F7F9F4] p-4">
@@ -1776,36 +1976,91 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                   )}
                 </div>
 
-                {/* Panel Persetujuan (Approve) & Penggalian Informasi Rapat */}
+                {/* Panel Persetujuan (Approve) & Keputusan Selisih Data Admin vs Staff */}
                 {activeAdminCard?.latestCheck && onApproveRoomCheck && (
                   <div
                     className={`mt-4 rounded-2xl border-2 p-4 ${
-                      activeAdminCard.approvalStatus === 'approved'
-                        ? 'border-[#478A16] bg-[#EEF7E2]/60'
+                      activeAdminCard.locked
+                        ? 'border-[#478A16] bg-[#EEF7E2]/70'
                         : activeAdminCard.mismatchCount === 0
                         ? 'border-blue-300 bg-blue-50/60'
-                        : 'border-[#8A22A7]/35 bg-[#F5EDFD]/70'
+                        : 'border-[#8A22A7]/40 bg-[#F5EDFD]/70'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-extrabold text-slate-900">
-                          {activeAdminCard.approvalStatus === 'approved'
-                            ? `Persetujuan Admin: SUDAH APPROVE (${activeAdminCard.approvedBy || 'Admin'})`
-                            : activeAdminCard.mismatchCount === 0
-                            ? 'Hasil Cek Cocok dengan Data Per Kamar'
-                            : `Jumlah Tidak Cocok (${activeAdminCard.mismatchCount} barang selisih/rusak) — Perlu Rapat Penggalian Info`}
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-extrabold text-slate-900">
+                            {activeAdminCard.locked
+                              ? 'Disetujui Admin'
+                              : activeAdminCard.approvalStatus === 'rejected'
+                              ? 'Tidak ACC — Masuk Laporan Kekurangan / Kelebihan'
+                              : activeAdminCard.mismatchCount === 0
+                              ? 'BALANCE / SAMA — Siap Di-ACC Admin'
+                              : `TIDAK BALANCE — Ada ${activeAdminCard.mismatchCount} Barang Berbeda`}
+                          </span>
+                          {activeAdminCard.locked && (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-[#478A16] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                              <Lock className="h-3 w-3" />
+                              Terkunci
+                            </span>
+                          )}
                         </div>
-                        <p className="mt-0.5 text-xs font-medium text-slate-700">
-                          {activeAdminCard.approvalStatus === 'approved'
-                            ? `Disetujui pada ${activeAdminCard.approvedAt || '-'}. Data kamar ini telah disetujui.`
-                            : activeAdminCard.mismatchCount === 0
-                            ? 'Jumlah hasil cek Staff sudah sama persis dengan Data Per Kamar hari sebelumnya. Silakan klik Approve untuk menyetujui.'
-                            : 'Bahas pada rapat hari berikutnya mengapa barang di kamar ini kurang atau lebih. Setelah masalah selesai & ACC, tuliskan hasil rapat lalu klik ACC & Approve.'}
-                        </p>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-slate-700">
+                          <span>
+                            Tanggal Cek:{' '}
+                            <strong className="font-num text-slate-900">
+                              {activeAdminCard.latestDate || '-'}
+                            </strong>
+                          </span>
+                          <span>
+                            Nama Staff:{' '}
+                            <strong className="text-slate-900">
+                              {activeAdminCard.latestPJ || '-'}
+                            </strong>
+                          </span>
+                          {(activeAdminCard.locked ||
+                            activeAdminCard.approvalStatus === 'rejected') && (
+                            <>
+                              <span>
+                                Nama Admin:{' '}
+                                <strong className="text-[#2B5B0C]">
+                                  {activeAdminCard.approvedBy || 'Admin'}
+                                </strong>
+                              </span>
+                              <span>
+                                Tanggal {activeAdminCard.locked ? 'ACC' : 'Tidak ACC'}:{' '}
+                                <strong className="font-num text-[#2B5B0C]">
+                                  {activeAdminCard.approvedAt || '-'}
+                                </strong>
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        {activeAdminCard.locked && (
+                          <div className="text-xs font-semibold text-[#2B5B0C]">
+                            {activeAdminCard.approvalDecision === 'accepted_staff'
+                              ? 'Keputusan: Terima Data Staff (Data Kamar diperbarui, masuk Inventaris Global & dikunci).'
+                              : activeAdminCard.approvalDecision === 'kept_admin'
+                              ? 'Keputusan: Tetap Pakai Data Admin (Data Kamar dipertahankan & dikunci).'
+                              : 'Keputusan: BALANCE / SAMA — Disetujui Admin (dikunci & masuk Inventaris Global).'}
+                            {activeAdminCard.approvalNote
+                              ? ` · Alasan: "${activeAdminCard.approvalNote}"`
+                              : ''}
+                          </div>
+                        )}
+                        {activeAdminCard.approvalStatus === 'rejected' &&
+                          !activeAdminCard.locked && (
+                            <div className="text-xs font-bold text-red-700">
+                              Data TIDAK masuk Inventaris Global. Tercatat di Laporan Kekurangan / Kelebihan Mingguan.
+                              {activeAdminCard.approvalNote
+                                ? ` · Alasan Admin: "${activeAdminCard.approvalNote}"`
+                                : ''}
+                            </div>
+                          )}
                       </div>
 
-                      {activeAdminCard.approvalStatus !== 'approved' &&
+                      {!activeAdminCard.locked &&
                         activeAdminCard.mismatchCount === 0 && (
                           <button
                             type="button"
@@ -1814,7 +2069,10 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                               handleAdminApprovalAction(
                                 activeAdminCard,
                                 'approved',
-                                false
+                                false,
+                                '',
+                                'approved_same',
+                                true
                               )
                             }
                             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl bg-[#478A16] px-5 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-[#2B5B0C] disabled:opacity-60 sm:text-sm"
@@ -1823,26 +2081,53 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                             <span>
                               {approvingRoomKey === activeRoom
                                 ? 'Menyimpan...'
-                                : 'Approve (Data Cocok)'}
+                                : 'ACC'}
                             </span>
                           </button>
                         )}
                     </div>
 
-                    {(activeAdminCard.mismatchCount > 0 ||
-                      activeAdminCard.approvalStatus === 'needs_review' ||
-                      Boolean(activeAdminCard.approvalNote)) && (
-                      <div className="mt-3 space-y-2.5 border-t border-slate-200/80 pt-3">
-                        <label className="block text-xs font-extrabold text-[#681882]">
-                          Catatan Penggalian Informasi / Hasil Rapat (Alasan Barang Kurang / Lebih):
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={meetingNoteDraft}
-                          onChange={(e) => setMeetingNoteDraft(e.target.value)}
-                          placeholder="Contoh: 1 kipas dipindah ke Aula Dalam saat acara / 1 galon pecah dan sudah diganti pada rapat tgl..."
-                          className="w-full rounded-xl border border-[#8A22A7]/30 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#8A22A7] focus:outline-none sm:text-sm"
-                        />
+                    {!activeAdminCard.locked && activeAdminCard.mismatchCount > 0 && (
+                      <div className="mt-3 space-y-3 border-t border-[#8A22A7]/20 pt-3">
+                        <div className="rounded-xl border border-red-200 bg-white p-3">
+                          <div className="text-xs font-extrabold text-red-700">
+                            Detail Kekurangan / Kelebihan (otomatis masuk Laporan Mingguan):
+                          </div>
+                          <ul className="mt-1.5 space-y-1 text-xs font-bold text-slate-800">
+                            {activeAdminCard.compareRows
+                              .filter((r) => r.status === 'beda')
+                              .map((r) => (
+                                <li
+                                  key={r.namaBarang}
+                                  className="rounded-lg bg-red-50 px-2.5 py-1.5 text-red-900"
+                                >
+                                  {r.discrepancyText}
+                                </li>
+                              ))}
+                          </ul>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-extrabold text-[#681882]">
+                            Alasan Tidak ACC / Keputusan Admin * (Wajib diisi)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={meetingNoteDraft}
+                            onChange={(e) => {
+                              setMeetingNoteDraft(e.target.value);
+                              if (adminDecisionError) setAdminDecisionError('');
+                            }}
+                            placeholder="Tuliskan alasan Tidak ACC atau hasil pengecekan..."
+                            className="mt-1 w-full rounded-xl border border-[#8A22A7]/35 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#8A22A7] focus:outline-none sm:text-sm"
+                          />
+                          {adminDecisionError && (
+                            <p className="mt-1 text-xs font-extrabold text-red-600">
+                              {adminDecisionError}
+                            </p>
+                          )}
+                        </div>
+
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
@@ -1850,30 +2135,20 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                             onClick={() =>
                               handleAdminApprovalAction(
                                 activeAdminCard,
-                                'needs_review',
+                                'rejected',
+                                false,
+                                meetingNoteDraft,
+                                'rejected',
                                 false
                               )
                             }
-                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#8A22A7]/40 bg-white px-3.5 py-2 text-xs font-extrabold text-[#681882] hover:bg-[#EAD6FA]/50 disabled:opacity-60"
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-red-600 px-5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-red-700 disabled:opacity-60"
                           >
-                            <MessageSquareText className="h-4 w-4" />
-                            <span>Simpan Catatan Rapat (Belum ACC)</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={approvingRoomKey === activeRoom}
-                            onClick={() =>
-                              handleAdminApprovalAction(
-                                activeAdminCard,
-                                'approved',
-                                true
-                              )
-                            }
-                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#2B5B0C] disabled:opacity-60"
-                          >
-                            <CheckCircle2 className="h-4 w-4" />
+                            <X className="h-4 w-4" />
                             <span>
-                              ACC &amp; Approve (Update Data Kamar &amp; Global)
+                              {approvingRoomKey === activeRoom
+                                ? 'Menyimpan...'
+                                : 'TIDAK ACC'}
                             </span>
                           </button>
                           <button
@@ -1883,13 +2158,34 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                               handleAdminApprovalAction(
                                 activeAdminCard,
                                 'approved',
-                                false
+                                true,
+                                meetingNoteDraft,
+                                'accepted_staff',
+                                true
                               )
                             }
-                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#478A16] bg-[#EEF7E2] px-4 py-2 text-xs font-extrabold text-[#2B5B0C] hover:bg-[#D9EEBE] disabled:opacity-60"
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#2B5B0C] disabled:opacity-60"
                           >
                             <CheckCircle2 className="h-4 w-4" />
-                            <span>ACC &amp; Approve (Pertahankan Data Master)</span>
+                            <span>TERIMA DATA STAFF</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={approvingRoomKey === activeRoom}
+                            onClick={() =>
+                              handleAdminApprovalAction(
+                                activeAdminCard,
+                                'approved',
+                                false,
+                                meetingNoteDraft,
+                                'kept_admin',
+                                true
+                              )
+                            }
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border-2 border-[#8A22A7] bg-white px-4 py-2 text-xs font-extrabold text-[#681882] hover:bg-[#F5EDFD] disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            <span>TETAP PAKAI DATA ADMIN</span>
                           </button>
                         </div>
                       </div>
@@ -1898,26 +2194,26 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                 )}
               </section>
 
-              {/* Tabel Pencocokan Barang: Master Data Kamar vs Hasil Cek Staff */}
+              {/* Tabel Perbandingan Barang: Data Admin vs Data Staff */}
               <section className="rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-sm sm:p-6">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
-                      Pencocokan Barang di {activeRoom}
+                      Perbandingan Data Admin vs Data Staff: {activeRoom}
                     </h3>
                     <p className="text-xs text-slate-600">
-                      Cocokkan jumlah di Data Kamar (Master) dengan hasil hitung fisik dari Staff.
+                      Data dibandingkan persis per kondisi (Baik / Kurang Baik / Perlu Diganti).
                     </p>
                   </div>
                   <div className="font-num flex flex-wrap gap-2 text-xs font-extrabold">
                     <span className="rounded-xl bg-[#EEF7E2] px-3 py-1.5 text-[#2B5B0C]">
-                      Master: {activeAdminCard?.masterTotalUnits || 0} unit
+                      Data Admin: {activeAdminCard?.masterTotalUnits || 0} unit
                     </span>
                     <span className="rounded-xl bg-blue-50 px-3 py-1.5 text-blue-800">
-                      Cek Staff:{' '}
+                      Data Staff:{' '}
                       {activeAdminCard?.latestCheck
                         ? `${activeAdminCard.staffTotalUnits} unit`
-                        : 'Belum Ada'}
+                        : 'Belum Dicek'}
                     </span>
                   </div>
                 </div>
@@ -1928,134 +2224,136 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                   </div>
                 ) : (
                   <div className="overflow-x-auto rounded-2xl border border-slate-200">
-                    <table className="w-full min-w-[740px] border-collapse text-left text-xs sm:text-sm">
+                    <table className="w-full min-w-[780px] border-collapse text-left text-xs sm:text-sm">
                       <thead>
                         <tr className="bg-[#2B5B0C] text-white">
                           <th className="px-3.5 py-3">Nama Barang</th>
                           <th className="px-3.5 py-3 text-center">
-                            Data Kamar (Master)
+                            Data Awal / Data Admin
                           </th>
                           <th className="px-3.5 py-3 text-center">
-                            Hasil Cek Staff
+                            Data Staff
                           </th>
                           <th className="px-3.5 py-3 text-center">
-                            Status Pencocokan
+                            Selisih
                           </th>
-                          <th className="px-3.5 py-3 text-right">Aksi Cepat</th>
+                          <th className="px-3.5 py-3 text-center">
+                            Status
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {activeAdminCard.compareRows.map((row) => (
-                          <tr key={row.namaBarang} className="bg-white hover:bg-[#F7F9F4]">
-                            <td className="px-3.5 py-3 font-extrabold text-slate-900">
-                              {row.namaBarang}
-                              {!row.hasMaster && (
-                                <span className="ml-2 rounded-md bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
-                                  Temuan Baru Staff
-                                </span>
-                              )}
-                            </td>
-
-                            <td className="px-3.5 py-3 text-center">
-                              {row.hasMaster ? (
-                                <div>
-                                  <div className="font-num text-sm font-extrabold text-[#2B5B0C]">
-                                    Total: {row.masterTotal}
+                        {activeAdminCard.compareRows.map((row) => {
+                          const diffTotal = row.staffTotal - row.masterTotal;
+                          const diffLabel =
+                            !activeAdminCard.latestCheck
+                              ? '-'
+                              : diffTotal < 0
+                              ? `${diffTotal} (Kekurangan ${Math.abs(diffTotal)})`
+                              : diffTotal > 0
+                              ? `+${diffTotal} (Kelebihan ${diffTotal})`
+                              : row.status === 'beda'
+                              ? '0 (Beda Kondisi)'
+                              : '0';
+                          return (
+                            <tr
+                              key={row.namaBarang}
+                              className={
+                                row.status === 'beda'
+                                  ? 'bg-red-50/40 hover:bg-red-50/70'
+                                  : 'bg-white hover:bg-[#F7F9F4]'
+                              }
+                            >
+                              <td className="px-3.5 py-3 font-extrabold text-slate-900">
+                                <div>{row.namaBarang}</div>
+                                {!row.hasMaster && (
+                                  <span className="mt-0.5 inline-block rounded-md bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
+                                    Temuan Baru Staff
+                                  </span>
+                                )}
+                                {row.status === 'beda' && row.discrepancyText && (
+                                  <div className="mt-1 text-[11px] font-bold text-red-700">
+                                    {row.discrepancyText}
                                   </div>
-                                  <div className="font-num text-[11px] font-semibold text-slate-500">
-                                    B:{row.masterBaik} · K:{row.masterKurang} · R:
-                                    {row.masterBuruk}
-                                  </div>
-                                </div>
-                              ) : (
-                                <span className="text-xs font-semibold text-slate-400">
-                                  Belum ada di Master
-                                </span>
-                              )}
-                            </td>
+                                )}
+                              </td>
 
-                            <td className="px-3.5 py-3 text-center">
-                              {activeAdminCard.latestCheck ? (
-                                row.hasStaff ? (
-                                  <div>
-                                    <div className="font-num text-sm font-extrabold text-slate-900">
-                                      Total: {row.staffTotal}
+                              <td className="px-3.5 py-3 text-center">
+                                {row.hasMaster ? (
+                                  <div className="font-num space-y-0.5">
+                                    <div className="text-xs font-extrabold text-[#2B5B0C] sm:text-sm">
+                                      Total: {row.masterTotal}
                                     </div>
-                                    <div className="font-num text-[11px] font-semibold text-slate-500">
-                                      B:{row.staffBaik} · K:{row.staffKurang} · R:
-                                      {row.staffBuruk}
+                                    <div className="text-[11px] font-semibold text-slate-500">
+                                      B:{row.masterBaik} · K:{row.masterKurang} · G:{row.masterBuruk}
                                     </div>
                                   </div>
                                 ) : (
-                                  <span className="text-xs font-semibold text-red-600">
-                                    Tidak dihitung (0)
+                                  <span className="text-xs font-semibold text-slate-400">
+                                    0 (B:0 · K:0 · G:0)
                                   </span>
-                                )
-                              ) : (
-                                <span className="text-xs font-semibold text-slate-400">
-                                  -
-                                </span>
-                              )}
-                            </td>
-
-                            <td className="px-3.5 py-3 text-center">
-                              {row.status === 'belum_dicek' && (
-                                <span className="inline-block rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
-                                  Belum Dicek Staff
-                                </span>
-                              )}
-                              {row.status === 'cocok' && (
-                                <span className="inline-block rounded-lg bg-[#EEF7E2] px-2.5 py-1 text-xs font-extrabold text-[#2B5B0C]">
-                                  Cocok / Sama
-                                </span>
-                              )}
-                              {row.status === 'rusak' && (
-                                <span className="inline-block rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-900">
-                                  Jumlah Sama (Ada Rusak: {row.staffBuruk})
-                                </span>
-                              )}
-                              {row.status === 'bertambah' && (
-                                <span className="inline-block rounded-lg bg-blue-100 px-2.5 py-1 text-xs font-extrabold text-blue-800">
-                                  Bertambah (+{row.selisih})
-                                </span>
-                              )}
-                              {row.status === 'berkurang' && (
-                                <span className="inline-block rounded-lg bg-red-100 px-2.5 py-1 text-xs font-extrabold text-red-800">
-                                  Kurang / Selisih ({row.selisih})
-                                </span>
-                              )}
-                            </td>
-
-                            <td className="px-3.5 py-3 text-right">
-                              <div className="flex justify-end gap-1.5">
-                                {activeAdminCard.latestCheck &&
-                                  onSaveQuickBarang &&
-                                  row.status !== 'cocok' && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleSyncStaffItemToMaster(row)
-                                      }
-                                      className="rounded-xl bg-[#EEF7E2] px-2.5 py-1.5 text-[11px] font-extrabold text-[#2B5B0C] hover:bg-[#D9EEBE]"
-                                    >
-                                      Samakan ke Master
-                                    </button>
-                                  )}
-                                {row.masterItem && onEditInventarisItem && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onEditInventarisItem(row.masterItem!)
-                                    }
-                                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                                  >
-                                    Edit Master
-                                  </button>
                                 )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+
+                              <td className="px-3.5 py-3 text-center">
+                                {activeAdminCard.latestCheck ? (
+                                  <div className="font-num space-y-0.5">
+                                    <div className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                                      Total: {row.staffTotal}
+                                    </div>
+                                    <div className="text-[11px] font-semibold text-slate-500">
+                                      B:{row.staffBaik} · K:{row.staffKurang} · G:{row.staffBuruk}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs font-semibold text-slate-400">
+                                    -
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="px-3.5 py-3 text-center">
+                                <span
+                                  className={`font-num inline-block rounded-lg px-2.5 py-1 text-xs font-extrabold ${
+                                    !activeAdminCard.latestCheck
+                                      ? 'text-slate-400'
+                                      : diffTotal < 0
+                                      ? 'bg-red-100 text-red-800'
+                                      : diffTotal > 0
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : row.status === 'beda'
+                                      ? 'bg-[#F5EDFD] text-[#681882]'
+                                      : 'bg-[#EEF7E2] text-[#2B5B0C]'
+                                  }`}
+                                >
+                                  {diffLabel}
+                                </span>
+                              </td>
+
+                              <td className="px-3.5 py-3 text-center">
+                                {row.status === 'belum_dicek' && (
+                                  <span className="inline-block rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+                                    Belum Dicek
+                                  </span>
+                                )}
+                                {row.status === 'sama' && (
+                                  <span className="inline-block rounded-lg bg-[#EEF7E2] px-3 py-1 text-xs font-extrabold text-[#2B5B0C]">
+                                    BALANCE / SAMA
+                                  </span>
+                                )}
+                                {row.status === 'beda' && (
+                                  <span className="inline-block rounded-lg bg-red-100 px-3 py-1 text-xs font-extrabold text-red-800">
+                                    {diffTotal < 0
+                                      ? 'Kekurangan'
+                                      : diffTotal > 0
+                                      ? 'Kelebihan'
+                                      : 'Beda Kondisi'}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -2164,6 +2462,19 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                   >
                     Kembali ke Ringkasan Cocokkan
                   </button>
+                </div>
+              )}
+              {!isAdmin && lockedActiveRoomCheck && (
+                <div className="flex items-center gap-3 rounded-2xl border-2 border-[#478A16] bg-[#EEF7E2] px-4 py-3.5 text-xs font-extrabold text-[#2B5B0C] sm:text-sm">
+                  <Lock className="h-5 w-5 shrink-0" />
+                  <div>
+                    Hasil cek {activeRoom} tanggal {tanggal} sudah{' '}
+                    <strong>Disetujui Admin</strong>
+                    {lockedActiveRoomCheck.approvedBy
+                      ? ` (${lockedActiveRoomCheck.approvedBy} · ${lockedActiveRoomCheck.approvedAt || '-'})`
+                      : ''}{' '}
+                    dan terkunci. Tidak dapat diubah lagi.
+                  </div>
                 </div>
               )}
               {/* BLOK 1: TANGGAL & NAMA PJ (HANYA 2 FIELD — TANPA NO HP & JABATAN) */}
@@ -2700,20 +3011,21 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
 
                   <button
                     type="button"
+                    disabled={!isAdmin && Boolean(lockedActiveRoomCheck)}
                     onClick={handleClickFinishOrSubmit}
                     aria-disabled={!isActiveRoomReady && Object.keys(pendingChecks).length === 0}
-                    className={`inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-extrabold shadow-sm transition-colors ${
+                    className={`inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-extrabold shadow-sm transition-colors disabled:opacity-50 ${
                       !namaPJ.trim() || (!isActiveRoomReady && Object.keys(pendingChecks).length === 0)
                         ? 'cursor-not-allowed bg-red-100 text-red-700 ring-1 ring-red-300'
                         : 'bg-[#478A16] text-white hover:bg-[#2B5B0C]'
                     }`}
                   >
-                    {!namaPJ.trim() ? (
+                    {!namaPJ.trim() || (!isAdmin && lockedActiveRoomCheck) ? (
                       <Lock className="h-4 w-4" />
                     ) : (
                       <Send className="h-4 w-4" />
                     )}
-                    <span>SUBMIT SELURUH KAMAR</span>
+                    <span>SIMPAN HASIL CEK</span>
                   </button>
                 </div>
               </section>
@@ -2902,7 +3214,8 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
               </div>
 
               <p className="text-xs text-slate-600">
-                Semua kamar di atas akan dikirim sekaligus ke Google Spreadsheet. Kamar yang tidak dicek hari ini otomatis tetap menggunakan data terakhirnya.
+                Hasil cek akan langsung dikirim ke Google Spreadsheet dan masuk ke Sistem Admin dengan status awal:{' '}
+                <strong className="text-amber-700">&ldquo;Menunggu Verifikasi Admin&rdquo;</strong>.
               </p>
 
               <div className="flex flex-col gap-2 pt-2 sm:flex-row">
@@ -2920,7 +3233,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
                   onClick={handleConfirmSubmitYes}
                   className="min-h-[48px] flex-1 rounded-2xl bg-[#478A16] px-4 text-sm font-extrabold text-white shadow-sm hover:bg-[#2B5B0C] disabled:opacity-60"
                 >
-                  {submitting ? 'MENYIMPAN...' : 'YA, SUBMIT'}
+                  {submitting ? 'MENYIMPAN...' : 'YA, SIMPAN HASIL CEK'}
                 </button>
               </div>
             </div>

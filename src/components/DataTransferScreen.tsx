@@ -1,47 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownToLine,
+  AlertTriangle,
   ArrowLeft,
-  ArrowUpFromLine,
   BedDouble,
   CheckCircle2,
   CloudUpload,
-  Columns3,
-  Copy,
   Download,
   FileSpreadsheet,
   FileUp,
-  Link2,
-  PackageMinus,
-  Plus,
-  RefreshCw,
-  Trash2,
+  Layers,
+  Lock,
+  Upload,
 } from 'lucide-react';
 import { AppDataState, InventarisItem } from '../types';
 import {
-  autoMatchSheetColumns,
-  buildPayloadFromMappedSheets,
-  buildWhatsappSummary,
-  downloadCsvTemplate,
+  AllRoomsTemplateRow,
+  downloadAllRoomsTemplateXlsx,
   downloadRoomTemplateXlsx,
-  downloadSpreadsheetTemplateXlsx,
-  exportFullBackupJson,
-  exportInventarisCsv,
-  exportOpnameCsv,
-  exportPengajuanCsv,
-  exportRoomChecksCsv,
-  getTargetFieldDefs,
-  ImportTargetType,
-  ParsedExternalPayload,
-  ParsedSheetData,
+  parseAllRoomsTemplateFile,
   parseRoomTemplateFile,
-  parseUploadedFileToWorkbook,
-  pullWorkbookFromExternalUrl,
   RoomTemplateRow,
-  SheetImportTarget,
-  SheetMappingConfig,
 } from '../utils/dataTransfer';
-import { todayISO } from '../services/storageService';
+import { normalizeTextKey } from '../utils/inventoryHelpers';
 
 interface DataTransferScreenProps {
   state: AppDataState;
@@ -50,16 +30,18 @@ interface DataTransferScreenProps {
   onBack: () => void;
   onRequestAdmin: () => void;
   onSyncFromMainSheet: () => Promise<boolean>;
-  onApplyImportedData: (
-    payload: ParsedExternalPayload,
-    replaceMode: 'merge' | 'replace'
-  ) => Promise<void>;
+  onPushRoomToSheet?: (roomName: string) => Promise<{ ok: boolean; error?: string }>;
   onUploadRoomRows?: (
     roomName: string,
     rows: RoomTemplateRow[],
     uploadMode: 'tambah' | 'ganti'
   ) => Promise<void>;
-  onRecordBarangKeluar: (
+  onUploadAllRoomsRows?: (
+    rows: AllRoomsTemplateRow[],
+    uploadMode: 'tambah' | 'ganti'
+  ) => Promise<void>;
+  onApplyImportedData?: unknown;
+  onRecordBarangKeluar?: (
     item: InventarisItem,
     qtyOut: number,
     tanggalKeluar: string
@@ -71,1697 +53,626 @@ interface DataTransferScreenProps {
   ) => void;
 }
 
-interface EditableSheetState extends ParsedSheetData {
-  target: SheetImportTarget;
-  mapping: Record<string, string>;
-}
-
-interface QuickRoomTemplateRow {
-  id: string;
-  namaBarang: string;
-  inspectionDate: string;
-  stock: number;
-  qtyIn: number;
-  qtyOut: number;
-  baik: number;
-  kurang: number;
-  buruk: number;
-}
-
-const TARGET_LABELS: Record<SheetImportTarget, string> = {
-  inventaris: '1. Inventaris Total',
-  room_gi: '2. Cek Kamar / Barang per Kamar',
-  pengajuan: '4. List Pengajuan',
-  opname: '5. Stok Opname',
-};
-
 export const DataTransferScreen: React.FC<DataTransferScreenProps> = ({
   state,
   isAdmin,
-  backLabel = 'Kembali ke Menu Utama',
+  backLabel = 'Kembali ke Dashboard',
   onBack,
   onRequestAdmin,
-  onSyncFromMainSheet,
-  onApplyImportedData,
+  onPushRoomToSheet,
   onUploadRoomRows,
-  onRecordBarangKeluar,
+  onUploadAllRoomsRows,
   onShowFeedback,
 }) => {
-  const [tplRoom, setTplRoom] = useState(state.rooms[0] || 'Kamar 1');
-  const [tplMode, setTplMode] = useState<'tambah' | 'ganti'>('tambah');
-  const [tplRows, setTplRows] = useState<RoomTemplateRow[] | null>(null);
-  const [tplUploading, setTplUploading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'tarik' | 'keluar'>(
-    isAdmin ? 'tarik' : 'keluar'
-  );
-  const effectiveTab: 'tarik' | 'keluar' = isAdmin ? activeTab : 'keluar';
+  // === BAGIAN A: TARIK & UPLOAD DATA PER KAMAR ===
+  const [selectedRoom, setSelectedRoom] = useState<string>(state.rooms[0] || '');
+  const [roomUploadMode, setRoomUploadMode] = useState<'tambah' | 'ganti'>('tambah');
+  const [pullingRoom, setPullingRoom] = useState(false);
+  const [pendingRoomRows, setPendingRoomRows] = useState<RoomTemplateRow[] | null>(null);
+  const [pendingRoomFileName, setPendingRoomFileName] = useState('');
+  const [uploadingRoom, setUploadingRoom] = useState(false);
+  const [roomError, setRoomError] = useState('');
+  const roomFileRef = useRef<HTMLInputElement | null>(null);
 
-  const [syncingMain, setSyncingMain] = useState(false);
-  const [pushingMain, setPushingMain] = useState(false);
-  const [externalUrl, setExternalUrl] = useState('');
-  const [targetHint, setTargetHint] = useState<ImportTargetType>('inventaris');
-  const [replaceMode, setReplaceMode] = useState<'merge' | 'replace'>('merge');
-  const [pulling, setPulling] = useState(false);
-  const [savingImport, setSavingImport] = useState(false);
+  // === BAGIAN B: TEMPLATE UNTUK SELURUH KAMAR ===
+  const [allUploadMode, setAllUploadMode] = useState<'tambah' | 'ganti'>('tambah');
+  const [pendingAllRows, setPendingAllRows] = useState<AllRoomsTemplateRow[] | null>(null);
+  const [pendingAllFileName, setPendingAllFileName] = useState('');
+  const [uploadingAll, setUploadingAll] = useState(false);
+  const [allError, setAllError] = useState('');
+  const allFileRef = useRef<HTMLInputElement | null>(null);
 
-  const [sourceLabel, setSourceLabel] = useState('');
-  const [mappedSheets, setMappedSheets] = useState<EditableSheetState[]>([]);
-  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
-  const [directBackupPayload, setDirectBackupPayload] =
-    useState<ParsedExternalPayload | null>(null);
-  const [alsoRegisterRoomItemsToInventaris, setAlsoRegisterRoomItemsToInventaris] =
-    useState(true);
-  const [showManualMapping, setShowManualMapping] = useState(false);
+  // Sinkronkan kamar terpilih jika daftar rooms berubah (mis. setelah hapus/upload)
+  useEffect(() => {
+    if (state.rooms.length === 0) {
+      setSelectedRoom('');
+    } else if (!state.rooms.includes(selectedRoom)) {
+      setSelectedRoom(state.rooms[0]);
+    }
+  }, [state.rooms, selectedRoom]);
 
-  const [quickRoomName, setQuickRoomName] = useState(
-    state.rooms[0] || 'Kamar 1'
-  );
-  const [quickCustomRoom, setQuickCustomRoom] = useState('');
-  const [quickAlsoInventaris, setQuickAlsoInventaris] = useState(true);
-  const [quickRows, setQuickRows] = useState<QuickRoomTemplateRow[]>([
-    {
-      id: `qr_${Date.now()}`,
-      namaBarang: '',
-      inspectionDate: todayISO(),
-      stock: 1,
-      qtyIn: 0,
-      qtyOut: 0,
-      baik: 1,
-      kurang: 0,
-      buruk: 0,
-    },
-  ]);
-  const [savingQuickRoom, setSavingQuickRoom] = useState(false);
+  // Preview barang di kamar yang sedang dipilih
+  const selectedRoomItems = useMemo(() => {
+    if (!selectedRoom) return [];
+    const targetKey = normalizeTextKey(selectedRoom);
+    return state.inventaris
+      .filter((it) => normalizeTextKey(it.kelompok || '') === targetKey)
+      .sort((a, b) => a.namaBarang.localeCompare(b.namaBarang, 'id'));
+  }, [state.inventaris, selectedRoom]);
 
-  const [selectedItemId, setSelectedItemId] = useState(
-    state.inventaris[0]?.id || ''
-  );
-  const [keluarQty, setKeluarQty] = useState<number>(1);
-  const [keluarTanggal, setKeluarTanggal] = useState(todayISO());
-  const [savingKeluar, setSavingKeluar] = useState(false);
+  // Ringkasan kamar baru & total kamar dari upload template seluruh kamar
+  const pendingAllSummary = useMemo(() => {
+    if (!pendingAllRows) return { roomCount: 0, newRooms: [] as string[], rooms: [] as string[] };
+    const existingSet = new Set(state.rooms.map((r) => normalizeTextKey(r)));
+    const foundMap = new Map<string, string>();
+    pendingAllRows.forEach((row) => {
+      const k = normalizeTextKey(row.ruangan);
+      if (k && !foundMap.has(k)) foundMap.set(k, row.ruangan.trim());
+    });
+    const rooms = Array.from(foundMap.values());
+    const newRooms = rooms.filter((r) => !existingSet.has(normalizeTextKey(r)));
+    return { roomCount: rooms.length, newRooms, rooms };
+  }, [pendingAllRows, state.rooms]);
 
-  const loadWorkbookIntoMatcher = (
-    label: string,
-    sheets: ParsedSheetData[],
-    fullBackup?: ParsedExternalPayload
-  ) => {
-    setSourceLabel(label);
-    setActiveSheetIdx(0);
-    setMappedSheets(
-      sheets.map((s) => ({
-        ...s,
-        target: s.detectedTarget,
-        mapping: { ...s.suggestedMapping },
-      }))
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto max-w-lg rounded-3xl border-2 border-red-300 bg-white p-8 text-center shadow-sm">
+        <Lock className="mx-auto h-12 w-12 text-red-600" />
+        <h2 className="mt-3 text-xl font-extrabold text-red-700">
+          Akses Ditolak, Hanya untuk Admin.
+        </h2>
+        <button
+          type="button"
+          onClick={onRequestAdmin}
+          className="mt-5 min-h-[46px] rounded-2xl bg-[#478A16] px-6 text-sm font-extrabold text-white"
+        >
+          Masuk Mode Admin
+        </button>
+      </div>
     );
-    setDirectBackupPayload(fullBackup || null);
-  };
+  }
 
-  const handleSyncMain = async () => {
-    if (!isAdmin) {
-      onRequestAdmin();
+  // Handler Bagian A: Tarik Data Kamar Ini ke Google Spreadsheet
+  const handlePushRoom = async () => {
+    setRoomError('');
+    if (!selectedRoom) {
+      setRoomError('Pilih kamar terlebih dahulu sebelum menarik data ke Spreadsheet.');
       return;
     }
-    setSyncingMain(true);
-    const ok = await onSyncFromMainSheet();
-    setSyncingMain(false);
-    if (ok) {
-      onShowFeedback(
-        'success',
-        'SINKRONISASI BERHASIL',
-        'Data terbaru dari Google Spreadsheet sudah dimuat ke aplikasi.'
-      );
-    } else {
-      onShowFeedback(
-        'error',
-        'Gagal menyinkronkan dengan Google Spreadsheet.',
-        'Pastikan koneksi internet aktif dan URL Web App di Pengaturan sudah ter-deploy.'
-      );
-    }
-  };
-
-  const handlePushLocalToMainSheet = async () => {
-    if (!isAdmin) {
-      onRequestAdmin();
+    if (!onPushRoomToSheet) {
+      setRoomError('Fitur sinkronisasi kamar belum tersedia.');
       return;
     }
-    setPushingMain(true);
-    await onApplyImportedData(
-      {
-        sourceLabel: 'Sinkronisasi Data Aplikasi ke Sheet',
-        inventaris: state.inventaris,
-        pengajuan: state.pengajuan,
-        opnameEntries: state.opnameEntries,
-        roomChecks: state.roomChecks,
-        rooms: state.rooms,
-      },
-      'merge'
-    );
-    setPushingMain(false);
-  };
-
-  const handlePullUrl = async (urlToFetch: string) => {
-    if (!isAdmin) {
-      onRequestAdmin();
-      return;
-    }
-    const clean = urlToFetch.trim();
-    if (!clean) {
-      onShowFeedback(
-        'error',
-        'Link sumber data belum diisi.',
-        'Tempel link Google Sheet, CSV, JSON, atau Apps Script dulu ya.'
-      );
-      return;
-    }
-    setPulling(true);
-    const res = await pullWorkbookFromExternalUrl(
-      clean,
-      targetHint,
-      state.customColumns
-    );
-    setPulling(false);
-
-    if (!res.ok) {
-      onShowFeedback(
-        'error',
-        'Gagal menarik data dari luar.',
-        res.error || 'Periksa kembali link dan pastikan aksesnya terbuka.'
-      );
-      return;
-    }
-
-    if (res.directPayload) {
-      loadWorkbookIntoMatcher(res.directPayload.sourceLabel, [], res.directPayload);
-      onShowFeedback(
-        'success',
-        'DATA BERHASIL DITARIK',
-        'Periksa pratinjau di bawah lalu klik SIMPAN DATA.'
-      );
-      return;
-    }
-
-    if (res.session) {
-      loadWorkbookIntoMatcher(
-        res.session.sourceLabel,
-        res.session.sheets,
-        res.session.fullBackupPayload
-      );
-      onShowFeedback(
-        'success',
-        'DATA SIAP DICOCOKKAN',
-        'Cocokkan sheet & kolomnya di langkah 2 sebelum menyimpan.'
-      );
+    setPullingRoom(true);
+    try {
+      const res = await onPushRoomToSheet(selectedRoom);
+      if (!res.ok) {
+        const msg = res.error || 'Gagal mengirim data kamar ke Google Spreadsheet.';
+        setRoomError(msg);
+        onShowFeedback('error', 'Gagal Tarik Data Kamar', msg);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Terjadi kesalahan saat mengirim data kamar.';
+      setRoomError(msg);
+      onShowFeedback('error', 'Gagal Tarik Data Kamar', msg);
+    } finally {
+      setPullingRoom(false);
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!isAdmin) {
-      onRequestAdmin();
+  // Handler Bagian A: Baca file Excel/CSV untuk kamar terpilih
+  const handleRoomFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setRoomError('');
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!selectedRoom) {
+      setRoomError('Pilih kamar terlebih dahulu sebelum mengunggah file.');
       return;
     }
+    try {
+      const rows = await parseRoomTemplateFile(file);
+      if (rows.length === 0) {
+        const msg =
+          'File kosong atau format kolom tidak sesuai. Pastikan kolom berisi: Nama Barang | Baik | Kurang Baik | Perlu Diganti.';
+        setRoomError(msg);
+        onShowFeedback('error', 'Format File Tidak Sesuai', msg);
+        return;
+      }
+      setPendingRoomFileName(file.name);
+      setPendingRoomRows(rows);
+    } catch {
+      const msg = 'Gagal membaca file Excel/CSV. Pastikan file tidak rusak atau terkunci.';
+      setRoomError(msg);
+      onShowFeedback('error', 'Gagal Membaca File', msg);
+    }
+  };
+
+  const handleConfirmRoomUpload = async () => {
+    if (!pendingRoomRows || !selectedRoom || !onUploadRoomRows) return;
+    setRoomError('');
+    setUploadingRoom(true);
+    try {
+      await onUploadRoomRows(selectedRoom, pendingRoomRows, roomUploadMode);
+      setPendingRoomRows(null);
+      setPendingRoomFileName('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan data kamar.';
+      setRoomError(msg);
+      onShowFeedback('error', 'Gagal Upload Data Kamar', msg);
+    } finally {
+      setUploadingRoom(false);
+    }
+  };
+
+  // Handler Bagian B: Baca file Template SELURUH KAMAR
+  const handleAllFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setAllError('');
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     try {
-      const session = await parseUploadedFileToWorkbook(
-        file,
-        state.customColumns
-      );
-
-      if (session.sheets.length === 0 && !session.fullBackupPayload) {
-        onShowFeedback(
-          'error',
-          'File tidak berisi data atau kolom yang terbaca.',
-          'Gunakan file Excel (.xlsx/.xls), CSV, atau JSON dengan baris judul kolom yang jelas.'
-        );
+      const rows = await parseAllRoomsTemplateFile(file);
+      if (rows.length === 0) {
+        const msg =
+          'File kosong atau format kolom tidak sesuai. Pastikan kolom berisi: Ruangan | Nama Barang | Baik | Kurang Baik | Perlu Diganti.';
+        setAllError(msg);
+        onShowFeedback('error', 'Format Template Tidak Sesuai', msg);
         return;
       }
-
-      loadWorkbookIntoMatcher(
-        session.sourceLabel,
-        session.sheets,
-        session.fullBackupPayload
-      );
-      onShowFeedback(
-        'success',
-        `FILE "${file.name}" DIBACA`,
-        session.sheets.length > 0
-          ? `Ditemukan ${session.sheets.length} sheet. Cocokkan sheet & kolomnya di bawah.`
-          : 'File siap disimpan.'
-      );
+      setPendingAllFileName(file.name);
+      setPendingAllRows(rows);
     } catch {
-      onShowFeedback(
-        'error',
-        'Gagal membaca file tersebut.',
-        'Pastikan file Excel/CSV/JSON tidak rusak atau terkunci.'
-      );
+      const msg = 'Gagal membaca file Template Seluruh Kamar. Pastikan file Excel/CSV tidak rusak.';
+      setAllError(msg);
+      onShowFeedback('error', 'Gagal Membaca File', msg);
     }
   };
 
-  const updateSheetState = (
-    idx: number,
-    updater: (prev: EditableSheetState) => EditableSheetState
-  ) => {
-    setMappedSheets((prev) =>
-      prev.map((s, i) => (i === idx ? updater(s) : s))
-    );
-  };
-
-  const handleChangeSheetTarget = (idx: number, nextTarget: SheetImportTarget) => {
-    updateSheetState(idx, (s) => ({
-      ...s,
-      target: nextTarget,
-      mapping: autoMatchSheetColumns(
-        s.headers,
-        nextTarget,
-        state.customColumns
-      ),
-    }));
-  };
-
-  const computedPayload = useMemo<ParsedExternalPayload | null>(() => {
-    if (mappedSheets.length === 0 && directBackupPayload) {
-      return directBackupPayload;
-    }
-    if (mappedSheets.length === 0) return null;
-
-    const configs: SheetMappingConfig[] = mappedSheets.map((s) => ({
-      sheetName: s.sheetName,
-      target: s.target,
-      rows: s.rows,
-      mapping: s.mapping,
-      defaultGroupOrRoom: s.defaultGroupOrRoom,
-      include: s.include,
-    }));
-    const payload = buildPayloadFromMappedSheets(
-      configs,
-      sourceLabel,
-      state.customColumns
-    );
-
-    if (alsoRegisterRoomItemsToInventaris && payload.roomChecks.length > 0) {
-      const existingKeys = new Set(
-        payload.inventaris.map(
-          (i) => `${(i.kelompok || '').toLowerCase()}__${i.namaBarang.toLowerCase()}`
-        )
-      );
-      payload.roomChecks.forEach((chk) => {
-        chk.items.forEach((it) => {
-          const key = `${chk.kamar.toLowerCase()}__${it.barang.toLowerCase()}`;
-          if (!existingKeys.has(key)) {
-            existingKeys.add(key);
-            payload.inventaris.push({
-              id: `inv_rm_${Date.now()}_${payload.inventaris.length}`,
-              nomor: payload.inventaris.length + 1,
-              kelompok: chk.kamar,
-              inspectionDate: chk.periode || todayISO(),
-              namaBarang: it.barang,
-              stock: Number(it.jumlahPasti || 0),
-              tanggalMasuk: chk.periode || todayISO(),
-              qtyIn: 0,
-              tanggalKeluar: '',
-              qtyOut: 0,
-              baik: Number(it.baik || 0),
-              kurang: Number(it.kurang || 0),
-              buruk: Number(it.buruk || 0),
-              totalStock:
-                Number(it.baik || 0) +
-                Number(it.kurang || 0) +
-                Number(it.buruk || 0),
-              customValues: {},
-            });
-          }
-        });
-      });
-    }
-
-    return payload;
-  }, [
-    mappedSheets,
-    directBackupPayload,
-    sourceLabel,
-    state.customColumns,
-    alsoRegisterRoomItemsToInventaris,
-  ]);
-
-  const handleConfirmImport = async () => {
-    if (!isAdmin) {
-      onRequestAdmin();
-      return;
-    }
-    if (!computedPayload) return;
-    const total =
-      computedPayload.inventaris.length +
-      computedPayload.pengajuan.length +
-      computedPayload.opnameEntries.length +
-      computedPayload.roomChecks.length +
-      computedPayload.rooms.length;
-    if (total === 0) {
-      onShowFeedback(
-        'error',
-        'Belum ada data yang cocok untuk disimpan.',
-        'Pastikan kolom wajib (Nama Barang / Barang) sudah dicocokkan.'
-      );
-      return;
-    }
-    setSavingImport(true);
-    await onApplyImportedData(computedPayload, replaceMode);
-    setSavingImport(false);
-    setMappedSheets([]);
-    setDirectBackupPayload(null);
-  };
-
-  const effectiveQuickRoom =
-    quickRoomName === '__new__' ? quickCustomRoom.trim() : quickRoomName;
-
-  const handleAddQuickRow = () => {
-    setQuickRows((prev) => [
-      ...prev,
-      {
-        id: `qr_${Date.now()}_${prev.length}`,
-        namaBarang: '',
-        inspectionDate: todayISO(),
-        stock: 1,
-        qtyIn: 0,
-        qtyOut: 0,
-        baik: 1,
-        kurang: 0,
-        buruk: 0,
-      },
-    ]);
-  };
-
-  const handleSaveQuickRoomItems = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAdmin) {
-      onRequestAdmin();
-      return;
-    }
-    if (!effectiveQuickRoom) {
-      onShowFeedback('error', 'Nama kamar / ruangan belum dipilih atau diisi.');
-      return;
-    }
-    const validRows = quickRows.filter((r) => r.namaBarang.trim() !== '');
-    if (validRows.length === 0) {
-      onShowFeedback(
-        'error',
-        'Isi minimal 1 nama barang untuk kamar ini dulu ya.'
-      );
-      return;
-    }
-
-    setSavingQuickRoom(true);
-    const invItems: InventarisItem[] = quickAlsoInventaris
-      ? validRows.map((r, idx) => ({
-          id: `inv_quick_${Date.now()}_${idx}`,
-          nomor: state.inventaris.length + idx + 1,
-          kelompok: effectiveQuickRoom,
-          inspectionDate: r.inspectionDate || todayISO(),
-          namaBarang: r.namaBarang.trim(),
-          stock: Number(r.stock || 0),
-          tanggalMasuk: r.inspectionDate || todayISO(),
-          qtyIn: Number(r.qtyIn || 0),
-          tanggalKeluar: '',
-          qtyOut: Number(r.qtyOut || 0),
-          baik: Number(r.baik || 0),
-          kurang: Number(r.kurang || 0),
-          buruk: Number(r.buruk || 0),
-          totalStock:
-            Number(r.baik || 0) + Number(r.kurang || 0) + Number(r.buruk || 0),
-          customValues: {},
-        }))
-      : [];
-
-    const roomCheck = {
-      id: `gi_quick_${Date.now()}`,
-      periode: todayISO(),
-      petugas: 'Admin',
-      kamar: effectiveQuickRoom,
-      tanggal: todayISO(),
-      items: validRows.map((r) => {
-        const total =
-          Number(r.baik || 0) + Number(r.kurang || 0) + Number(r.buruk || 0);
-        return {
-          barang: r.namaBarang.trim(),
-          jumlahMentah: total || Number(r.stock || 0),
-          jumlahPasti: total || Number(r.stock || 0),
-          baik: Number(r.baik || 0),
-          kurang: Number(r.kurang || 0),
-          buruk: Number(r.buruk || 0),
-        };
-      }),
-      bersih: 'Ya' as const,
-      rapi: 'Ya' as const,
-      dilarang: 'Tidak Ada' as const,
-      keteranganKamar: 'Input barang per ruangan',
-    };
-
-    await onApplyImportedData(
-      {
-        sourceLabel: `Input Ruangan (${effectiveQuickRoom})`,
-        inventaris: invItems,
-        pengajuan: [],
-        opnameEntries: [],
-        roomChecks: [roomCheck],
-        rooms: [effectiveQuickRoom],
-      },
-      'merge'
-    );
-    setSavingQuickRoom(false);
-    setQuickRows([
-      {
-        id: `qr_${Date.now()}`,
-        namaBarang: '',
-        inspectionDate: todayISO(),
-        stock: 1,
-        qtyIn: 0,
-        qtyOut: 0,
-        baik: 1,
-        kurang: 0,
-        buruk: 0,
-      },
-    ]);
-  };
-
-  const handleCopySummary = async () => {
-    const text = buildWhatsappSummary(state);
+  const handleConfirmAllUpload = async () => {
+    if (!pendingAllRows || !onUploadAllRoomsRows) return;
+    setAllError('');
+    setUploadingAll(true);
     try {
-      await navigator.clipboard.writeText(text);
-      onShowFeedback(
-        'success',
-        'RINGKASAN DISALIN',
-        'Laporan ringkas siap ditempel langsung ke WhatsApp.'
-      );
-    } catch {
-      onShowFeedback('error', 'Gagal menyalin otomatis ke clipboard.');
+      await onUploadAllRoomsRows(pendingAllRows, allUploadMode);
+      setPendingAllRows(null);
+      setPendingAllFileName('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan Template Seluruh Kamar.';
+      setAllError(msg);
+      onShowFeedback('error', 'Gagal Upload Template', msg);
+    } finally {
+      setUploadingAll(false);
     }
   };
-
-  const handleSubmitBarangKeluar = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAdmin) {
-      onRequestAdmin();
-      return;
-    }
-    const targetItem =
-      state.inventaris.find((i) => i.id === selectedItemId) ||
-      state.inventaris[0];
-    if (!targetItem) {
-      onShowFeedback('error', 'Belum ada data barang di Inventaris Total.');
-      return;
-    }
-    if (!keluarQty || keluarQty <= 0) {
-      onShowFeedback('error', 'Jumlah barang keluar harus lebih dari 0.');
-      return;
-    }
-    setSavingKeluar(true);
-    await onRecordBarangKeluar(
-      targetItem,
-      Number(keluarQty),
-      keluarTanggal || todayISO()
-    );
-    setSavingKeluar(false);
-    setKeluarQty(1);
-  };
-
-  const renderPreviewCount = (p: ParsedExternalPayload) => {
-    const parts: string[] = [];
-    if (p.rooms.length > 0) parts.push(`${p.rooms.length} Ruangan`);
-    if (p.inventaris.length > 0) parts.push(`${p.inventaris.length} Inventaris`);
-    if (p.roomChecks.length > 0) parts.push(`${p.roomChecks.length} Cek Kamar`);
-    if (p.pengajuan.length > 0) parts.push(`${p.pengajuan.length} Pengajuan`);
-    if (p.opnameEntries.length > 0)
-      parts.push(`${p.opnameEntries.length} Opname`);
-    return parts.join(' · ') || '0 data';
-  };
-
-  const activeSheet = mappedSheets[activeSheetIdx];
-  const activeFieldDefs = activeSheet
-    ? getTargetFieldDefs(activeSheet.target, state.customColumns)
-    : [];
-
-  const selectedBarang =
-    state.inventaris.find((i) => i.id === selectedItemId) ||
-    state.inventaris[0];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 sm:space-y-5">
-      {/* Baris Tombol Atas */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 sm:min-h-[48px] sm:px-4 sm:text-sm"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          <span>{backLabel}</span>
-        </button>
-
-        {isAdmin && (
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={syncingMain}
-              onClick={handleSyncMain}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#478A16] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60 sm:min-h-[48px] sm:text-sm"
-            >
-              <RefreshCw
-                className={`h-4 w-4 ${syncingMain ? 'animate-spin' : ''}`}
-              />
-              <span>{syncingMain ? 'MENYINKRONKAN...' : 'Tarik dari Sheet'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={pushingMain}
-              onClick={handlePushLocalToMainSheet}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 sm:min-h-[48px] sm:text-sm"
-            >
-              <CloudUpload className="h-4 w-4" />
-              <span>{pushingMain ? 'MENGIRIM...' : 'Kirim ke Sheet'}</span>
-            </button>
+    <div className="mx-auto max-w-5xl space-y-6">
+      {/* Header Atas */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#478A16]/20 bg-white p-4 shadow-xs sm:p-5">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl border border-slate-200 bg-[#F7F9F4] px-3.5 py-2 text-xs font-extrabold text-slate-800 hover:bg-[#EEF7E2] sm:text-sm"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>{backLabel}</span>
+          </button>
+          <div>
+            <h1 className="text-lg font-extrabold text-[#2B5B0C] sm:text-2xl">
+              Tarik &amp; Upload Data
+            </h1>
+            <p className="text-xs text-slate-600 sm:text-sm">
+              Dipisahkan menjadi 2 bagian jelas: Per Kamar (Bagian A) dan Template Seluruh Kamar (Bagian B).
+            </p>
           </div>
+        </div>
+        {state.lastSyncedAt && (
+          <span className="text-xs font-bold text-[#478A16]">
+            Terakhir sinkron: {new Date(state.lastSyncedAt).toLocaleString('id-ID')}
+          </span>
         )}
       </div>
 
-      {/* Header & Tab Switcher Ringkas */}
-      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-          <div>
-            <h1 className="text-lg font-extrabold text-slate-900 sm:text-2xl">
-              {isAdmin
-                ? 'Tarik, Upload & Sinkronisasi Data'
-                : 'Ekspor Data Keluar'}
-            </h1>
-            <p className="text-xs text-slate-600 sm:text-sm">
-              {isAdmin
-                ? 'Unggah Excel/CSV atau tarik link Sheet -> cocokkan kolom -> simpan ke Ruangan & Inventaris Total.'
-                : 'Unduh laporan Excel (CSV) atau salin ringkasan WhatsApp. Impor & Tarik Data khusus Mode Admin.'}
-            </p>
+      {/* ==================== BAGIAN A: TARIK & UPLOAD DATA PER KAMAR ==================== */}
+      <section className="space-y-4 rounded-3xl border-2 border-[#478A16]/30 bg-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#EEF7E2] text-[#478A16]">
+              <BedDouble className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className="text-base font-extrabold text-[#2B5B0C] sm:text-xl">
+                Bagian A: Tarik &amp; Upload Data PER KAMAR
+              </h2>
+              <p className="text-xs text-slate-600 sm:text-sm">
+                Pilih 1 kamar, lihat preview barangnya, lalu kirim ke Google Spreadsheet atau upload Excel khusus kamar ini.
+              </p>
+            </div>
           </div>
-          {state.lastSyncedAt && (
-            <span className="text-xs font-semibold text-emerald-700">
-              Sinkron: {new Date(state.lastSyncedAt).toLocaleString('id-ID')}
-            </span>
-          )}
+
+          <button
+            type="button"
+            disabled={!selectedRoom}
+            onClick={() => downloadRoomTemplateXlsx(selectedRoom || 'Kamar')}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#478A16]/30 bg-[#F7F9F4] px-3.5 py-2 text-xs font-extrabold text-[#2B5B0C] hover:bg-[#EEF7E2] disabled:opacity-50"
+          >
+            <Download className="h-4 w-4" />
+            <span>Template Kamar Ini</span>
+          </button>
         </div>
 
-        {isAdmin && (
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('tarik')}
-              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
-                effectiveTab === 'tarik'
-                  ? 'border-[#478A16] bg-[#478A16] text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
-              }`}
+        {/* Dropdown Pilih Kamar + Mode Upload */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-extrabold text-slate-800 sm:text-sm">
+              Pilih Kamar
+            </label>
+            <select
+              value={selectedRoom}
+              onChange={(e) => {
+                setSelectedRoom(e.target.value);
+                setPendingRoomRows(null);
+                setRoomError('');
+              }}
+              className="mt-1.5 min-h-[46px] w-full rounded-2xl border-2 border-[#478A16]/30 bg-[#F7F9F4] px-3.5 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
             >
-              <ArrowDownToLine className="h-4 w-4 shrink-0" />
-              <span>Tarik &amp; Upload Data</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('keluar')}
-              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
-                effectiveTab === 'keluar'
-                  ? 'border-emerald-700 bg-emerald-700 text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
-              }`}
-            >
-              <ArrowUpFromLine className="h-4 w-4 shrink-0" />
-              <span>Data Keluar &amp; Ekspor</span>
-            </button>
-          </div>
-        )}
-      </section>
-
-      {/* TAB 1: UPLOAD / TARIK DATA SUPER PRAKTIS (KHUSUS ADMIN) */}
-      {isAdmin && effectiveTab === 'tarik' && (
-        <div className="space-y-4">
-          {/* Template & Upload Excel Per Kamar */}
-          <section className="space-y-3 rounded-2xl border-2 border-[#478A16]/30 bg-[#F7F9F4] p-4 sm:rounded-3xl sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-extrabold text-[#2B5B0C] sm:text-lg">
-                  Template &amp; Upload Excel Per Kamar (Kolom: Nama Barang | Baik | Kurang Baik | Perlu Diganti)
-                </h2>
-                <p className="text-xs text-slate-600">
-                  Pilih kamar, unduh template Excel kosong, isi lalu upload kembali dengan Mode Tambah atau Mode Ganti Data Kamar.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => downloadRoomTemplateXlsx(tplRoom || 'Kamar')}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#478A16]/30 bg-white px-3.5 py-2 text-xs font-extrabold text-[#2B5B0C] hover:bg-[#EEF7E2]"
-              >
-                <Download className="h-4 w-4" />
-                <span>Download Template Excel Kamar</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <select
-                value={tplRoom}
-                onChange={(e) => setTplRoom(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 sm:text-sm"
-              >
-                {state.rooms.map((rm) => (
+              {state.rooms.length === 0 ? (
+                <option value="">-- Belum ada kamar --</option>
+              ) : (
+                state.rooms.map((rm) => (
                   <option key={rm} value={rm}>
                     {rm}
                   </option>
-                ))}
-              </select>
-
-              <select
-                value={tplMode}
-                onChange={(e) => setTplMode(e.target.value as 'tambah' | 'ganti')}
-                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 sm:text-sm"
-              >
-                <option value="tambah">Mode Tambah (Gabung dengan data kamar)</option>
-                <option value="ganti">Mode Ganti Data Kamar (Reset kamar ini)</option>
-              </select>
-
-              <label className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] sm:text-sm">
-                <FileUp className="h-4 w-4" />
-                <span>Upload Excel Kamar</span>
-                <input
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (!file) return;
-                    try {
-                      const rows = await parseRoomTemplateFile(file);
-                      if (rows.length === 0) {
-                        onShowFeedback(
-                          'error',
-                          'File Excel kamar kosong atau kolom Nama Barang tidak ditemukan.'
-                        );
-                        return;
-                      }
-                      setTplRows(rows);
-                    } catch {
-                      onShowFeedback('error', 'Gagal membaca file Excel kamar.');
-                    }
-                  }}
-                />
-              </label>
-            </div>
-
-            {tplRows && tplRows.length > 0 && (
-              <div className="space-y-2.5 rounded-2xl border border-[#478A16] bg-white p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-extrabold text-[#2B5B0C] sm:text-sm">
-                    Siap unggah {tplRows.length} barang ke "{tplRoom}" ({tplMode === 'ganti' ? 'Mode Ganti Data Kamar' : 'Mode Tambah'})
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={tplUploading}
-                      onClick={() => setTplRows(null)}
-                      className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={tplUploading}
-                      onClick={async () => {
-                        if (!onUploadRoomRows) return;
-                        setTplUploading(true);
-                        await onUploadRoomRows(tplRoom, tplRows, tplMode);
-                        setTplUploading(false);
-                        setTplRows(null);
-                      }}
-                      className="min-h-[38px] rounded-xl bg-[#478A16] px-4 text-xs font-extrabold text-white hover:bg-[#2B5B0C]"
-                    >
-                      {tplUploading ? 'Menyimpan...' : 'Ya, Simpan ke Kamar & Global'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Aksi Cepat 1-Klik */}
-          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={syncingMain}
-                onClick={handleSyncMain}
-                className="flex min-h-[62px] items-center justify-center gap-2.5 rounded-2xl bg-[#478A16] px-4 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#2B5B0C] disabled:opacity-60 sm:text-base"
-              >
-                <RefreshCw
-                  className={`h-5 w-5 shrink-0 ${syncingMain ? 'animate-spin' : ''}`}
-                />
-                <span>
-                  {syncingMain
-                    ? 'MENARIK DATA...'
-                    : '1. Tarik Data Terbaru dari Sheet'}
-                </span>
-              </button>
-
-              <label className="flex min-h-[62px] cursor-pointer items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-emerald-500 bg-emerald-50 px-4 py-3 text-center text-sm font-extrabold text-emerald-950 hover:bg-emerald-100 sm:text-base">
-                <FileUp className="h-5 w-5 shrink-0 text-emerald-700" />
-                <span>2. Unggah Excel / CSV / JSON</span>
-                <input
-                  type="file"
-                  accept=".xlsx,.xls,.csv,.tsv,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/json"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {/* Jenis Data & Unduh Template */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-xs font-bold text-slate-500">
-                  Target Upload:
-                </span>
-                {(
-                  [
-                    { id: 'inventaris', label: 'Inventaris Total' },
-                    { id: 'room_gi', label: 'Barang per Kamar' },
-                    { id: 'pengajuan', label: 'Pengajuan' },
-                    { id: 'opname', label: 'Opname' },
-                    { id: 'backup_json', label: 'Backup JSON' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setTargetHint(opt.id)}
-                    className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors ${
-                      targetHint === opt.id
-                        ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadSpreadsheetTemplateXlsx(
-                      state.rooms,
-                      state.customColumns
-                    )
-                  }
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-950 hover:bg-emerald-200"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Template Excel (.xlsx)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadCsvTemplate(
-                      targetHint === 'backup_json' ? 'inventaris' : targetHint,
-                      state.rooms
-                    )
-                  }
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-800 hover:bg-slate-100"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>CSV</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Tarik dari Link */}
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <div className="relative flex-1">
-                <Link2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="url"
-                  value={externalUrl}
-                  onChange={(e) => setExternalUrl(e.target.value)}
-                  placeholder="Atau tempel link Google Sheet / CSV / Apps Script..."
-                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 font-num text-xs font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none sm:text-sm"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={pulling}
-                onClick={() => handlePullUrl(externalUrl)}
-                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60 sm:text-sm"
-              >
-                <RefreshCw
-                  className={`h-4 w-4 ${pulling ? 'animate-spin' : ''}`}
-                />
-                <span>{pulling ? 'MENARIK...' : 'Tarik Link'}</span>
-              </button>
-            </div>
-          </section>
-
-          {/* LANGKAH 2: SIAP SIMPAN INSTAN + PENCOCOKAN KOLOM OPSIONAL */}
-          {(mappedSheets.length > 0 || directBackupPayload) && (
-            <section className="animate-pop-in space-y-4 rounded-2xl border-2 border-emerald-500 bg-white p-4 sm:rounded-3xl sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-                <div>
-                  <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-900 sm:text-base">
-                    <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                    <span>Data Terbaca &amp; Siap Disimpan ({sourceLabel})</span>
-                  </div>
-                  {computedPayload && (
-                    <p className="mt-0.5 text-xs font-bold text-slate-600">
-                      Otomatis dicocokkan: {renderPreviewCount(computedPayload)}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setReplaceMode('merge')}
-                    className={`min-h-[36px] rounded-lg border px-3 py-1 text-xs font-extrabold ${
-                      replaceMode === 'merge'
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
-                        : 'border-slate-200 bg-white text-slate-700'
-                    }`}
-                  >
-                    Gabung (Aman)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReplaceMode('replace')}
-                    className={`min-h-[36px] rounded-lg border px-3 py-1 text-xs font-extrabold ${
-                      replaceMode === 'replace'
-                        ? 'border-amber-500 bg-amber-50 text-amber-950'
-                        : 'border-slate-200 bg-white text-slate-700'
-                    }`}
-                  >
-                    Ganti Daftar
-                  </button>
-                  {mappedSheets.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowManualMapping((v) => !v)}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-800 hover:bg-slate-100"
-                    >
-                      <Columns3 className="h-3.5 w-3.5" />
-                      <span>
-                        {showManualMapping
-                          ? 'Sembunyikan Kolom'
-                          : 'Sesuaikan Kolom (Opsional)'}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {showManualMapping && mappedSheets.length > 0 && activeSheet && (
-                <>
-                  {/* Sheet selector */}
-                  <div className="flex flex-wrap gap-2">
-                    {mappedSheets.map((sh, idx) => {
-                      const active = idx === activeSheetIdx;
-                      return (
-                        <div
-                          key={`${sh.sheetName}-${idx}`}
-                          className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
-                            active
-                              ? 'border-[#478A16] bg-blue-50'
-                              : 'border-slate-200 bg-slate-50'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={sh.include}
-                            onChange={(e) =>
-                              updateSheetState(idx, (prev) => ({
-                                ...prev,
-                                include: e.target.checked,
-                              }))
-                            }
-                            aria-label={`Ikutkan sheet ${sh.sheetName}`}
-                            className="h-4 w-4 accent-emerald-600"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setActiveSheetIdx(idx)}
-                            className="text-left"
-                          >
-                            <div className="font-extrabold text-slate-900">
-                              {sh.sheetName}
-                            </div>
-                            <div className="text-[11px] text-slate-600">
-                              {sh.rows.length} baris → {TARGET_LABELS[sh.target]}
-                            </div>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Tujuan & Default Kamar */}
-                  <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-800">
-                        Tujuan Sheet &ldquo;{activeSheet.sheetName}&rdquo;:
-                      </label>
-                      <select
-                        value={activeSheet.target}
-                        onChange={(e) =>
-                          handleChangeSheetTarget(
-                            activeSheetIdx,
-                            e.target.value as SheetImportTarget
-                          )
-                        }
-                        className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 sm:text-sm"
-                      >
-                        {(Object.keys(TARGET_LABELS) as SheetImportTarget[]).map(
-                          (k) => (
-                            <option key={k} value={k}>
-                              {TARGET_LABELS[k]}
-                            </option>
-                          )
-                        )}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-800">
-                        Nama Ruangan / Kelompok Default:
-                      </label>
-                      <input
-                        type="text"
-                        value={activeSheet.defaultGroupOrRoom}
-                        onChange={(e) =>
-                          updateSheetState(activeSheetIdx, (prev) => ({
-                            ...prev,
-                            defaultGroupOrRoom: e.target.value,
-                          }))
-                        }
-                        placeholder="Contoh: Kamar 1 (opsional)"
-                        className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 sm:text-sm"
-                      />
-                    </div>
-                  </div>
-
-                  {activeSheet.target === 'room_gi' && (
-                    <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-950">
-                      <input
-                        type="checkbox"
-                        checked={alsoRegisterRoomItemsToInventaris}
-                        onChange={(e) =>
-                          setAlsoRegisterRoomItemsToInventaris(e.target.checked)
-                        }
-                        className="h-4 w-4 accent-emerald-600"
-                      />
-                      <span>
-                        Sekaligus masukkan barang per kamar ke Inventaris Total (Menu 1)
-                      </span>
-                    </label>
-                  )}
-
-                  {/* Tabel Pencocokan Kolom */}
-                  <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-200">
-                    <table className="w-full border-collapse text-xs sm:text-sm">
-                      <thead>
-                        <tr className="bg-[#478A16] text-left text-white">
-                          <th className="sticky top-0 z-20 bg-[#478A16] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#2B5B0C]">
-                            <span className="inline-flex items-center gap-1.5">
-                              <Columns3 className="h-3.5 w-3.5" />
-                              <span>Kolom Aplikasi</span>
-                            </span>
-                          </th>
-                          <th className="sticky top-0 z-20 bg-[#478A16] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#2B5B0C]">
-                            Kolom File Masuk
-                          </th>
-                          <th className="sticky top-0 z-20 hidden bg-[#478A16] px-3 py-2 font-bold shadow-[inset_0_-2px_0_#2B5B0C] sm:table-cell">
-                            Contoh Isi
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activeFieldDefs.map((field, fIdx) => {
-                          const selectedHeader =
-                            activeSheet.mapping[field.key] || '';
-                          const sampleVal = selectedHeader
-                            ? activeSheet.rows[0]?.[selectedHeader] || '-'
-                            : '-';
-                          return (
-                            <tr
-                              key={field.key}
-                              className={
-                                fIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50'
-                              }
-                            >
-                              <td className="border-t border-slate-200 px-3 py-2 font-bold text-slate-900">
-                                {field.label}
-                                {field.required && (
-                                  <span className="ml-0.5 text-rose-600">*</span>
-                                )}
-                              </td>
-                              <td className="border-t border-slate-200 px-3 py-1.5">
-                                <select
-                                  value={selectedHeader}
-                                  onChange={(e) =>
-                                    updateSheetState(activeSheetIdx, (prev) => ({
-                                      ...prev,
-                                      mapping: {
-                                        ...prev.mapping,
-                                        [field.key]: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                  className={`min-h-[36px] w-full rounded-lg border px-2 text-xs font-bold ${
-                                    selectedHeader
-                                      ? 'border-emerald-400 bg-emerald-50/50 text-emerald-950'
-                                      : 'border-slate-300 bg-white text-slate-700'
-                                  }`}
-                                >
-                                  <option value="">-- Tidak Dipakai --</option>
-                                  {activeSheet.headers.map((h) => (
-                                    <option key={h} value={h}>
-                                      {h}
-                                    </option>
-                                  ))}
-                                </select>
-                              </td>
-                              <td className="hidden border-t border-slate-200 px-3 py-2 font-num text-xs text-slate-600 sm:table-cell">
-                                {sampleVal}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
+                ))
               )}
+            </select>
+          </div>
 
-              {/* Pratinjau & Simpan */}
-              {computedPayload && (
-                <div className="space-y-3 rounded-xl border border-emerald-400 bg-emerald-50 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-extrabold text-emerald-950 sm:text-sm">
-                      Siap Disimpan: {renderPreviewCount(computedPayload)}
-                    </div>
-                  </div>
-
-                  {computedPayload.inventaris.length > 0 && (
-                    <div className="overflow-x-auto rounded-lg bg-white p-2">
-                      <table className="w-full text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-slate-200 text-slate-600">
-                            <th className="py-1 pr-2">Ruangan</th>
-                            <th className="py-1 pr-2">Nama Barang</th>
-                            <th className="py-1 pr-2 text-right">Stock</th>
-                            <th className="py-1 pr-2 text-right">Baik</th>
-                            <th className="py-1 text-right">Sdg/Brk</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {computedPayload.inventaris.slice(0, 5).map((it, idx) => (
-                            <tr
-                              key={idx}
-                              className="border-b border-slate-100 last:border-0"
-                            >
-                              <td className="py-1 pr-2 font-semibold text-slate-700">
-                                {it.kelompok || 'Umum'}
-                              </td>
-                              <td className="py-1 pr-2 font-bold text-slate-900">
-                                {it.namaBarang}
-                              </td>
-                              <td className="font-num py-1 pr-2 text-right">
-                                {it.stock}
-                              </td>
-                              <td className="font-num py-1 pr-2 text-right">
-                                {it.baik}
-                              </td>
-                              <td className="font-num py-1 text-right">
-                                {it.kurang}/{it.buruk}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={savingImport}
-                      onClick={handleConfirmImport}
-                      className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>
-                        {savingImport
-                          ? 'MENYIMPAN...'
-                          : 'SIMPAN & SINKRONKAN DATA'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingImport}
-                      onClick={() => {
-                        setMappedSheets([]);
-                        setDirectBackupPayload(null);
-                      }}
-                      className="min-h-[46px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* INPUT CEPAT BARANG KE RUANGAN & INVENTARIS TOTAL */}
-          <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-            <div className="flex items-center gap-2">
-              <BedDouble className="h-5 w-5 text-[#478A16]" />
-              <h2 className="text-sm font-extrabold text-slate-900 sm:text-lg">
-                Input Barang per Ruangan (Template Spreadsheet)
-              </h2>
-            </div>
-
-            <form onSubmit={handleSaveQuickRoomItems} className="space-y-3">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700">
-                    Pilih Kamar / Ruangan
-                  </label>
-                  <select
-                    value={quickRoomName}
-                    onChange={(e) => setQuickRoomName(e.target.value)}
-                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 sm:text-sm"
-                  >
-                    {state.rooms.map((rm) => (
-                      <option key={rm} value={rm}>
-                        {rm}
-                      </option>
-                    ))}
-                    <option value="__new__">+ Tambah Ruangan Baru...</option>
-                  </select>
-                </div>
-
-                {quickRoomName === '__new__' && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700">
-                      Nama Ruangan Baru *
-                    </label>
-                    <input
-                      type="text"
-                      value={quickCustomRoom}
-                      onChange={(e) => setQuickCustomRoom(e.target.value)}
-                      placeholder="Contoh: Kamar 4, Dapur"
-                      className="mt-1 min-h-[42px] w-full rounded-xl border-2 border-amber-400 bg-amber-50/40 px-3 text-xs font-bold text-slate-900 sm:text-sm"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-300">
-                <table className="w-full min-w-[680px] border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-[#478A16] text-center font-bold text-white">
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Tgl Cek
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Nama Barang *
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Stock
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        In
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Out
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Baik
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Kurang
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Buruk
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Total
-                      </th>
-                      <th className="sticky top-0 z-20 border border-[#2B5B0C] bg-[#478A16] px-2 py-2 shadow-[inset_0_-2px_0_#2B5B0C]">
-                        Hapus
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {quickRows.map((row) => {
-                      const total =
-                        Number(row.baik || 0) +
-                        Number(row.kurang || 0) +
-                        Number(row.buruk || 0);
-                      return (
-                        <tr key={row.id} className="bg-white">
-                          <td className="border border-slate-200 p-1">
-                            <input
-                              type="date"
-                              value={row.inspectionDate}
-                              onChange={(e) =>
-                                setQuickRows((prev) =>
-                                  prev.map((x) =>
-                                    x.id === row.id
-                                      ? { ...x, inspectionDate: e.target.value }
-                                      : x
-                                  )
-                                )
-                              }
-                              className="min-h-[36px] w-full rounded border border-slate-300 px-1.5 text-[11px]"
-                            />
-                          </td>
-                          <td className="border border-slate-200 bg-[#AED6F1]/40 p-1">
-                            <input
-                              type="text"
-                              value={row.namaBarang}
-                              onChange={(e) =>
-                                setQuickRows((prev) =>
-                                  prev.map((x) =>
-                                    x.id === row.id
-                                      ? { ...x, namaBarang: e.target.value }
-                                      : x
-                                  )
-                                )
-                              }
-                              placeholder="Nama barang..."
-                              className="min-h-[36px] w-full rounded border border-slate-300 bg-white px-2 text-xs font-bold"
-                            />
-                          </td>
-                          <td className="border border-slate-200 bg-[#FAD7A0]/50 p-1">
-                            <input
-                              type="number"
-                              min={0}
-                              value={row.stock}
-                              onChange={(e) =>
-                                setQuickRows((prev) =>
-                                  prev.map((x) =>
-                                    x.id === row.id
-                                      ? {
-                                          ...x,
-                                          stock: Math.max(0, Number(e.target.value)),
-                                        }
-                                      : x
-                                  )
-                                )
-                              }
-                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 bg-white px-1 text-center font-bold"
-                            />
-                          </td>
-                          <td className="border border-slate-200 p-1">
-                            <input
-                              type="number"
-                              min={0}
-                              value={row.qtyIn}
-                              onChange={(e) =>
-                                setQuickRows((prev) =>
-                                  prev.map((x) =>
-                                    x.id === row.id
-                                      ? {
-                                          ...x,
-                                          qtyIn: Math.max(0, Number(e.target.value)),
-                                        }
-                                      : x
-                                  )
-                                )
-                              }
-                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 px-1 text-center font-bold"
-                            />
-                          </td>
-                          <td className="border border-slate-200 p-1">
-                            <input
-                              type="number"
-                              min={0}
-                              value={row.qtyOut}
-                              onChange={(e) =>
-                                setQuickRows((prev) =>
-                                  prev.map((x) =>
-                                    x.id === row.id
-                                      ? {
-                                          ...x,
-                                          qtyOut: Math.max(0, Number(e.target.value)),
-                                        }
-                                      : x
-                                  )
-                                )
-                              }
-                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 px-1 text-center font-bold"
-                            />
-                          </td>
-                          <td className="border border-slate-200 bg-[#58D68D]/40 p-1">
-                            <input
-                              type="number"
-                              min={0}
-                              value={row.baik}
-                              onChange={(e) =>
-                                setQuickRows((prev) =>
-                                  prev.map((x) =>
-                                    x.id === row.id
-                                      ? {
-                                          ...x,
-                                          baik: Math.max(0, Number(e.target.value)),
-                                        }
-                                      : x
-                                  )
-                                )
-                              }
-                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 bg-white px-1 text-center font-bold"
-                            />
-                          </td>
-                          <td className="border border-slate-200 bg-[#F4D03F]/40 p-1">
-                            <input
-                              type="number"
-                              min={0}
-                              value={row.kurang}
-                              onChange={(e) =>
-                                setQuickRows((prev) =>
-                                  prev.map((x) =>
-                                    x.id === row.id
-                                      ? {
-                                          ...x,
-                                          kurang: Math.max(0, Number(e.target.value)),
-                                        }
-                                      : x
-                                  )
-                                )
-                              }
-                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 bg-white px-1 text-center font-bold"
-                            />
-                          </td>
-                          <td className="border border-slate-200 bg-[#EC7063]/35 p-1">
-                            <input
-                              type="number"
-                              min={0}
-                              value={row.buruk}
-                              onChange={(e) =>
-                                setQuickRows((prev) =>
-                                  prev.map((x) =>
-                                    x.id === row.id
-                                      ? {
-                                          ...x,
-                                          buruk: Math.max(0, Number(e.target.value)),
-                                        }
-                                      : x
-                                  )
-                                )
-                              }
-                              className="font-num min-h-[36px] w-12 rounded border border-slate-300 bg-white px-1 text-center font-bold"
-                            />
-                          </td>
-                          <td className="font-num border border-slate-200 bg-[#1E8449] px-2 py-1 text-center font-extrabold text-white">
-                            {total}
-                          </td>
-                          <td className="border border-slate-200 p-1 text-center">
-                            <button
-                              type="button"
-                              disabled={quickRows.length <= 1}
-                              onClick={() =>
-                                setQuickRows((prev) =>
-                                  prev.filter((x) => x.id !== row.id)
-                                )
-                              }
-                              className="inline-flex h-8 w-8 items-center justify-center rounded bg-rose-100 text-rose-700 hover:bg-rose-200 disabled:opacity-40"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={quickAlsoInventaris}
-                  onChange={(e) => setQuickAlsoInventaris(e.target.checked)}
-                  className="h-4 w-4 accent-emerald-600"
-                />
-                <span>
-                  Sekaligus masukkan ke Inventaris Total (Menu 1) &amp; Google Spreadsheet
-                </span>
-              </label>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <button
-                  type="button"
-                  onClick={handleAddQuickRow}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-4 py-2 text-xs font-extrabold text-blue-900 hover:bg-blue-100"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>+ Baris Barang</span>
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={savingQuickRoom}
-                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
-                >
-                  <FileSpreadsheet className="h-4 w-4" />
-                  <span>
-                    {savingQuickRoom
-                      ? 'MENYIMPAN...'
-                      : `SIMPAN KE "${effectiveQuickRoom || 'RUANGAN'}"`}
-                  </span>
-                </button>
-              </div>
-            </form>
-          </section>
+          <div>
+            <label className="block text-xs font-extrabold text-slate-800 sm:text-sm">
+              Mode Upload Kamar Ini
+            </label>
+            <select
+              value={roomUploadMode}
+              onChange={(e) => setRoomUploadMode(e.target.value as 'tambah' | 'ganti')}
+              className="mt-1.5 min-h-[46px] w-full rounded-2xl border border-slate-300 bg-[#F7F9F4] px-3.5 text-sm font-bold text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
+            >
+              <option value="tambah">Mode Tambah (Gabung dengan data kamar)</option>
+              <option value="ganti">Mode Ganti Data Kamar (Timpa isi kamar ini)</option>
+            </select>
+          </div>
         </div>
-      )}
 
-      {/* TAB 2: DATA KELUAR (EKSPOR + CATAT BARANG KELUAR) */}
-      {effectiveTab === 'keluar' && (
-        <div className="space-y-4">
-          <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-            <div className="flex items-center gap-2">
-              <Download className="h-5 w-5 text-emerald-700" />
-              <h2 className="text-base font-extrabold text-slate-900 sm:text-lg">
-                Unduh Data Keluar (CSV &amp; JSON)
-              </h2>
-            </div>
-
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                <tbody>
-                  {[
-                    {
-                      title: 'Inventaris Total (.csv)',
-                      count: `${state.inventaris.length} barang`,
-                      action: () => {
-                        exportInventarisCsv(state.inventaris);
-                        onShowFeedback(
-                          'success',
-                          'DATA INVENTARIS DIUNDUH',
-                          `${state.inventaris.length} barang diekspor ke CSV.`
-                        );
-                      },
-                    },
-                    {
-                      title: 'Cek Kamar / Room GI (.csv)',
-                      count: `${state.roomChecks.length} laporan`,
-                      action: () => {
-                        exportRoomChecksCsv(state.roomChecks);
-                        onShowFeedback(
-                          'success',
-                          'DATA CEK KAMAR DIUNDUH',
-                          `${state.roomChecks.length} laporan kamar diekspor ke CSV.`
-                        );
-                      },
-                    },
-                    {
-                      title: 'List Pengajuan (.csv)',
-                      count: `${state.pengajuan.length} pengajuan`,
-                      action: () => {
-                        exportPengajuanCsv(state.pengajuan);
-                        onShowFeedback(
-                          'success',
-                          'DATA PENGAJUAN DIUNDUH',
-                          `${state.pengajuan.length} pengajuan diekspor ke CSV.`
-                        );
-                      },
-                    },
-                    {
-                      title: 'Stok Opname (.csv)',
-                      count: `${state.opnameEntries.length} catatan`,
-                      action: () => {
-                        exportOpnameCsv(state.opnameEntries);
-                        onShowFeedback(
-                          'success',
-                          'DATA STOK OPNAME DIUNDUH',
-                          `${state.opnameEntries.length} catatan opname diekspor ke CSV.`
-                        );
-                      },
-                    },
-                  ].map((row, idx) => (
-                    <tr
-                      key={row.title}
-                      className={idx > 0 ? 'border-t border-slate-200' : ''}
+        {/* Preview Tabel Barang Kamar Terpilih */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F7F9F4] px-4 py-2.5">
+            <span className="text-xs font-extrabold text-[#2B5B0C] sm:text-sm">
+              Preview Barang di {selectedRoom || '-'} ({selectedRoomItems.length} jenis barang)
+            </span>
+            <span className="text-[11px] font-bold text-slate-500">
+              Siap dikirim ke Google Spreadsheet
+            </span>
+          </div>
+          <div className="max-h-64 overflow-auto">
+            <table className="w-full min-w-[460px] border-collapse text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="bg-[#478A16] text-white">
+                  <th className="sticky top-0 bg-[#478A16] px-4 py-2.5 font-extrabold">
+                    Nama Barang
+                  </th>
+                  <th className="sticky top-0 bg-[#478A16] px-4 py-2.5 text-right font-extrabold">
+                    Baik
+                  </th>
+                  <th className="sticky top-0 bg-[#478A16] px-4 py-2.5 text-right font-extrabold">
+                    Kurang Baik
+                  </th>
+                  <th className="sticky top-0 bg-[#478A16] px-4 py-2.5 text-right font-extrabold">
+                    Perlu Diganti
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {selectedRoomItems.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="px-4 py-6 text-center text-xs font-semibold text-slate-500"
                     >
-                      <td className="px-3 py-2.5 font-extrabold text-slate-900">
-                        {row.title}
+                      Belum ada data barang di kamar &ldquo;{selectedRoom || '-'}&rdquo;. Silakan upload file Excel/CSV atau isi melalui Data Kamar.
+                    </td>
+                  </tr>
+                ) : (
+                  selectedRoomItems.map((it) => (
+                    <tr key={it.id} className="bg-white hover:bg-[#F7F9F4]">
+                      <td className="px-4 py-2.5 font-bold text-slate-900">
+                        {it.namaBarang}
                       </td>
-                      <td className="font-num px-3 py-2.5 text-slate-600">
-                        {row.count}
+                      <td className="font-num px-4 py-2.5 text-right font-extrabold text-[#478A16]">
+                        {it.baik}
                       </td>
-                      <td className="px-3 py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={row.action}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#478A16] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#2B5B0C]"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          <span>Unduh</span>
-                        </button>
+                      <td className="font-num px-4 py-2.5 text-right font-extrabold text-amber-700">
+                        {it.kurang}
                       </td>
+                      <td className="font-num px-4 py-2.5 text-right font-extrabold text-red-700">
+                        {it.buruk}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {roomError && (
+          <div className="flex items-start gap-2 rounded-2xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-red-800 sm:text-sm">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <span>{roomError}</span>
+          </div>
+        )}
+
+        {/* Tombol Utama Bagian A */}
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <button
+            type="button"
+            disabled={pullingRoom || !selectedRoom}
+            onClick={handlePushRoom}
+            className="inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#478A16] px-5 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#2B5B0C] disabled:opacity-60"
+          >
+            <CloudUpload className="h-5 w-5" />
+            <span>
+              {pullingRoom ? 'MENGIRIM...' : 'TARIK DATA KAMAR INI'}
+            </span>
+          </button>
+
+          <input
+            ref={roomFileRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={handleRoomFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={!selectedRoom}
+            onClick={() => roomFileRef.current?.click()}
+            className="inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-[#478A16] bg-[#EEF7E2] px-5 py-3 text-sm font-extrabold text-[#2B5B0C] hover:bg-[#D9EEBE] disabled:opacity-60"
+          >
+            <Upload className="h-5 w-5" />
+            <span>UPLOAD DATA KAMAR INI</span>
+          </button>
+        </div>
+
+        {/* Preview & Konfirmasi Upload Per Kamar */}
+        {pendingRoomRows && (
+          <div className="space-y-3 rounded-2xl border-2 border-[#478A16] bg-[#F7F9F4] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-[#2B5B0C]">
+                <CheckCircle2 className="h-5 w-5 text-[#478A16]" />
+                <span>
+                  File &ldquo;{pendingRoomFileName}&rdquo; — {pendingRoomRows.length} barang siap diupload ke {selectedRoom} ({roomUploadMode === 'ganti' ? 'Mode Ganti Data Kamar' : 'Mode Tambah'})
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingRoom}
+                  onClick={() => {
+                    setPendingRoomRows(null);
+                    setPendingRoomFileName('');
+                  }}
+                  className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-extrabold text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={uploadingRoom}
+                  onClick={handleConfirmRoomUpload}
+                  className="min-h-[40px] rounded-xl bg-[#478A16] px-4 text-xs font-extrabold text-white hover:bg-[#2B5B0C] disabled:opacity-60"
+                >
+                  {uploadingRoom ? 'Menyimpan...' : 'Ya, Simpan Data Kamar'}
+                </button>
+              </div>
+            </div>
+            <div className="max-h-48 overflow-auto rounded-xl border border-slate-200 bg-white">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-100 font-extrabold text-slate-700">
+                  <tr>
+                    <th className="px-3 py-2">Nama Barang</th>
+                    <th className="px-3 py-2 text-right">Baik</th>
+                    <th className="px-3 py-2 text-right">Kurang Baik</th>
+                    <th className="px-3 py-2 text-right">Perlu Diganti</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pendingRoomRows.slice(0, 50).map((r, i) => (
+                    <tr key={`${r.namaBarang}-${i}`}>
+                      <td className="px-3 py-1.5 font-bold text-slate-900">{r.namaBarang}</td>
+                      <td className="font-num px-3 py-1.5 text-right text-[#478A16]">{r.baik}</td>
+                      <td className="font-num px-3 py-1.5 text-right text-amber-700">{r.kurang}</td>
+                      <td className="font-num px-3 py-1.5 text-right text-red-700">{r.buruk}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+      </section>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  exportFullBackupJson(state);
-                  onShowFeedback(
-                    'success',
-                    'BACKUP JSON DIUNDUH',
-                    'Seluruh data aplikasi tersimpan dalam 1 file JSON.'
-                  );
-                }}
-                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-slate-800 sm:text-sm"
-              >
-                <Download className="h-4 w-4" />
-                <span>Backup (.json)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleCopySummary}
-                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 sm:text-sm"
-              >
-                <Copy className="h-4 w-4" />
-                <span>Salin Ringkasan WA</span>
-              </button>
+      {/* ==================== BAGIAN B: TEMPLATE UNTUK SELURUH KAMAR ==================== */}
+      <section className="space-y-4 rounded-3xl border-2 border-[#8A22A7]/30 bg-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#F5EDFD] text-[#8A22A7]">
+              <Layers className="h-6 w-6" />
             </div>
-          </section>
-
-          <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-3xl sm:p-5">
-            <div className="flex items-center gap-2">
-              <PackageMinus className="h-5 w-5 text-rose-600" />
-              <h2 className="text-base font-extrabold text-slate-900 sm:text-lg">
-                Catat Barang Keluar (Out)
+            <div>
+              <h2 className="text-base font-extrabold text-[#681882] sm:text-xl">
+                Bagian B: Template untuk SELURUH KAMAR
               </h2>
+              <p className="text-xs text-slate-600 sm:text-sm">
+                Export semua kamar dalam 1 file Excel siap edit/salin, lalu upload kembali dengan pilihan Mode Tambah atau Mode Ganti Data Kamar.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {/* Download Template Seluruh Kamar */}
+          <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#8A22A7]/20 bg-[#F5EDFD]/40 p-4">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-extrabold text-[#681882]">
+                <FileSpreadsheet className="h-4 w-4" />
+                <span>1. Download Template Semua Kamar</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-600">
+                Berisi seluruh {state.rooms.length} ruangan dalam 1 sheet Excel dengan format kolom: <strong>Ruangan | Nama Barang | Baik | Kurang Baik | Perlu Diganti | Total</strong>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => downloadAllRoomsTemplateXlsx(state.rooms, state.inventaris)}
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#8A22A7] px-5 py-3 text-xs font-extrabold text-white shadow-sm hover:bg-[#681882] sm:text-sm"
+            >
+              <Download className="h-4 w-4" />
+              <span>DOWNLOAD TEMPLATE SELURUH KAMAR</span>
+            </button>
+          </div>
+
+          {/* Upload Template Seluruh Kamar */}
+          <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#8A22A7]/20 bg-[#F7F9F4] p-4">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-[#681882]">
+                <FileUp className="h-4 w-4" />
+                <span>2. Upload Template Seluruh Kamar</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAllUploadMode('tambah')}
+                  className={`min-h-[40px] rounded-xl border-2 px-3 text-xs font-extrabold transition-colors ${
+                    allUploadMode === 'tambah'
+                      ? 'border-[#8A22A7] bg-[#8A22A7] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Mode Tambah
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllUploadMode('ganti')}
+                  className={`min-h-[40px] rounded-xl border-2 px-3 text-xs font-extrabold transition-colors ${
+                    allUploadMode === 'ganti'
+                      ? 'border-amber-600 bg-amber-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Mode Ganti Data Kamar
+                </button>
+              </div>
+              <p className="text-[11px] font-medium text-slate-600">
+                {allUploadMode === 'tambah'
+                  ? 'Mode Tambah: menggabungkan / memperbarui barang ke tiap kamar tanpa menghapus barang lain.'
+                  : 'Mode Ganti Data Kamar: mengganti seluruh isi barang pada kamar-kamar yang tercantum di file.'}
+              </p>
             </div>
 
-            {state.inventaris.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-center text-sm font-bold text-slate-700">
-                Belum ada data, silakan tambah dulu ya
-              </div>
-            ) : (
-              <form onSubmit={handleSubmitBarangKeluar} className="space-y-3">
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800">
-                      Pilih Barang
-                    </label>
-                    <select
-                      value={selectedBarang?.id || ''}
-                      onChange={(e) => setSelectedItemId(e.target.value)}
-                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 sm:text-sm"
-                    >
-                      {state.inventaris.map((it) => (
-                        <option key={it.id} value={it.id}>
-                          {it.namaBarang} (Stock: {it.stock})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+            <input
+              ref={allFileRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleAllFileChange}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => allFileRef.current?.click()}
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-[#8A22A7] bg-white px-5 py-3 text-xs font-extrabold text-[#681882] hover:bg-[#F5EDFD] sm:text-sm"
+            >
+              <Upload className="h-4 w-4" />
+              <span>UPLOAD TEMPLATE SELURUH KAMAR</span>
+            </button>
+          </div>
+        </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800">
-                      Jumlah Keluar (Out)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={keluarQty}
-                      onChange={(e) =>
-                        setKeluarQty(Math.max(1, Number(e.target.value)))
-                      }
-                      className="font-num mt-1 min-h-[42px] w-full rounded-xl border border-rose-300 bg-rose-50/40 px-3 text-sm font-extrabold text-slate-900"
-                    />
-                  </div>
+        {allError && (
+          <div className="flex items-start gap-2 rounded-2xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-red-800 sm:text-sm">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <span>{allError}</span>
+          </div>
+        )}
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800">
-                      Tanggal Keluar
-                    </label>
-                    <input
-                      type="date"
-                      value={keluarTanggal}
-                      onChange={(e) => setKeluarTanggal(e.target.value)}
-                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 sm:text-sm"
-                    />
-                  </div>
+        {/* Preview & Konfirmasi Upload Seluruh Kamar */}
+        {pendingAllRows && (
+          <div className="space-y-3 rounded-2xl border-2 border-[#8A22A7] bg-[#F5EDFD]/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-[#681882]">
+                  <CheckCircle2 className="h-5 w-5 text-[#8A22A7]" />
+                  <span>
+                    File &ldquo;{pendingAllFileName}&rdquo; — {pendingAllRows.length} baris dari {pendingAllSummary.roomCount} kamar ({allUploadMode === 'ganti' ? 'Mode Ganti Data Kamar' : 'Mode Tambah'})
+                  </span>
                 </div>
-
-                {selectedBarang && (
-                  <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700">
-                    Sisa Stock setelah keluar:{' '}
-                    <span className="font-num text-sm font-extrabold text-slate-950">
-                      {Math.max(
-                        0,
-                        Number(selectedBarang.stock || 0) - Number(keluarQty || 0)
-                      )}
-                    </span>{' '}
-                    · Total Out:{' '}
-                    <span className="font-num text-sm font-extrabold text-rose-700">
-                      {Number(selectedBarang.qtyOut || 0) + Number(keluarQty || 0)}
-                    </span>
+                {pendingAllSummary.newRooms.length > 0 && (
+                  <div className="text-xs font-bold text-[#2B5B0C]">
+                    Kamar baru yang akan ditambahkan otomatis: {pendingAllSummary.newRooms.join(', ')} (dapat dihapus lewat tombol Hapus Kamar di Cek Kamar / Data Kamar).
                   </div>
                 )}
-
+              </div>
+              <div className="flex gap-2">
                 <button
-                  type="submit"
-                  disabled={savingKeluar}
-                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-rose-700 disabled:opacity-60"
+                  type="button"
+                  disabled={uploadingAll}
+                  onClick={() => {
+                    setPendingAllRows(null);
+                    setPendingAllFileName('');
+                  }}
+                  className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-extrabold text-slate-700"
                 >
-                  <PackageMinus className="h-4 w-4" />
-                  <span>
-                    {savingKeluar
-                      ? 'MENYIMPAN...'
-                      : isAdmin
-                      ? 'SIMPAN DATA BARANG KELUAR'
-                      : 'MASUK ADMIN & SIMPAN BARANG KELUAR'}
-                  </span>
+                  Batal
                 </button>
-              </form>
-            )}
-          </section>
-        </div>
-      )}
+                <button
+                  type="button"
+                  disabled={uploadingAll}
+                  onClick={handleConfirmAllUpload}
+                  className="min-h-[40px] rounded-xl bg-[#8A22A7] px-4 text-xs font-extrabold text-white hover:bg-[#681882] disabled:opacity-60"
+                >
+                  {uploadingAll ? 'Menyimpan...' : 'Ya, Simpan Seluruh Kamar'}
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-56 overflow-auto rounded-xl border border-slate-200 bg-white">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#681882] font-extrabold text-white">
+                  <tr>
+                    <th className="px-3 py-2">Ruangan</th>
+                    <th className="px-3 py-2">Nama Barang</th>
+                    <th className="px-3 py-2 text-right">Baik</th>
+                    <th className="px-3 py-2 text-right">Kurang Baik</th>
+                    <th className="px-3 py-2 text-right">Perlu Diganti</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pendingAllRows.slice(0, 60).map((r, i) => (
+                    <tr key={`${r.ruangan}-${r.namaBarang}-${i}`}>
+                      <td className="px-3 py-1.5 font-extrabold text-[#2B5B0C]">{r.ruangan}</td>
+                      <td className="px-3 py-1.5 font-bold text-slate-900">{r.namaBarang}</td>
+                      <td className="font-num px-3 py-1.5 text-right text-[#478A16]">{r.baik}</td>
+                      <td className="font-num px-3 py-1.5 text-right text-amber-700">{r.kurang}</td>
+                      <td className="font-num px-3 py-1.5 text-right text-red-700">{r.buruk}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 };
