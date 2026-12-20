@@ -316,14 +316,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               htmlFor="setting-spreadsheet-id"
               className="block text-xs font-extrabold text-slate-800 sm:text-sm"
             >
-              B. ID Spreadsheet
+              B. ID Spreadsheet (opsional untuk Spreadsheet baru)
             </label>
             <input
               id="setting-spreadsheet-id"
               type="text"
               value={spreadsheetId}
               onChange={(e) => setSpreadsheetId(e.target.value)}
-              placeholder="Masukkan ID Google Spreadsheet..."
+              placeholder="Otomatis terhubung ke Spreadsheet tempat Code.gs dipasang..."
               className="mt-1.5 min-h-[48px] w-full rounded-2xl border-2 border-slate-200 bg-[#F7F9F4] px-4 font-num text-sm text-slate-900 focus:border-[#478A16] focus:bg-white focus:outline-none"
             />
           </div>
@@ -376,17 +376,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Kode Google Apps Script (Code.gs) Terbaru
               </h2>
               <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
-                Sudah dilengkapi <strong>kop berwarna Yayasan NAI</strong> di tiap sheet, tab <strong>Dashboard Neraca</strong> (tabel, rumus persentase &amp; grafik otomatis), baris total <strong>Inventaris Global</strong>, serta riwayat <strong>Cek Kamar terbaru di paling atas</strong> (tidak menimpa data hari kemarin).
+                Siap dipasang di <strong>Spreadsheet BARU</strong> (otomatis terikat ke Spreadsheet tempat kode ditempel). Setiap input <strong>Data Per Kamar</strong> otomatis masuk ke <strong>Inventaris Total / Global</strong>, serta mengisi data pertama di <strong>Cek Kamar (Data Awal)</strong> dan <strong>Hasil Pengecekan Room GI</strong> yang tetap bisa ditambah, dikurangi, atau diedit sesuai kebutuhan.
               </p>
             </div>
           </div>
         </div>
 
         <ol className="mt-4 list-decimal space-y-1 rounded-2xl border border-[#D9EEBE] bg-[#F7F9F4] py-3 pl-8 pr-4 text-xs font-semibold text-slate-700 sm:text-sm">
-          <li>Buka Google Spreadsheet Anda, lalu klik menu <strong>Ekstensi → Apps Script</strong>.</li>
-          <li>Hapus kode lama, lalu tempel <strong>Kode GS terbaru</strong> di bawah ini dan klik <strong>Simpan</strong>.</li>
-          <li>Pilih fungsi <strong>setupSpreadsheet</strong> lalu klik <strong>Jalankan (Run)</strong> sekali agar seluruh kop, tabel, neraca, warna tab, dan grafik terbentuk otomatis.</li>
-          <li>Klik <strong>Terapkan → Kelola deployment → Edit → Versi baru → Terapkan</strong> (akses: Siapa saja).</li>
+          <li>Buat atau buka <strong>Google Spreadsheet baru</strong>, lalu klik menu <strong>Ekstensi → Apps Script</strong>.</li>
+          <li>Hapus kode lama, tempel <strong>Kode GS terbaru</strong> di bawah ini dan klik <strong>Simpan</strong>.</li>
+          <li>Pilih fungsi <strong>setupSpreadsheet</strong> lalu klik <strong>Jalankan (Run)</strong> sekali agar tepat 8 sheet utama, rumus otomatis, neraca, warna tab, dan grafik terbentuk otomatis.</li>
+          <li>Klik <strong>Terapkan → Deployment baru → Aplikasi web</strong> (Jalankan sebagai: Saya, Akses: Siapa saja), lalu tempel URL <strong>/exec</strong> barunya di kolom A di atas.</li>
         </ol>
 
         <div className="mt-4 flex flex-wrap items-center gap-2.5">
@@ -439,7 +439,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
 
         <p className="mt-2.5 text-[11px] font-semibold text-slate-500">
-          Otomatis memakai ID Spreadsheet: <span className="font-num font-bold text-slate-700">{(spreadsheetId || state.spreadsheetId || DEFAULT_SPREADSHEET_ID).trim()}</span>
+          Otomatis terikat ke Spreadsheet baru tempat kode ditempel (cadangan ID: <span className="font-num font-bold text-slate-700">{(spreadsheetId || state.spreadsheetId || DEFAULT_SPREADSHEET_ID).trim()}</span>).
         </p>
 
         {showGsCode && (

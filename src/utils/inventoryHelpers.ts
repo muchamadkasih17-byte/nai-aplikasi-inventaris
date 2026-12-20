@@ -253,6 +253,133 @@ export function computeGlobalInventory(
   );
 }
 
+export function isBaselineInventarisAwalCheck(
+  chk?: RoomGICheck | null
+): boolean {
+  if (!chk) return false;
+  const id = String(chk.id || '').trim().toLowerCase();
+  const pj = String(chk.petugas || '').trim().toLowerCase();
+  const cat = String(chk.keteranganKamar || '').trim().toLowerCase();
+  return (
+    id.startsWith('baseline_') ||
+    pj === 'inventaris awal' ||
+    pj === 'data awal (master)' ||
+    pj === 'data awal' ||
+    cat.startsWith('cek kamar pertama') ||
+    cat.startsWith('inventaris awal') ||
+    cat.startsWith('data awal')
+  );
+}
+
+/**
+ * Menyelaraskan Cek Kamar Pertama ("Inventaris Awal") dari Data Per Kamar.
+ * - Setiap kamar yang memiliki barang di Data Per Kamar otomatis punya 1 entri Cek Kamar Pertama.
+ * - TIDAK menimpa riwayat cek harian asli dari Staff.
+ * - BUKAN data permanen: otomatis berubah jika Admin menambah, mengurangi, mengedit, atau menghapus barang.
+ */
+export function syncBaselineRoomChecks(
+  inventaris: InventarisItem[],
+  existingChecks: RoomGICheck[]
+): RoomGICheck[] {
+  const byRoom = new Map<string, { roomName: string; date: string; items: InventarisItem[] }>();
+  inventaris.forEach((it) => {
+    const roomName = String(it.kelompok || '').trim();
+    const namaBarang = String(it.namaBarang || '').trim();
+    if (!roomName || !namaBarang) return;
+    const key = normalizeTextKey(roomName);
+    const entry = byRoom.get(key) || {
+      roomName,
+      date: (it.inspectionDate || todayISO()).slice(0, 10),
+      items: [],
+    };
+    const itemDate = (it.inspectionDate || '').slice(0, 10);
+    if (itemDate && (!entry.date || itemDate < entry.date)) {
+      entry.date = itemDate;
+    }
+    entry.items.push(it);
+    byRoom.set(key, entry);
+  });
+
+  const realChecksByRoom = new Set<string>();
+  const keptNonBaseline: RoomGICheck[] = [];
+  const oldBaselineByRoom = new Map<string, RoomGICheck>();
+
+  existingChecks.forEach((chk) => {
+    const rKey = normalizeTextKey(chk.kamar);
+    if (isBaselineInventarisAwalCheck(chk)) {
+      if (rKey && !oldBaselineByRoom.has(rKey)) {
+        oldBaselineByRoom.set(rKey, chk);
+      }
+    } else {
+      keptNonBaseline.push(chk);
+      if (rKey) realChecksByRoom.add(rKey);
+    }
+  });
+
+  let changed = oldBaselineByRoom.size !== Array.from(byRoom.keys()).filter((k) => !realChecksByRoom.has(k)).length;
+  const baselineEntries: RoomGICheck[] = [];
+
+  byRoom.forEach((entry, rKey) => {
+    // Jika kamar sudah punya cek harian asli, biarkan riwayat asli apa adanya
+    if (realChecksByRoom.has(rKey)) return;
+
+    const sortedItems = [...entry.items].sort((a, b) =>
+      a.namaBarang.localeCompare(b.namaBarang, 'id')
+    );
+    const checkItems = sortedItems.map((it) => {
+      const baik = Math.max(0, Number(it.baik || 0));
+      const kurang = Math.max(0, Number(it.kurang || 0));
+      const buruk = Math.max(0, Number(it.buruk || 0));
+      const total = baik + kurang + buruk;
+      return {
+        barang: it.namaBarang,
+        jumlahMentah: total,
+        jumlahPasti: total,
+        baik,
+        kurang,
+        buruk,
+        totalHasil: total,
+        selisih: 0,
+        keterangan: 'Sama' as const,
+      };
+    });
+
+    const prev = oldBaselineByRoom.get(rKey);
+    const nextSig = checkItems
+      .map((i) => `${normalizeTextKey(i.barang)}:${i.baik}:${i.kurang}:${i.buruk}`)
+      .join('|');
+    const prevSig = prev
+      ? (prev.items || [])
+          .map((i) => `${normalizeTextKey(i.barang)}:${i.baik}:${i.kurang}:${i.buruk}`)
+          .join('|')
+      : '';
+
+    if (!prev || prev.petugas !== 'Inventaris Awal' || nextSig !== prevSig) {
+      changed = true;
+    }
+
+    baselineEntries.push({
+      id: prev?.id || `baseline_${rKey}`,
+      periode: prev?.periode || entry.date || todayISO(),
+      tanggal: prev?.tanggal || entry.date || todayISO(),
+      jamCek: prev?.jamCek || '00:00',
+      kamar: entry.roomName,
+      petugas: 'Inventaris Awal',
+      bersih: 'Ya',
+      rapi: 'Ya',
+      dilarang: 'Aman',
+      keteranganKamar: 'Cek Kamar Pertama - Inventaris Awal',
+      items: checkItems,
+      approvalStatus: 'approved',
+      locked: false,
+    });
+  });
+
+  if (!changed) return existingChecks;
+  // Data cek harian asli selalu di paling atas; Inventaris Awal berada di bawahnya
+  return [...keptNonBaseline, ...baselineEntries];
+}
+
 export function computeRoomCardsSummary(
   rooms: string[],
   inventaris: InventarisItem[],
@@ -270,6 +397,7 @@ export function computeRoomCardsSummary(
 
   const todayCheckByRoom = new Map<string, RoomGICheck>();
   roomChecks.forEach((chk) => {
+    if (isBaselineInventarisAwalCheck(chk)) return;
     if (getCheckDateStr(chk) !== targetDate) return;
     const key = normalizeTextKey(chk.kamar);
     const prev = todayCheckByRoom.get(key);

@@ -45,6 +45,7 @@ import {
   formatTimeNowWib,
   getCheckDateStr,
   getMasterRoomStock,
+  isBaselineInventarisAwalCheck,
   normalizeBersihLabel,
   normalizeDilarangLabel,
   normalizeRapiLabel,
@@ -296,6 +297,7 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
     return (
       roomChecks.find(
         (chk) =>
+          !isBaselineInventarisAwalCheck(chk) &&
           normalizeTextKey(chk.kamar) === rKey &&
           getCheckDateStr(chk) === targetDate &&
           (chk.locked || chk.approvalStatus === 'approved')
@@ -430,15 +432,18 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
     roomChecks.forEach((chk) => {
       const rKey = normalizeTextKey(chk.kamar);
       if (!rKey) return;
+      const isBase = isBaselineInventarisAwalCheck(chk);
       const chkStamp = `${getCheckDateStr(chk)} ${chk.jamCek || '00:00'}`;
       const prevLatest = latestCheckByRoom.get(rKey);
+      const prevIsBase = isBaselineInventarisAwalCheck(prevLatest);
       const prevStamp = prevLatest
         ? `${getCheckDateStr(prevLatest)} ${prevLatest.jamCek || '00:00'}`
         : '';
-      if (!prevLatest || chkStamp >= prevStamp) {
+      // Cek harian asli selalu diprioritaskan di atas Inventaris Awal
+      if (!prevLatest || (prevIsBase && !isBase) || (prevIsBase === isBase && chkStamp >= prevStamp)) {
         latestCheckByRoom.set(rKey, chk);
       }
-      if (getCheckDateStr(chk) === today) {
+      if (!isBase && getCheckDateStr(chk) === today) {
         const prevToday = todayCheckByRoom.get(rKey);
         if (!prevToday || (chk.jamCek || '') >= (prevToday.jamCek || '')) {
           todayCheckByRoom.set(rKey, chk);
@@ -554,7 +559,9 @@ export const RoomGIScreen: React.FC<RoomGIScreenProps> = ({
         latestChk?.approvalStatus ||
         (latestChk ? 'pending' : 'pending');
       const locked = Boolean(
-        latestChk?.locked || approvalStatus === 'approved'
+        latestChk &&
+          !isBaselineInventarisAwalCheck(latestChk) &&
+          (latestChk.locked || approvalStatus === 'approved')
       );
 
       return {

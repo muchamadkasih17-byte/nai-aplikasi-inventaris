@@ -99,7 +99,9 @@ import {
 import {
   AdminEditBalancePayload,
   computeEffectiveRoomItems,
+  isBaselineInventarisAwalCheck,
   normalizeTextKey,
+  syncBaselineRoomChecks,
 } from './utils/inventoryHelpers';
 
 const SCREEN_LABELS: Record<MenuScreen, string> = {
@@ -189,29 +191,41 @@ export default function App() {
     saveLocalState(state);
   }, [state]);
 
+  // Pastikan setiap data kamar yang masuk (termasuk data lama/hasil pull) selalu punya entri Cek Kamar Pertama (Inventaris Awal)
+  useEffect(() => {
+    setState((prev) => {
+      const nextChecks = syncBaselineRoomChecks(prev.inventaris, prev.roomChecks);
+      if (nextChecks === prev.roomChecks) return prev;
+      return { ...prev, roomChecks: nextChecks };
+    });
+  }, [state.inventaris]);
+
   useEffect(() => {
     savePengajuanDrafts(pengajuanDrafts);
   }, [pengajuanDrafts]);
 
   const applyRemoteData = useCallback((remoteData: Partial<AppDataState>) => {
-    setState((prev) => ({
-      ...prev,
-      inventaris:
+    setState((prev) => {
+      const nextInventaris =
         remoteData.inventaris !== undefined
           ? remoteData.inventaris
-          : prev.inventaris,
-      customColumns:
-        remoteData.customColumns !== undefined
-          ? remoteData.customColumns
-          : prev.customColumns,
-      rooms:
-        remoteData.rooms !== undefined && remoteData.rooms.length > 0
-          ? remoteData.rooms
-          : prev.rooms,
-      roomChecks:
+          : prev.inventaris;
+      const baseChecks =
         remoteData.roomChecks !== undefined
           ? remoteData.roomChecks
-          : prev.roomChecks,
+          : prev.roomChecks;
+      return {
+        ...prev,
+        inventaris: nextInventaris,
+        customColumns:
+          remoteData.customColumns !== undefined
+            ? remoteData.customColumns
+            : prev.customColumns,
+        rooms:
+          remoteData.rooms !== undefined && remoteData.rooms.length > 0
+            ? remoteData.rooms
+            : prev.rooms,
+        roomChecks: syncBaselineRoomChecks(nextInventaris, baseChecks),
       hasilCekData:
         remoteData.hasilCekData !== undefined
           ? remoteData.hasilCekData
@@ -252,7 +266,8 @@ export default function App() {
           ? remoteData.opnameEntries
           : prev.opnameEntries,
       lastSyncedAt: new Date().toISOString(),
-    }));
+      };
+    });
   }, []);
 
   // Muat data terbaru dari Google Apps Script saat dibuka & kembali ke tab
@@ -754,6 +769,7 @@ export default function App() {
       return {
         ...prev,
         inventaris: nextList,
+        roomChecks: syncBaselineRoomChecks(nextList, prev.roomChecks),
         rooms: prev.rooms.some(
           (r) => normalizeTextKey(r) === normalizeTextKey(roomClean)
         )
@@ -775,7 +791,7 @@ export default function App() {
         res.synced
           ? 'Data Berhasil Disimpan ke Spreadsheet'
           : 'Data Barang Tersimpan di Aplikasi',
-        `"${itemClean}" di ${roomClean} (Total ${total} unit) tersimpan dan Data Global otomatis diperbarui.`
+        `"${itemClean}" di ${roomClean} (Total ${total} unit) tersimpan sebagai Inventaris Awal & Cek Kamar Pertama di Inventaris Total/Global, Cek Kamar & Hasil Pengecekan Room GI.`
       );
     }
 
@@ -806,17 +822,16 @@ export default function App() {
     const roomKey = normalizeTextKey(item.kelompok || '');
     const itemKey = normalizeTextKey(item.namaBarang);
 
-    setState((prev) => ({
-      ...prev,
-      inventaris: prev.inventaris.filter(
+    setState((prev) => {
+      const nextInventaris = prev.inventaris.filter(
         (i) =>
           !(
             i.id === item.id ||
             (normalizeTextKey(i.kelompok || '') === roomKey &&
               normalizeTextKey(i.namaBarang) === itemKey)
           )
-      ),
-      roomChecks: prev.roomChecks.map((chk) =>
+      );
+      const nextChecks = prev.roomChecks.map((chk) =>
         normalizeTextKey(chk.kamar) === roomKey
           ? {
               ...chk,
@@ -825,8 +840,13 @@ export default function App() {
               ),
             }
           : chk
-      ),
-    }));
+      );
+      return {
+        ...prev,
+        inventaris: nextInventaris,
+        roomChecks: syncBaselineRoomChecks(nextInventaris, nextChecks),
+      };
+    });
 
     await postToAppsScript(state.appsScriptUrl, {
       action: 'deleteBarang',
@@ -864,14 +884,13 @@ export default function App() {
       roomItemMap.get(rk)!.add(ik);
     });
 
-    setState((prev) => ({
-      ...prev,
-      inventaris: prev.inventaris.filter((i) => {
+    setState((prev) => {
+      const nextInventaris = prev.inventaris.filter((i) => {
         if (idSet.has(i.id)) return false;
         const key = `${normalizeTextKey(i.kelompok || '')}__${normalizeTextKey(i.namaBarang)}`;
         return !keySet.has(key);
-      }),
-      roomChecks: prev.roomChecks.map((chk) => {
+      });
+      const nextChecks = prev.roomChecks.map((chk) => {
         const delSet = roomItemMap.get(normalizeTextKey(chk.kamar));
         if (!delSet) return chk;
         return {
@@ -880,8 +899,13 @@ export default function App() {
             (it) => !delSet.has(normalizeTextKey(it.barang))
           ),
         };
-      }),
-    }));
+      });
+      return {
+        ...prev,
+        inventaris: nextInventaris,
+        roomChecks: syncBaselineRoomChecks(nextInventaris, nextChecks),
+      };
+    });
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
       action: 'deleteBarangBatch',
@@ -1212,6 +1236,7 @@ export default function App() {
 
       createdOrUpdated = batch;
 
+      const nextInventaris = Array.from(map.values());
       return {
         ...prev,
         rooms: prev.rooms.some(
@@ -1219,7 +1244,8 @@ export default function App() {
         )
           ? prev.rooms
           : [...prev.rooms, cleanRoom],
-        inventaris: Array.from(map.values()),
+        inventaris: nextInventaris,
+        roomChecks: syncBaselineRoomChecks(nextInventaris, prev.roomChecks),
         lastSyncedAt: new Date().toISOString(),
       };
     });
@@ -1236,7 +1262,7 @@ export default function App() {
         `${uploadResult.succeeded} data dari ${uploadResult.total} data terupload`,
         `Seluruh barang di "${cleanRoom}" (${
           uploadMode === 'ganti' ? 'Mode Ganti Data Kamar' : 'Mode Tambah'
-        }) berhasil masuk ke Google Spreadsheet & Inventaris Global diperbarui.`
+        }) masuk ke Inventaris Total/Global, Cek Kamar (Data Awal) & Hasil Pengecekan Room GI.`
       );
     } else {
       showFeedback(
@@ -1262,6 +1288,7 @@ export default function App() {
       const lockedHit = checks.find((chk) =>
         state.roomChecks.some(
           (old) =>
+            !isBaselineInventarisAwalCheck(old) &&
             normalizeTextKey(old.kamar) === normalizeTextKey(chk.kamar) &&
             (old.tanggal || old.periode).slice(0, 10) ===
               (chk.tanggal || chk.periode).slice(0, 10) &&
@@ -1564,10 +1591,12 @@ export default function App() {
         }
       });
 
+      const nextInventaris = Array.from(map.values());
       return {
         ...prev,
         rooms: nextRooms,
-        inventaris: Array.from(map.values()),
+        inventaris: nextInventaris,
+        roomChecks: syncBaselineRoomChecks(nextInventaris, prev.roomChecks),
         lastSyncedAt: new Date().toISOString(),
       };
     });
@@ -1582,7 +1611,7 @@ export default function App() {
       showFeedback(
         'success',
         `${uploadResult.succeeded} data dari ${uploadResult.total} data terupload`,
-        `${uploadedRoomNames.length} kamar berhasil diperbarui di Google Spreadsheet${
+        `${uploadedRoomNames.length} kamar berhasil masuk ke Inventaris Total/Global, Cek Kamar (Data Awal) & Hasil Pengecekan Room GI${
           uploadMode === 'ganti' ? ' (Mode Ganti Data Kamar).' : ' (Mode Tambah).'
         }`
       );
