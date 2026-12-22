@@ -712,6 +712,14 @@ function doPost(e) {
       case 'save_opname':
         return jsonResponse(handleSaveOpname(payload.entry || payload));
 
+      case 'updateStock':
+      case 'update_opname':
+        return jsonResponse(handleUpdateOpnameEntry(payload.oldEntry, payload.entry));
+
+      case 'deleteStock':
+      case 'delete_opname':
+        return jsonResponse(handleDeleteOpnameEntry(payload.entry || payload));
+
       case 'importDataBatch':
         return jsonResponse(handleImportDataBatch(payload));
 
@@ -3740,6 +3748,158 @@ function handleSaveOpname(entry, options) {
     if (!skipRingkasanStyle) styleRingkasanOpname(ringkasan);
   }
 
+  return { ok: true, totalKeseluruhan: newTotal };
+}
+
+function recomputeOpnameSheetItemTotals(ss, group, barang) {
+  const opSheet = getOpnameSheet(ss);
+  const ringkasan = ss.getSheetByName('Ringkasan Opname');
+  const gNorm = String(group || 'RESIDENT').trim();
+  const bNorm = String(barang || '').trim().toLowerCase();
+  if (!bNorm) return 0;
+
+  let running = 0;
+  let lastDate = '-';
+  const lastRow = opSheet.getLastRow();
+  if (lastRow >= DATA_START_ROW) {
+    const count = lastRow - DATA_START_ROW + 1;
+    const rows = opSheet.getRange(DATA_START_ROW, 1, count, 8).getValues();
+    const matched = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (
+        String(rows[i][0] || '').trim() === gNorm &&
+        String(rows[i][1] || '').trim().toLowerCase() === bNorm
+      ) {
+        const dStr = formatSheetDateCell(rows[i][2]) || '';
+        const noteStr = String(rows[i][4] || '').trim().toLowerCase();
+        const isInit = noteStr === 'stok awal' && safeNum(rows[i][5]) === 0 ? 0 : 1;
+        matched.push({ rowNum: DATA_START_ROW + i, row: rows[i], dStr, isInit, idx: i });
+      }
+    }
+    matched.sort(function(a, b) {
+      if (a.dStr !== b.dStr) return a.dStr.localeCompare(b.dStr);
+      if (a.isInit !== b.isInit) return a.isInit - b.isInit;
+      return a.idx - b.idx;
+    });
+    for (let m = 0; m < matched.length; m++) {
+      const item = matched[m];
+      const keluar = Math.max(0, safeNum(item.row[5]));
+      const masuk = Math.max(0, safeNum(item.row[6]));
+      running = Math.max(0, running + masuk - keluar);
+      if (item.dStr) lastDate = item.dStr;
+      opSheet.getRange(item.rowNum, 8).setValue(running);
+    }
+  }
+
+  if (ringkasan && ringkasan.getLastRow() >= DATA_START_ROW) {
+    const rData = ringkasan.getRange(DATA_START_ROW, 1, ringkasan.getLastRow() - DATA_START_ROW + 1, 2).getValues();
+    for (let i = 0; i < rData.length; i++) {
+      if (
+        String(rData[i][0] || '').trim() === gNorm &&
+        String(rData[i][1] || '').trim().toLowerCase() === bNorm
+      ) {
+        ringkasan.getRange(DATA_START_ROW + i, 3, 1, 2).setValues([[running, lastDate]]);
+        break;
+      }
+    }
+    styleRingkasanOpname(ringkasan);
+  }
+  return running;
+}
+
+function findMatchingOpnameRow(opSheet, target) {
+  if (!target) return -1;
+  const lastRow = opSheet.getLastRow();
+  if (lastRow < DATA_START_ROW) return -1;
+  const tGroup = String(target.group || 'RESIDENT').trim();
+  const tBarang = String(target.kategori || '').trim().toLowerCase();
+  const tDate = String(target.tanggal || '').trim().slice(0, 10);
+  const tPJ = String(target.namaPJ || '').trim().toLowerCase();
+  const tNote = String(target.keteranganSTP || '').trim().toLowerCase();
+  const tKeluar = Math.max(0, safeNum(target.jumlah));
+  const tMasuk = Math.max(0, safeNum(target.stock));
+
+  const rows = opSheet.getRange(DATA_START_ROW, 1, lastRow - DATA_START_ROW + 1, 8).getValues();
+  // Prioritaskan kecocokan penuh (group, barang, tanggal, PJ, ket, keluar, masuk)
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const rGroup = String(rows[i][0] || '').trim();
+    const rBarang = String(rows[i][1] || '').trim().toLowerCase();
+    const rDate = formatSheetDateCell(rows[i][2]).slice(0, 10);
+    const rPJ = String(rows[i][3] || '').trim().toLowerCase();
+    const rNote = String(rows[i][4] || '').trim().toLowerCase();
+    const rKeluar = Math.max(0, safeNum(rows[i][5]));
+    const rMasuk = Math.max(0, safeNum(rows[i][6]));
+    if (
+      rGroup === tGroup &&
+      rBarang === tBarang &&
+      rDate === tDate &&
+      rPJ === tPJ &&
+      rNote === tNote &&
+      rKeluar === tKeluar &&
+      rMasuk === tMasuk
+    ) {
+      return DATA_START_ROW + i;
+    }
+  }
+  // Fallback: kecocokan group, barang, tanggal, keluar, masuk
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const rGroup = String(rows[i][0] || '').trim();
+    const rBarang = String(rows[i][1] || '').trim().toLowerCase();
+    const rDate = formatSheetDateCell(rows[i][2]).slice(0, 10);
+    const rKeluar = Math.max(0, safeNum(rows[i][5]));
+    const rMasuk = Math.max(0, safeNum(rows[i][6]));
+    if (
+      rGroup === tGroup &&
+      rBarang === tBarang &&
+      rDate === tDate &&
+      rKeluar === tKeluar &&
+      rMasuk === tMasuk
+    ) {
+      return DATA_START_ROW + i;
+    }
+  }
+  return -1;
+}
+
+function handleUpdateOpnameEntry(oldEntry, newEntry) {
+  if (!newEntry) return { ok: false, error: 'Data revisi kosong' };
+  const ss = getSS();
+  const opSheet = getOpnameSheet(ss);
+  const group = newEntry.group || (oldEntry && oldEntry.group) || 'RESIDENT';
+  const barang = newEntry.kategori || (oldEntry && oldEntry.kategori) || 'Barang';
+  handleAddOpnameItem(group, barang, true);
+
+  const rowIdx = findMatchingOpnameRow(opSheet, oldEntry || newEntry);
+  const tgl = newEntry.tanggal || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
+  const keluar = Math.max(0, safeNum(newEntry.jumlah));
+  const masuk = Math.max(0, safeNum(newEntry.stock));
+
+  if (rowIdx !== -1) {
+    opSheet.getRange(rowIdx, 1, 1, 7).setValues([[
+      group, barang, tgl, newEntry.namaPJ || '', newEntry.keteranganSTP || '', keluar, masuk
+    ]]);
+  } else {
+    const targetRow = Math.max(opSheet.getLastRow() + 1, DATA_START_ROW);
+    opSheet.getRange(targetRow, 1, 1, 8).setValues([[
+      group, barang, tgl, newEntry.namaPJ || '', newEntry.keteranganSTP || '', keluar, masuk, 0
+    ]]);
+  }
+
+  const newTotal = recomputeOpnameSheetItemTotals(ss, group, barang);
+  return { ok: true, totalKeseluruhan: newTotal };
+}
+
+function handleDeleteOpnameEntry(entry) {
+  if (!entry) return { ok: false, error: 'Data hapus kosong' };
+  const ss = getSS();
+  const opSheet = getOpnameSheet(ss);
+  const group = entry.group || 'RESIDENT';
+  const barang = entry.kategori || '';
+  const rowIdx = findMatchingOpnameRow(opSheet, entry);
+  if (rowIdx !== -1) {
+    opSheet.deleteRow(rowIdx);
+  }
+  const newTotal = recomputeOpnameSheetItemTotals(ss, group, barang);
   return { ok: true, totalKeseluruhan: newTotal };
 }
 

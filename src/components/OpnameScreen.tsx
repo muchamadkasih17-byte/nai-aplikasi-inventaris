@@ -49,9 +49,24 @@ interface OpnameScreenProps {
   onUpdateOpnameItemMeta?: (
     group: OpnameGroup,
     name: string,
-    patch: { minStock?: number; unit?: string }
+    patch: { minStock?: number; unit?: string; initialStock?: number }
   ) => Promise<void>;
   onAddOpnameStock?: (entry: OpnameEntry) => Promise<boolean>;
+  onUpdateOpnameEntry?: (
+    oldEntry: OpnameEntry,
+    updatedEntry: OpnameEntry
+  ) => Promise<boolean>;
+  onDeleteOpnameEntry?: (entry: OpnameEntry) => Promise<boolean>;
+  onAdjustOpnameItemStock?: (params: {
+    group: OpnameGroup;
+    name: string;
+    targetStockAkhir: number;
+    currentStockAkhir: number;
+    tanggal: string;
+    namaAdmin: string;
+    alasan: string;
+    itemEntries: OpnameEntry[];
+  }) => Promise<boolean>;
   onRenameOpnameItem?: (
     group: OpnameGroup,
     oldName: string,
@@ -84,6 +99,11 @@ export const OpnameScreen: React.FC<OpnameScreenProps> = (props) => {
         onAddOpnameItem={props.onAddOpnameItem}
         onUpdateOpnameItemMeta={props.onUpdateOpnameItemMeta}
         onAddOpnameStock={props.onAddOpnameStock}
+        onUpdateOpnameEntry={props.onUpdateOpnameEntry}
+        onDeleteOpnameEntry={props.onDeleteOpnameEntry}
+        onAdjustOpnameItemStock={props.onAdjustOpnameItemStock}
+        onRenameOpnameItem={props.onRenameOpnameItem}
+        onDeleteOpnameItem={props.onDeleteOpnameItem}
         onSaveAllEntries={props.onSaveAllEntries}
         onValidationError={props.onValidationError}
       />
@@ -528,32 +548,40 @@ const StaffOpnameScreen: React.FC<OpnameScreenProps> = ({
     }));
 
     setUploadingBatch(true);
-    const ok = await onSaveAllEntries(normalizedEntries);
-    setUploadingBatch(false);
-
-    if (ok) {
-      setSession((prev) => {
-        const sentSet = new Set([
-          ...prev.sentKeys,
-          ...normalizedEntries.map((e) => makeItemKey(e.group, e.kategori)),
-        ]);
-        const sentKeySet = new Set(
-          normalizedEntries.map((e) => makeItemKey(e.group, e.kategori))
-        );
-        const remainingDrafts: Record<string, OpnameEntry> = {};
-        Object.entries(prev.drafts).forEach(([k, v]) => {
-          if (!sentKeySet.has(k)) remainingDrafts[k] = v;
+    try {
+      const ok = await onSaveAllEntries(normalizedEntries);
+      if (ok) {
+        setSession((prev) => {
+          const sentSet = new Set([
+            ...prev.sentKeys,
+            ...normalizedEntries.map((e) => makeItemKey(e.group, e.kategori)),
+          ]);
+          const sentKeySet = new Set(
+            normalizedEntries.map((e) => makeItemKey(e.group, e.kategori))
+          );
+          const remainingDrafts: Record<string, OpnameEntry> = {};
+          Object.entries(prev.drafts).forEach(([k, v]) => {
+            if (!sentKeySet.has(k)) remainingDrafts[k] = v;
+          });
+          return {
+            ...prev,
+            drafts: remainingDrafts,
+            sentKeys: Array.from(sentSet),
+            checkedKeys: (prev.checkedKeys || []).filter((k) => !sentKeySet.has(k)),
+          };
         });
-        return {
-          ...prev,
-          drafts: remainingDrafts,
-          sentKeys: Array.from(sentSet),
-          checkedKeys: (prev.checkedKeys || []).filter((k) => !sentKeySet.has(k)),
-        };
-      });
-      if (!isAdmin) {
-        setStaffStep('pick');
+        if (!isAdmin) {
+          setStaffStep('pick');
+        }
       }
+    } catch (err) {
+      onValidationError(
+        err instanceof Error
+          ? `Gagal menyimpan final: ${err.message}`
+          : 'Terjadi kesalahan saat menyimpan final.'
+      );
+    } finally {
+      setUploadingBatch(false);
     }
   };
 

@@ -2512,7 +2512,92 @@ export default function App() {
     );
   };
 
-  // --- STOK OPNAME (ADMIN) ---
+  // --- STOK OPNAME (ADMIN & STAFF) ---
+  const normalizeOpnameDate = (raw: string): string => {
+    const s = String(raw || '').trim();
+    const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (iso) return iso[1];
+    const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (dmy) {
+      return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    }
+    return s;
+  };
+
+  const recomputeOpnameGroupItem = (
+    allEntries: OpnameEntry[],
+    group: OpnameGroup,
+    kategori: string
+  ): OpnameEntry[] => {
+    const target = kategori.trim().toLowerCase();
+    const matching = allEntries
+      .map((entry, idx) => ({
+        entry,
+        idx,
+        normDate: normalizeOpnameDate(entry.tanggal),
+      }))
+      .filter(
+        (x) =>
+          x.entry.group === group &&
+          String(x.entry.kategori || '').trim().toLowerCase() === target
+      )
+      .sort((a, b) => {
+        if (a.normDate !== b.normDate) {
+          return a.normDate.localeCompare(b.normDate);
+        }
+        const aInit =
+          a.entry.keteranganSTP?.trim().toLowerCase() === 'stok awal' &&
+          (Number(a.entry.jumlah) || 0) === 0
+            ? 0
+            : 1;
+        const bInit =
+          b.entry.keteranganSTP?.trim().toLowerCase() === 'stok awal' &&
+          (Number(b.entry.jumlah) || 0) === 0
+            ? 0
+            : 1;
+        if (aInit !== bInit) return aInit - bInit;
+        return a.idx - b.idx;
+      });
+
+    if (matching.length === 0) return allEntries;
+
+    let running = 0;
+    const orderedMatches: OpnameEntry[] = matching.map((x, pos) => {
+      const masuk = Math.max(0, Number(x.entry.stock) || 0);
+      const keluar = Math.max(0, Number(x.entry.jumlah) || 0);
+      const base =
+        pos === 0 && x.entry.useCustomBase === true
+          ? Math.max(0, Number(x.entry.totalSebelumnya) || 0)
+          : running;
+      const nextTotal = Math.max(0, base + masuk - keluar);
+      running = nextTotal;
+      return {
+        ...x.entry,
+        stock: masuk,
+        jumlah: keluar,
+        totalSebelumnya: base,
+        totalKeseluruhan: nextTotal,
+      };
+    });
+
+    const out: OpnameEntry[] = [];
+    let inserted = false;
+    allEntries.forEach((e) => {
+      const isMatch =
+        e.group === group &&
+        String(e.kategori || '').trim().toLowerCase() === target;
+      if (isMatch) {
+        if (!inserted) {
+          out.push(...orderedMatches);
+          inserted = true;
+        }
+      } else {
+        out.push(e);
+      }
+    });
+    return out;
+  };
+
   const handleAddOpnameItem = async (
     group: OpnameGroup,
     name: string,
@@ -2600,7 +2685,7 @@ export default function App() {
   const handleUpdateOpnameItemMeta = async (
     group: OpnameGroup,
     name: string,
-    patch: { minStock?: number; unit?: string }
+    patch: { minStock?: number; unit?: string; initialStock?: number }
   ) => {
     if (!isAdmin) return;
     const target = name.trim().toLowerCase();
@@ -2616,13 +2701,16 @@ export default function App() {
               ...(patch.unit !== undefined && patch.unit.trim()
                 ? { unit: patch.unit.trim() }
                 : {}),
+              ...(patch.initialStock !== undefined
+                ? { initialStock: Math.max(0, Math.floor(patch.initialStock)) }
+                : {}),
             }
           : it
       ),
     }));
     showFeedback(
       'success',
-      'Jumlah Minimum Diperbarui',
+      'Data Barang Diperbarui',
       `Pengaturan "${name}" berhasil disimpan.`
     );
   };
@@ -2631,7 +2719,11 @@ export default function App() {
     if (!isAdmin) return false;
     setState((prev) => ({
       ...prev,
-      opnameEntries: [...prev.opnameEntries, entry],
+      opnameEntries: recomputeOpnameGroupItem(
+        [...prev.opnameEntries, entry],
+        entry.group,
+        entry.kategori
+      ),
     }));
 
     const syncRes = await postToAppsScript(state.appsScriptUrl, {
@@ -2647,6 +2739,270 @@ export default function App() {
       syncRes.synced
         ? `+${entry.stock} ${entry.kategori} tersimpan (Sisa: ${entry.totalKeseluruhan}) & terkirim ke Spreadsheet.`
         : `+${entry.stock} ${entry.kategori} tersimpan (Sisa sekarang: ${entry.totalKeseluruhan}).`
+    );
+    return true;
+  };
+
+  const handleUpdateOpnameEntry = async (
+    oldEntry: OpnameEntry,
+    updatedEntry: OpnameEntry
+  ): Promise<boolean> => {
+    if (!isAdmin) return false;
+
+    const cleanMasuk = Math.max(0, Math.floor(Number(updatedEntry.stock) || 0));
+    const cleanKeluar = Math.max(0, Math.floor(Number(updatedEntry.jumlah) || 0));
+    const normalizedUpdated: OpnameEntry = {
+      ...updatedEntry,
+      id: oldEntry.id,
+      group: oldEntry.group,
+      kategori: oldEntry.kategori,
+      stock: cleanMasuk,
+      jumlah: cleanKeluar,
+      tanggal: updatedEntry.tanggal || oldEntry.tanggal,
+      namaPJ: updatedEntry.namaPJ?.trim() || activeUserNameDisplay || 'Admin',
+      keteranganSTP: updatedEntry.keteranganSTP?.trim() || '',
+    };
+
+    const isInitialEntry =
+      oldEntry.id.startsWith('opn-init-') ||
+      (oldEntry.keteranganSTP?.trim().toLowerCase() === 'stok awal' &&
+        (Number(oldEntry.jumlah) || 0) === 0);
+
+    setState((prev) => {
+      const replaced = prev.opnameEntries.map((ent) =>
+        ent.id === oldEntry.id ? normalizedUpdated : ent
+      );
+      const recomputed = recomputeOpnameGroupItem(
+        replaced,
+        oldEntry.group,
+        oldEntry.kategori
+      );
+      const nextItems = isInitialEntry
+        ? prev.opnameItems.map((it) =>
+            it.group === oldEntry.group &&
+            it.name.trim().toLowerCase() ===
+              oldEntry.kategori.trim().toLowerCase()
+              ? { ...it, initialStock: cleanMasuk }
+              : it
+          )
+        : prev.opnameItems;
+
+      return {
+        ...prev,
+        opnameItems: nextItems,
+        opnameEntries: recomputed,
+      };
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'updateStock',
+      group: oldEntry.group,
+      kategori: oldEntry.kategori,
+      oldEntry,
+      entry: normalizedUpdated,
+    });
+
+    showFeedback(
+      'success',
+      'Revisi Transaksi Disimpan',
+      syncRes.synced
+        ? `Revisi "${oldEntry.kategori}" tersimpan & disinkronkan ke Spreadsheet.`
+        : `Revisi "${oldEntry.kategori}" tersimpan di aplikasi.`
+    );
+    return true;
+  };
+
+  const handleDeleteOpnameEntry = async (
+    entryToDelete: OpnameEntry
+  ): Promise<boolean> => {
+    if (!isAdmin) return false;
+
+    const isInitialEntry =
+      entryToDelete.id.startsWith('opn-init-') ||
+      (entryToDelete.keteranganSTP?.trim().toLowerCase() === 'stok awal' &&
+        (Number(entryToDelete.jumlah) || 0) === 0);
+
+    setState((prev) => {
+      const filtered = prev.opnameEntries.filter(
+        (ent) => ent.id !== entryToDelete.id
+      );
+      const recomputed = recomputeOpnameGroupItem(
+        filtered,
+        entryToDelete.group,
+        entryToDelete.kategori
+      );
+      const stillHasInitial = recomputed.some(
+        (ent) =>
+          ent.group === entryToDelete.group &&
+          ent.kategori.trim().toLowerCase() ===
+            entryToDelete.kategori.trim().toLowerCase() &&
+          (ent.id.startsWith('opn-init-') ||
+            (ent.keteranganSTP?.trim().toLowerCase() === 'stok awal' &&
+              (Number(ent.jumlah) || 0) === 0))
+      );
+      const nextItems =
+        isInitialEntry && !stillHasInitial
+          ? prev.opnameItems.map((it) =>
+              it.group === entryToDelete.group &&
+              it.name.trim().toLowerCase() ===
+                entryToDelete.kategori.trim().toLowerCase()
+                ? { ...it, initialStock: 0 }
+                : it
+            )
+          : prev.opnameItems;
+
+      return {
+        ...prev,
+        opnameItems: nextItems,
+        opnameEntries: recomputed,
+      };
+    });
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'deleteStock',
+      group: entryToDelete.group,
+      kategori: entryToDelete.kategori,
+      entry: entryToDelete,
+    });
+
+    showFeedback(
+      'success',
+      'Transaksi Stok Dihapus',
+      syncRes.synced
+        ? `Entri "${entryToDelete.kategori}" dihapus & stok dihitung ulang di Spreadsheet.`
+        : `Entri "${entryToDelete.kategori}" dihapus & sisa stok dihitung ulang.`
+    );
+    return true;
+  };
+
+  const handleAdjustOpnameItemStock = async (params: {
+    group: OpnameGroup;
+    name: string;
+    targetStockAkhir: number;
+    currentStockAkhir: number;
+    tanggal: string;
+    namaAdmin: string;
+    alasan: string;
+    itemEntries: OpnameEntry[];
+  }): Promise<boolean> => {
+    if (!isAdmin) return false;
+    const cleanTarget = Math.max(0, Math.floor(Number(params.targetStockAkhir) || 0));
+    const currentAkhir = Math.max(0, Math.floor(Number(params.currentStockAkhir) || 0));
+    const delta = cleanTarget - currentAkhir;
+    const tanggal = params.tanggal || new Date().toISOString().slice(0, 10);
+    const namaAdmin = params.namaAdmin.trim() || activeUserNameDisplay || 'Admin';
+
+    // Kasus 1: belum ada riwayat transaksi -> langsung perbarui Stok Awal
+    if (params.itemEntries.length === 0) {
+      const initEntry: OpnameEntry | null =
+        cleanTarget > 0
+          ? {
+              id: `opn-init-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              group: params.group,
+              kategori: params.name,
+              tanggal,
+              namaPJ: namaAdmin,
+              keteranganSTP: params.alasan.trim() || 'Stok Awal',
+              jumlah: 0,
+              stock: cleanTarget,
+              totalSebelumnya: 0,
+              totalKeseluruhan: cleanTarget,
+            }
+          : null;
+
+      setState((prev) => ({
+        ...prev,
+        opnameItems: prev.opnameItems.map((it) =>
+          it.group === params.group &&
+          it.name.trim().toLowerCase() === params.name.trim().toLowerCase()
+            ? { ...it, initialStock: cleanTarget }
+            : it
+        ),
+        opnameEntries: initEntry
+          ? recomputeOpnameGroupItem(
+              [...prev.opnameEntries, initEntry],
+              params.group,
+              params.name
+            )
+          : prev.opnameEntries,
+      }));
+
+      if (initEntry) {
+        await postToAppsScript(state.appsScriptUrl, {
+          action: 'addStock',
+          entry: initEntry,
+          ...initEntry,
+          jenis: `${params.group} - ${params.name.toUpperCase()}`,
+        });
+      }
+      showFeedback(
+        'success',
+        'Stok Barang Direvisi',
+        `Stok awal "${params.name}" diperbarui menjadi ${cleanTarget}.`
+      );
+      return true;
+    }
+
+    // Kasus 2: baru ada 1 transaksi Stok Awal -> revisi langsung agar tidak menumpuk baris koreksi
+    if (params.itemEntries.length === 1) {
+      const only = params.itemEntries[0];
+      const isInit =
+        only.id.startsWith('opn-init-') ||
+        (only.keteranganSTP?.trim().toLowerCase() === 'stok awal' &&
+          (Number(only.jumlah) || 0) === 0);
+      if (isInit) {
+        return handleUpdateOpnameEntry(only, {
+          ...only,
+          stock: cleanTarget,
+          jumlah: 0,
+          totalSebelumnya: 0,
+          totalKeseluruhan: cleanTarget,
+          tanggal,
+          namaPJ: namaAdmin,
+          keteranganSTP: params.alasan.trim() || only.keteranganSTP || 'Stok Awal',
+        });
+      }
+    }
+
+    // Kasus 3: sudah ada transaksi masuk/keluar -> catat penyesuaian stok Admin yang transparan
+    if (delta === 0) return true;
+    const revEntry: OpnameEntry = {
+      id: `opn-rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      group: params.group,
+      kategori: params.name,
+      tanggal,
+      namaPJ: namaAdmin,
+      keteranganSTP: params.alasan.trim()
+        ? `Revisi Stok Admin: ${params.alasan.trim()}`
+        : `Revisi Stok Admin (${currentAkhir} → ${cleanTarget})`,
+      jumlah: delta < 0 ? Math.abs(delta) : 0,
+      stock: delta > 0 ? delta : 0,
+      totalSebelumnya: currentAkhir,
+      totalKeseluruhan: cleanTarget,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      opnameEntries: recomputeOpnameGroupItem(
+        [...prev.opnameEntries, revEntry],
+        params.group,
+        params.name
+      ),
+    }));
+
+    const syncRes = await postToAppsScript(state.appsScriptUrl, {
+      action: 'addStock',
+      entry: revEntry,
+      ...revEntry,
+      jenis: `${params.group} - ${params.name.toUpperCase()}`,
+    });
+
+    showFeedback(
+      'success',
+      'Stok Barang Direvisi',
+      syncRes.synced
+        ? `Stok "${params.name}" dikoreksi dari ${currentAkhir} menjadi ${cleanTarget} & tersimpan di Spreadsheet.`
+        : `Stok "${params.name}" dikoreksi dari ${currentAkhir} menjadi ${cleanTarget}.`
     );
     return true;
   };
@@ -2740,55 +3096,104 @@ export default function App() {
   const handleSaveOpnameBatch = async (
     entriesToSend: OpnameEntry[]
   ): Promise<boolean> => {
-    if (!isAdmin || entriesToSend.length === 0) return false;
+    if (entriesToSend.length === 0) {
+      showFeedback(
+        'error',
+        'Belum Ada Barang Dipilih',
+        'Minimal 1 barang harus dicatat sebelum menekan Simpan Final.'
+      );
+      return false;
+    }
 
-    const batchRes = await postToAppsScript(state.appsScriptUrl, {
-      action: 'importDataBatch',
-      opnameEntries: entriesToSend,
+    // Normalisasi agar jumlah keluar/masuk valid dan simpan langsung ke state aplikasi (lokal)
+    const normalizedEntries: OpnameEntry[] = entriesToSend.map((e) => ({
+      ...e,
+      stock: Math.max(0, Number(e.stock) || 0),
+      jumlah: Math.max(0, Number(e.jumlah) || 0),
+      totalSebelumnya: Math.max(0, Number(e.totalSebelumnya) || 0),
+      totalKeseluruhan: Math.max(0, Number(e.totalKeseluruhan) || 0),
+    }));
+
+    setState((prev) => {
+      const incomingIds = new Set(normalizedEntries.map((e) => e.id));
+      let nextEntries = [
+        ...prev.opnameEntries.filter((e) => !incomingIds.has(e.id)),
+        ...normalizedEntries,
+      ];
+      const touchedKeys = new Set<string>();
+      normalizedEntries.forEach((e) => {
+        const key = `${e.group}__${e.kategori.trim().toLowerCase()}`;
+        if (!touchedKeys.has(key)) {
+          touchedKeys.add(key);
+          nextEntries = recomputeOpnameGroupItem(
+            nextEntries,
+            e.group,
+            e.kategori
+          );
+        }
+      });
+      return {
+        ...prev,
+        opnameEntries: nextEntries,
+      };
     });
 
-    const syncedList: OpnameEntry[] = batchRes.synced ? [...entriesToSend] : [];
-    if (!batchRes.synced) {
-      for (const entry of entriesToSend) {
-        const res = await postToAppsScript(state.appsScriptUrl, {
-          action: 'addStock',
-          entry,
-          ...entry,
-          jenis: `${entry.group} - ${entry.kategori.toUpperCase()}`,
-        });
-        if (res.synced) syncedList.push(entry);
-      }
+    const hasAppsScript = Boolean(state.appsScriptUrl?.trim());
+    if (!hasAppsScript) {
+      showFeedback(
+        'success',
+        'Simpan Final Berhasil',
+        `${normalizedEntries.length} pencatatan Stok Opname berhasil disimpan di aplikasi.`
+      );
+      return true;
     }
 
-    if (syncedList.length > 0) {
-      setState((prev) => {
-        const syncedIds = new Set(syncedList.map((e) => e.id));
-        const filteredPrev = prev.opnameEntries.filter(
-          (e) => !syncedIds.has(e.id)
-        );
-        return {
-          ...prev,
-          opnameEntries: [...filteredPrev, ...syncedList],
-        };
+    let syncedList: OpnameEntry[] = [];
+    try {
+      const batchRes = await postToAppsScript(state.appsScriptUrl, {
+        action: 'importDataBatch',
+        opnameEntries: normalizedEntries,
       });
+
+      if (batchRes.synced) {
+        syncedList = [...normalizedEntries];
+      } else {
+        for (const entry of normalizedEntries) {
+          const res = await postToAppsScript(state.appsScriptUrl, {
+            action: 'addStock',
+            entry,
+            ...entry,
+            jenis: `${entry.group} - ${entry.kategori.toUpperCase()}`,
+          });
+          if (res.synced) syncedList.push(entry);
+        }
+      }
+    } catch {
+      syncedList = [];
     }
 
-    const allSynced = syncedList.length === entriesToSend.length;
+    const allSynced = syncedList.length === normalizedEntries.length;
     if (allSynced) {
       showFeedback(
         'success',
         'Data Berhasil Disimpan ke Spreadsheet',
-        `${syncedList.length} pencatatan Stok Opname tersimpan ke Google Spreadsheet.`
+        `${syncedList.length} pencatatan Stok Opname tersimpan & terkirim ke Google Spreadsheet.`
       );
       void syncMenuFromApi('opname');
+    } else if (syncedList.length > 0) {
+      showFeedback(
+        'success',
+        'Simpan Final Berhasil (Sebagian Tersinkron)',
+        `${normalizedEntries.length} data tersimpan di aplikasi (${syncedList.length} terkirim ke Spreadsheet).`
+      );
     } else {
       showFeedback(
-        'error',
-        'Gagal Mengirim Sebagian Opname',
-        'Periksa koneksi lalu coba kirim ulang.'
+        'success',
+        'Simpan Final Tersimpan Lokal',
+        `${normalizedEntries.length} pencatatan tersimpan di aplikasi. Pengiriman ke Spreadsheet tertunda karena koneksi belum terhubung.`
       );
     }
-    return allSynced;
+    return true;
   };
 
   // --- SETTINGS & DATA TRANSFER ---
@@ -3444,6 +3849,9 @@ export default function App() {
               onAddOpnameItem={handleAddOpnameItem}
               onUpdateOpnameItemMeta={isAdmin ? handleUpdateOpnameItemMeta : undefined}
               onAddOpnameStock={isAdmin ? handleAddOpnameStock : undefined}
+              onUpdateOpnameEntry={isAdmin ? handleUpdateOpnameEntry : undefined}
+              onDeleteOpnameEntry={isAdmin ? handleDeleteOpnameEntry : undefined}
+              onAdjustOpnameItemStock={isAdmin ? handleAdjustOpnameItemStock : undefined}
               onRenameOpnameItem={isAdmin ? handleRenameOpnameItem : undefined}
               onDeleteOpnameItem={isAdmin ? handleDeleteOpnameItem : undefined}
               onSaveAllEntries={handleSaveOpnameBatch}

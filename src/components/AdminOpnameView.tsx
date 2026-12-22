@@ -7,11 +7,13 @@ import {
   CheckCircle2,
   Edit3,
   FileSpreadsheet,
+  History,
   Home,
   Package,
   Plus,
   Printer,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import { OpnameEntry, OpnameGroup, OpnameItemDef } from '../types';
@@ -43,9 +45,30 @@ export interface AdminOpnameViewProps {
   onUpdateOpnameItemMeta?: (
     group: OpnameGroup,
     name: string,
-    patch: { minStock?: number; unit?: string }
+    patch: { minStock?: number; unit?: string; initialStock?: number }
   ) => Promise<void>;
   onAddOpnameStock?: (entry: OpnameEntry) => Promise<boolean>;
+  onUpdateOpnameEntry?: (
+    oldEntry: OpnameEntry,
+    updatedEntry: OpnameEntry
+  ) => Promise<boolean>;
+  onDeleteOpnameEntry?: (entry: OpnameEntry) => Promise<boolean>;
+  onAdjustOpnameItemStock?: (params: {
+    group: OpnameGroup;
+    name: string;
+    targetStockAkhir: number;
+    currentStockAkhir: number;
+    tanggal: string;
+    namaAdmin: string;
+    alasan: string;
+    itemEntries: OpnameEntry[];
+  }) => Promise<boolean>;
+  onRenameOpnameItem?: (
+    group: OpnameGroup,
+    oldName: string,
+    newName: string
+  ) => Promise<void>;
+  onDeleteOpnameItem?: (group: OpnameGroup, name: string) => Promise<void>;
   onSaveAllEntries: (entries: OpnameEntry[]) => Promise<boolean>;
   onValidationError: (msg: string) => void;
 }
@@ -104,6 +127,11 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
   onAddOpnameItem,
   onUpdateOpnameItemMeta,
   onAddOpnameStock,
+  onUpdateOpnameEntry,
+  onDeleteOpnameEntry,
+  onAdjustOpnameItemStock,
+  onRenameOpnameItem,
+  onDeleteOpnameItem,
   onSaveAllEntries,
   onValidationError,
 }) => {
@@ -138,20 +166,50 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
   const [minEditUnit, setMinEditUnit] = useState('Pcs');
   const [savingMinEdit, setSavingMinEdit] = useState(false);
 
-  // Pencarian Pengeluaran Barang Berdasarkan Tanggal (Read-Only)
+  // Modal Revisi Barang & Stok (Khusus Admin)
+  const [reviseItemKey, setReviseItemKey] = useState<string | null>(null);
+  const [reviseTab, setReviseTab] = useState<'data' | 'riwayat'>('data');
+  const [reviseName, setReviseName] = useState('');
+  const [reviseUnit, setReviseUnit] = useState('Pcs');
+  const [reviseMinStock, setReviseMinStock] = useState('0');
+  const [reviseTargetStock, setReviseTargetStock] = useState('0');
+  const [reviseDate, setReviseDate] = useState(() => todayISO());
+  const [reviseAdmin, setReviseAdmin] = useState(() => activeUserName);
+  const [reviseReason, setReviseReason] = useState('');
+  const [savingReviseItem, setSavingReviseItem] = useState(false);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState(false);
+
+  // Modal Revisi Transaksi Individu (Khusus Admin)
+  const [editingEntry, setEditingEntry] = useState<OpnameEntry | null>(null);
+  const [editEntryDate, setEditEntryDate] = useState(() => todayISO());
+  const [editEntryPJ, setEditEntryPJ] = useState('');
+  const [editEntryNote, setEditEntryNote] = useState('');
+  const [editEntryMasuk, setEditEntryMasuk] = useState('0');
+  const [editEntryKeluar, setEditEntryKeluar] = useState('0');
+  const [savingEntryEdit, setSavingEntryEdit] = useState(false);
+  const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<
+    string | null
+  >(null);
+
+  // Pencarian & Revisi Riwayat Transaksi Berdasarkan Tanggal
   const [startDate, setStartDate] = useState(() => getMonthStartISO());
   const [endDate, setEndDate] = useState(() => todayISO());
   const [categoryFilter, setCategoryFilter] = useState<
     'ALL' | 'RESIDENT' | 'RUMAH TANGGA'
   >('ALL');
+  const [txTypeFilter, setTxTypeFilter] = useState<'ALL' | 'KELUAR' | 'MASUK'>(
+    'ALL'
+  );
   const [appliedFilter, setAppliedFilter] = useState<{
     startDate: string;
     endDate: string;
     category: 'ALL' | 'RESIDENT' | 'RUMAH TANGGA';
+    txType: 'ALL' | 'KELUAR' | 'MASUK';
   }>(() => ({
     startDate: getMonthStartISO(),
     endDate: todayISO(),
     category: 'ALL',
+    txType: 'ALL',
   }));
   const [hasSearched, setHasSearched] = useState(false);
 
@@ -285,14 +343,49 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
     [rtRows]
   );
 
-  // Filtered pengeluaran history (read-only)
-  const searchResults = useMemo(() => {
-    const { startDate: s, endDate: e, category } = appliedFilter;
+  const reviseTarget = useMemo(
+    () =>
+      reviseItemKey
+        ? stockRows.find((r) => r.key === reviseItemKey) || null
+        : null,
+    [reviseItemKey, stockRows]
+  );
+
+  const reviseTargetEntries = useMemo(() => {
+    if (!reviseTarget) return [];
     return entries
-      .map((entry, idx) => ({ entry, idx, normDate: normalizeDatePrefix(entry.tanggal) }))
+      .map((entry, idx) => ({
+        entry,
+        idx,
+        normDate: normalizeDatePrefix(entry.tanggal),
+      }))
+      .filter(
+        ({ entry }) =>
+          entry.group === reviseTarget.group &&
+          String(entry.kategori || '').trim().toLowerCase() ===
+            reviseTarget.name.trim().toLowerCase()
+      )
+      .sort((a, b) => {
+        if (a.normDate !== b.normDate) return b.normDate.localeCompare(a.normDate);
+        return b.idx - a.idx;
+      })
+      .map((x) => x.entry);
+  }, [entries, reviseTarget]);
+
+  // Filtered riwayat transaksi (Masuk / Keluar / Stok Awal) untuk pencarian & revisi Admin
+  const searchResults = useMemo(() => {
+    const { startDate: s, endDate: e, category, txType } = appliedFilter;
+    return entries
+      .map((entry, idx) => ({
+        entry,
+        idx,
+        normDate: normalizeDatePrefix(entry.tanggal),
+      }))
       .filter(({ entry, normDate }) => {
+        const masuk = Number(entry.stock) || 0;
         const keluar = Number(entry.jumlah) || 0;
-        if (keluar <= 0) return false;
+        if (txType === 'KELUAR' && keluar <= 0) return false;
+        if (txType === 'MASUK' && masuk <= 0) return false;
         if (category !== 'ALL' && entry.group !== category) return false;
         if (s && normDate < s) return false;
         if (e && normDate > e) return false;
@@ -307,6 +400,11 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
 
   const totalSearchKeluar = useMemo(
     () => searchResults.reduce((sum, e) => sum + (Number(e.jumlah) || 0), 0),
+    [searchResults]
+  );
+
+  const totalSearchMasuk = useMemo(
+    () => searchResults.reduce((sum, e) => sum + (Number(e.stock) || 0), 0),
     [searchResults]
   );
 
@@ -442,6 +540,193 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
     }
   };
 
+  const handleOpenReviseItem = (
+    row: ComputedStockRow,
+    tab: 'data' | 'riwayat' = 'data'
+  ) => {
+    setReviseItemKey(row.key);
+    setReviseTab(tab);
+    setReviseName(row.name);
+    setReviseUnit(row.unit || 'Pcs');
+    setReviseMinStock(String(row.minStock));
+    setReviseTargetStock(String(row.stockAkhir));
+    setReviseDate(todayISO());
+    setReviseAdmin(activeUserName || 'Admin');
+    setReviseReason('');
+    setConfirmDeleteItem(false);
+    setConfirmDeleteEntryId(null);
+  };
+
+  const handleSubmitReviseItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviseTarget) return;
+
+    const cleanName = reviseName.trim();
+    if (!cleanName) {
+      onValidationError('Nama barang wajib diisi.');
+      return;
+    }
+
+    const nameChanged =
+      cleanName.toLowerCase() !== reviseTarget.name.trim().toLowerCase() ||
+      cleanName !== reviseTarget.name;
+
+    if (
+      cleanName.toLowerCase() !== reviseTarget.name.trim().toLowerCase() &&
+      stockRows.some(
+        (r) =>
+          r.group === reviseTarget.group &&
+          r.name.trim().toLowerCase() === cleanName.toLowerCase()
+      )
+    ) {
+      onValidationError(
+        `Barang "${cleanName}" sudah ada di kategori ${getGroupLabel(reviseTarget.group)}.`
+      );
+      return;
+    }
+
+    const nextMin = Math.max(0, Math.floor(Number(reviseMinStock) || 0));
+    const nextUnit = reviseUnit.trim() || 'Pcs';
+    const nextTargetStock = Math.max(
+      0,
+      Math.floor(Number(reviseTargetStock) || 0)
+    );
+    const stockChanged = nextTargetStock !== reviseTarget.stockAkhir;
+    const metaChanged =
+      nextMin !== reviseTarget.minStock || nextUnit !== reviseTarget.unit;
+
+    if (!nameChanged && !metaChanged && !stockChanged) {
+      setReviseItemKey(null);
+      return;
+    }
+
+    setSavingReviseItem(true);
+    try {
+      let currentName = reviseTarget.name;
+      if (nameChanged && onRenameOpnameItem) {
+        await onRenameOpnameItem(reviseTarget.group, currentName, cleanName);
+        currentName = cleanName;
+      }
+      if (metaChanged && onUpdateOpnameItemMeta) {
+        await onUpdateOpnameItemMeta(reviseTarget.group, currentName, {
+          minStock: nextMin,
+          unit: nextUnit,
+        });
+      }
+      if (stockChanged && onAdjustOpnameItemStock) {
+        await onAdjustOpnameItemStock({
+          group: reviseTarget.group,
+          name: currentName,
+          targetStockAkhir: nextTargetStock,
+          currentStockAkhir: reviseTarget.stockAkhir,
+          tanggal: reviseDate || todayISO(),
+          namaAdmin: reviseAdmin.trim() || activeUserName || 'Admin',
+          alasan: reviseReason.trim(),
+          itemEntries: reviseTargetEntries.map((ent) => ({
+            ...ent,
+            kategori: currentName,
+          })),
+        });
+      }
+      setReviseItemKey(null);
+    } finally {
+      setSavingReviseItem(false);
+    }
+  };
+
+  const handleConfirmDeleteItem = async () => {
+    if (!reviseTarget || !onDeleteOpnameItem) return;
+    setSavingReviseItem(true);
+    try {
+      await onDeleteOpnameItem(reviseTarget.group, reviseTarget.name);
+      setReviseItemKey(null);
+      setConfirmDeleteItem(false);
+    } finally {
+      setSavingReviseItem(false);
+    }
+  };
+
+  const handleOpenEditEntry = (entry: OpnameEntry) => {
+    setEditingEntry(entry);
+    setEditEntryDate(normalizeDatePrefix(entry.tanggal) || todayISO());
+    setEditEntryPJ(entry.namaPJ || activeUserName || 'Admin');
+    setEditEntryNote(entry.keteranganSTP || '');
+    setEditEntryMasuk(String(Math.max(0, Number(entry.stock) || 0)));
+    setEditEntryKeluar(String(Math.max(0, Number(entry.jumlah) || 0)));
+  };
+
+  const handleSubmitEditEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEntry || !onUpdateOpnameEntry) return;
+    const masuk = Math.max(0, Math.floor(Number(editEntryMasuk) || 0));
+    const keluar = Math.max(0, Math.floor(Number(editEntryKeluar) || 0));
+    if (!editEntryDate) {
+      onValidationError('Tanggal transaksi wajib diisi.');
+      return;
+    }
+    if (!editEntryPJ.trim()) {
+      onValidationError('Nama PJ / Admin wajib diisi.');
+      return;
+    }
+
+    setSavingEntryEdit(true);
+    try {
+      const ok = await onUpdateOpnameEntry(editingEntry, {
+        ...editingEntry,
+        tanggal: editEntryDate,
+        namaPJ: editEntryPJ.trim(),
+        keteranganSTP: editEntryNote.trim(),
+        stock: masuk,
+        jumlah: keluar,
+      });
+      if (ok) {
+        setEditingEntry(null);
+      }
+    } finally {
+      setSavingEntryEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteEntry = async (entry: OpnameEntry) => {
+    if (!onDeleteOpnameEntry) return;
+    await onDeleteOpnameEntry(entry);
+    setConfirmDeleteEntryId(null);
+  };
+
+  const getEntryBadge = (entry: OpnameEntry) => {
+    const masuk = Number(entry.stock) || 0;
+    const keluar = Number(entry.jumlah) || 0;
+    const noteLower = String(entry.keteranganSTP || '').toLowerCase();
+    if (noteLower.startsWith('revisi stok admin')) {
+      return {
+        label: 'Revisi Admin',
+        className: 'bg-indigo-100 text-indigo-800',
+      };
+    }
+    if (noteLower === 'stok awal' && keluar === 0) {
+      return {
+        label: 'Stok Awal',
+        className: 'bg-sky-100 text-sky-800',
+      };
+    }
+    if (masuk > 0 && keluar === 0) {
+      return {
+        label: 'Masuk',
+        className: 'bg-emerald-100 text-emerald-800',
+      };
+    }
+    if (keluar > 0 && masuk === 0) {
+      return {
+        label: 'Keluar',
+        className: 'bg-red-100 text-red-700',
+      };
+    }
+    return {
+      label: 'Penyesuaian',
+      className: 'bg-amber-100 text-amber-800',
+    };
+  };
+
   const handleRunSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (startDate && endDate && startDate > endDate) {
@@ -452,34 +737,37 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
       startDate,
       endDate,
       category: categoryFilter,
+      txType: txTypeFilter,
     });
     setHasSearched(true);
   };
 
   const handleExportSearchExcel = () => {
     if (searchResults.length === 0) {
-      onValidationError('Tidak ada hasil pencarian pengeluaran untuk diexport.');
+      onValidationError('Tidak ada hasil pencarian transaksi untuk diexport.');
       return;
     }
     const rows = searchResults.map((ent) => ({
       Tanggal: normalizeDatePrefix(ent.tanggal),
       'Nama Barang': ent.kategori,
       Kategori: getGroupLabel(ent.group),
+      Jenis: getEntryBadge(ent).label,
       'Nama PJ': ent.namaPJ || '-',
       'Keterangan STP': ent.keteranganSTP || '-',
+      'Jumlah Masuk': Number(ent.stock) || 0,
       'Jumlah Keluar': Number(ent.jumlah) || 0,
-      'Stock Setelah Keluar': Number(ent.totalKeseluruhan) || 0,
+      'Stock Akhir': Number(ent.totalKeseluruhan) || 0,
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Pengeluaran Barang');
+    XLSX.utils.book_append_sheet(wb, ws, 'Riwayat Stok');
     const tag = `${appliedFilter.startDate || 'awal'}_sd_${appliedFilter.endDate || 'akhir'}`;
-    XLSX.writeFile(wb, `Pengeluaran_Stok_${tag}.xlsx`);
+    XLSX.writeFile(wb, `Riwayat_Stok_${tag}.xlsx`);
   };
 
   const handleExportSearchPdf = () => {
     if (searchResults.length === 0) {
-      onValidationError('Tidak ada hasil pencarian pengeluaran untuk dicetak.');
+      onValidationError('Tidak ada hasil pencarian transaksi untuk dicetak.');
       return;
     }
     const catLabel =
@@ -487,29 +775,33 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
         ? 'Semua Kategori'
         : getGroupLabel(appliedFilter.category);
     printPdfReport({
-      title: 'Laporan Pengeluaran Barang Stok Opname',
-      subtitle: 'Riwayat Pengambilan Barang Berdasarkan Tanggal',
+      title: 'Laporan Riwayat Transaksi Stok Opname',
+      subtitle: 'Riwayat Penambahan, Pengambilan & Revisi Barang',
       filterInfo: `Periode: ${appliedFilter.startDate || '-'} s/d ${appliedFilter.endDate || '-'} | Kategori: ${catLabel}`,
       summaryCards: [
         { label: 'Total Transaksi', value: searchResults.length },
-        { label: 'Total Jumlah Keluar', value: totalSearchKeluar },
-        { label: 'Kategori', value: catLabel },
+        { label: 'Total Masuk', value: totalSearchMasuk },
+        { label: 'Total Keluar', value: totalSearchKeluar },
       ],
       columns: [
         { label: 'Tanggal', align: 'left' },
         { label: 'Nama Barang', align: 'left' },
         { label: 'Kategori', align: 'center' },
+        { label: 'Jenis', align: 'center' },
         { label: 'Nama PJ', align: 'left' },
-        { label: 'Keterangan STP', align: 'left' },
-        { label: 'Jumlah Keluar', align: 'right' },
-        { label: 'Stock Setelah Keluar', align: 'right' },
+        { label: 'Keterangan', align: 'left' },
+        { label: 'Masuk', align: 'right' },
+        { label: 'Keluar', align: 'right' },
+        { label: 'Sisa', align: 'right' },
       ],
       rows: searchResults.map((ent) => [
         normalizeDatePrefix(ent.tanggal),
         ent.kategori,
         getGroupLabel(ent.group),
+        getEntryBadge(ent).label,
         ent.namaPJ || '-',
         ent.keteranganSTP || '-',
+        Number(ent.stock) || 0,
         Number(ent.jumlah) || 0,
         Number(ent.totalKeseluruhan) || 0,
       ]),
@@ -555,7 +847,8 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
           </h1>
           <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
             Pilih kategori stok untuk memantau sisa barang, mengatur jumlah
-            minimum, menambah stok, atau menambahkan jenis barang baru.
+            minimum, menambah stok, merevisi kesalahan input jumlah, atau
+            menambahkan jenis barang baru.
           </p>
         </div>
 
@@ -805,18 +1098,33 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
                         )}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenRestock(row)}
-                          className={`inline-flex items-center justify-center gap-1 rounded-xl px-3 py-2 text-[11px] font-extrabold transition sm:text-xs ${
-                            isUrgent
-                              ? 'bg-red-600 text-white shadow-sm hover:bg-red-700'
-                              : 'border border-[#478A16]/40 bg-[#F7F9F4] text-[#2B5B0C] hover:bg-[#D9EEBE]'
-                          }`}
-                        >
-                          <Plus className="h-3.5 w-3.5" strokeWidth={2.75} />
-                          <span>TAMBAH STOK</span>
-                        </button>
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenRestock(row)}
+                            className={`inline-flex items-center justify-center gap-1 rounded-xl px-3 py-2 text-[11px] font-extrabold transition sm:text-xs ${
+                              isUrgent
+                                ? 'bg-red-600 text-white shadow-sm hover:bg-red-700'
+                                : 'border border-[#478A16]/40 bg-[#F7F9F4] text-[#2B5B0C] hover:bg-[#D9EEBE]'
+                            }`}
+                          >
+                            <Plus className="h-3.5 w-3.5" strokeWidth={2.75} />
+                            <span>TAMBAH</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenReviseItem(row, 'data')}
+                            title="Revisi nama, satuan, stok akhir, atau riwayat transaksi barang ini"
+                            className={`inline-flex items-center justify-center gap-1 rounded-xl border px-3 py-2 text-[11px] font-extrabold transition sm:text-xs ${
+                              activeGroup === 'RESIDENT'
+                                ? 'border-[#8A22A7]/40 bg-[#FAF6FC] text-[#6B1A82] hover:bg-[#EFE0F5]'
+                                : 'border-[#478A16]/40 bg-[#F7F9F4] text-[#2B5B0C] hover:bg-[#D9EEBE]'
+                            }`}
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>REVISI</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -827,16 +1135,18 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
         </div>
       </section>
 
-      {/* CARI PENGELUARAN BARANG BERDASARKAN TANGGAL (READ-ONLY) */}
+      {/* RIWAYAT & REVISI TRANSAKSI STOK BERDASARKAN TANGGAL (KHUSUS ADMIN) */}
       <section className="rounded-2xl border border-[#D9EEBE] bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-base font-extrabold text-[#2B5B0C] sm:text-lg">
               <CalendarDays className="h-5 w-5 text-[#8A22A7]" />
-              <span>CARI PENGELUARAN BARANG BERDASARKAN TANGGAL</span>
+              <span>RIWAYAT &amp; REVISI TRANSAKSI STOK BERDASARKAN TANGGAL</span>
             </h2>
             <p className="mt-0.5 text-xs text-slate-600">
-              Riwayat pengambilan barang (hanya baca, tidak mengubah stok).
+              Admin dapat mencari, merevisi jumlah yang kelebihan/kekurangan,
+              atau menghapus transaksi stok masuk &amp; keluar. Sisa stok
+              dihitung ulang otomatis.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -861,7 +1171,7 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
 
         <form
           onSubmit={handleRunSearch}
-          className="mt-4 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-4 sm:items-end"
+          className="mt-4 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-5 sm:items-end"
         >
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">
@@ -903,6 +1213,22 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
               <option value="RUMAH TANGGA">RT (Rumah Tangga)</option>
             </select>
           </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">
+              Jenis Transaksi
+            </label>
+            <select
+              value={txTypeFilter}
+              onChange={(e) =>
+                setTxTypeFilter(e.target.value as 'ALL' | 'KELUAR' | 'MASUK')
+              }
+              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold focus:border-[#478A16] focus:outline-none sm:text-sm"
+            >
+              <option value="ALL">Semua (Masuk &amp; Keluar)</option>
+              <option value="KELUAR">Pengeluaran (Keluar)</option>
+              <option value="MASUK">Masuk / Stok Awal</option>
+            </select>
+          </div>
           <button
             type="submit"
             className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#3A7312] sm:text-sm"
@@ -917,11 +1243,18 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
             {hasSearched ? 'Hasil pencarian:' : 'Periode aktif:'}{' '}
             <strong>{appliedFilter.startDate || '-'}</strong> s/d{' '}
             <strong>{appliedFilter.endDate || '-'}</strong> ·{' '}
-            <strong>{searchResults.length}</strong> transaksi keluar
+            <strong>{searchResults.length}</strong> transaksi
           </span>
-          <span>
-            Total Jumlah Keluar: <strong>{totalSearchKeluar}</strong>
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Total Masuk:{' '}
+              <strong className="text-emerald-700">+{totalSearchMasuk}</strong>
+            </span>
+            <span>
+              Total Keluar:{' '}
+              <strong className="text-red-700">-{totalSearchKeluar}</strong>
+            </span>
+          </div>
         </div>
 
         <div className="mt-3 overflow-x-auto rounded-2xl border border-slate-200">
@@ -931,63 +1264,123 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
                 <th className="px-3 py-2.5 text-left font-bold">Tanggal</th>
                 <th className="px-3 py-2.5 text-left font-bold">Nama Barang</th>
                 <th className="px-3 py-2.5 text-center font-bold">Kategori</th>
+                <th className="px-3 py-2.5 text-center font-bold">Jenis</th>
                 <th className="px-3 py-2.5 text-left font-bold">Nama PJ</th>
-                <th className="px-3 py-2.5 text-left font-bold">
-                  Keterangan STP
-                </th>
-                <th className="px-3 py-2.5 text-right font-bold">
-                  Jumlah Keluar
-                </th>
-                <th className="px-3 py-2.5 text-right font-bold">
-                  Stock Setelah Keluar
-                </th>
+                <th className="px-3 py-2.5 text-left font-bold">Keterangan</th>
+                <th className="px-3 py-2.5 text-right font-bold">Masuk</th>
+                <th className="px-3 py-2.5 text-right font-bold">Keluar</th>
+                <th className="px-3 py-2.5 text-right font-bold">Sisa</th>
+                {(onUpdateOpnameEntry || onDeleteOpnameEntry) && (
+                  <th className="px-3 py-2.5 text-center font-bold">Aksi</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {searchResults.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={onUpdateOpnameEntry || onDeleteOpnameEntry ? 10 : 9}
                     className="px-4 py-6 text-center text-xs font-medium text-slate-500"
                   >
-                    Tidak ada pengeluaran barang pada rentang tanggal dan
-                    kategori tersebut.
+                    Tidak ada transaksi barang pada rentang tanggal dan filter
+                    tersebut.
                   </td>
                 </tr>
               ) : (
-                searchResults.map((ent) => (
-                  <tr key={ent.id} className="hover:bg-slate-50">
-                    <td className="whitespace-nowrap px-3 py-2.5 font-medium text-slate-700">
-                      {normalizeDatePrefix(ent.tanggal)}
-                    </td>
-                    <td className="px-3 py-2.5 font-bold text-slate-900">
-                      {ent.kategori}
-                    </td>
-                    <td className="px-3 py-2.5 text-center">
-                      <span
-                        className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          ent.group === 'RESIDENT'
-                            ? 'bg-[#D9EEBE] text-[#2B5B0C]'
-                            : 'bg-[#EFE0F5] text-[#6B1A82]'
-                        }`}
-                      >
-                        {getGroupLabel(ent.group)}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-700">
-                      {ent.namaPJ || '-'}
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-600">
-                      {ent.keteranganSTP || '-'}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-extrabold text-red-700">
-                      {Number(ent.jumlah) || 0}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-bold text-slate-800">
-                      {Number(ent.totalKeseluruhan) || 0}
-                    </td>
-                  </tr>
-                ))
+                searchResults.map((ent) => {
+                  const badge = getEntryBadge(ent);
+                  const masuk = Number(ent.stock) || 0;
+                  const keluar = Number(ent.jumlah) || 0;
+                  const isConfirming = confirmDeleteEntryId === ent.id;
+                  return (
+                    <tr key={ent.id} className="hover:bg-slate-50">
+                      <td className="whitespace-nowrap px-3 py-2.5 font-medium text-slate-700">
+                        {normalizeDatePrefix(ent.tanggal)}
+                      </td>
+                      <td className="px-3 py-2.5 font-bold text-slate-900">
+                        {ent.kategori}
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <span
+                          className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            ent.group === 'RESIDENT'
+                              ? 'bg-[#D9EEBE] text-[#2B5B0C]'
+                              : 'bg-[#EFE0F5] text-[#6B1A82]'
+                          }`}
+                        >
+                          {getGroupLabel(ent.group)}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <span
+                          className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-extrabold ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-700">
+                        {ent.namaPJ || '-'}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600">
+                        {ent.keteranganSTP || '-'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-extrabold text-emerald-700">
+                        {masuk > 0 ? `+${masuk}` : '-'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-extrabold text-red-700">
+                        {keluar > 0 ? `-${keluar}` : '-'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-bold text-slate-800">
+                        {Number(ent.totalKeseluruhan) || 0}
+                      </td>
+                      {(onUpdateOpnameEntry || onDeleteOpnameEntry) && (
+                        <td className="whitespace-nowrap px-3 py-2.5 text-center">
+                          {isConfirming ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteEntryId(null)}
+                                className="rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmDeleteEntry(ent)}
+                                className="rounded-lg bg-red-600 px-2 py-1 text-[10px] font-extrabold text-white hover:bg-red-700"
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-1">
+                              {onUpdateOpnameEntry && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditEntry(ent)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#8A22A7]/30 bg-[#FAF6FC] px-2.5 py-1 text-[11px] font-extrabold text-[#6B1A82] hover:bg-[#EFE0F5]"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                  <span>Revisi</span>
+                                </button>
+                              )}
+                              {onDeleteOpnameEntry && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteEntryId(ent.id)}
+                                  title="Hapus transaksi ini"
+                                  className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1335,6 +1728,550 @@ export const AdminOpnameView: React.FC<AdminOpnameViewProps> = ({
                   className="rounded-xl bg-[#478A16] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#3A7312] disabled:opacity-60"
                 >
                   {savingMinEdit ? 'Menyimpan...' : 'SIMPAN'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL REVISI BARANG & STOK (KHUSUS ADMIN) */}
+      {reviseTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-5 py-4">
+              <div>
+                <h3 className="text-base font-extrabold text-[#2B5B0C]">
+                  Revisi Barang &amp; Stok (Admin)
+                </h3>
+                <p className="text-xs font-semibold text-slate-600">
+                  {reviseTarget.name} · {getGroupLabel(reviseTarget.group)} ·
+                  Sisa saat ini:{' '}
+                  <strong className="text-slate-900">
+                    {reviseTarget.stockAkhir} {reviseTarget.unit}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviseItemKey(null);
+                  setConfirmDeleteItem(false);
+                }}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Tabs */}
+            <div className="flex border-b border-slate-200 bg-slate-50 px-5 pt-2">
+              <button
+                type="button"
+                onClick={() => setReviseTab('data')}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-xs font-extrabold transition ${
+                  reviseTab === 'data'
+                    ? 'border-[#478A16] text-[#2B5B0C]'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>Data &amp; Koreksi Stok</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setReviseTab('riwayat')}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-xs font-extrabold transition ${
+                  reviseTab === 'riwayat'
+                    ? 'border-[#8A22A7] text-[#6B1A82]'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <History className="h-3.5 w-3.5" />
+                <span>Riwayat Input ({reviseTargetEntries.length})</span>
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5">
+              {reviseTab === 'data' ? (
+                <form onSubmit={handleSubmitReviseItem} className="space-y-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Nama Barang
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={reviseName}
+                        onChange={(e) => setReviseName(e.target.value)}
+                        className="min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm font-bold focus:border-[#478A16] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Satuan
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={reviseUnit}
+                        onChange={(e) => setReviseUnit(e.target.value)}
+                        placeholder="Pcs / Botol / Bungkus"
+                        className="min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold focus:border-[#478A16] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Jumlah Minimum
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        required
+                        value={reviseMinStock}
+                        onChange={(e) => setReviseMinStock(e.target.value)}
+                        className="min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm font-bold focus:border-[#478A16] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Koreksi Jumlah Stok Akhir */}
+                  <div className="rounded-2xl border border-[#D9EEBE] bg-[#F7F9F4] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-extrabold text-[#2B5B0C]">
+                          Koreksi Jumlah Stok Akhir (Jika Lebih / Kurang)
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          Stock Awal: <strong>{reviseTarget.stockAwal}</strong>{' '}
+                          · Masuk: <strong>+{reviseTarget.totalMasuk}</strong> ·
+                          Keluar:{' '}
+                          <strong>-{reviseTarget.jumlahKeluar}</strong> · Sisa
+                          saat ini:{' '}
+                          <strong>
+                            {reviseTarget.stockAkhir} {reviseTarget.unit}
+                          </strong>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReviseTab('riwayat')}
+                        className="text-[11px] font-extrabold text-[#6B1A82] underline hover:text-[#8A22A7]"
+                      >
+                        Ubah per transaksi →
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Stok Akhir Sebenarnya ({reviseUnit || 'Pcs'})
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          required
+                          value={reviseTargetStock}
+                          onChange={(e) => setReviseTargetStock(e.target.value)}
+                          className="min-h-[42px] w-full rounded-xl border border-[#478A16]/50 bg-white px-3 text-sm font-extrabold text-[#2B5B0C] focus:border-[#478A16] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Tanggal Revisi
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={reviseDate}
+                          onChange={(e) => setReviseDate(e.target.value)}
+                          className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold focus:border-[#478A16] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const nextQty = Math.max(
+                        0,
+                        Math.floor(Number(reviseTargetStock) || 0)
+                      );
+                      const diff = nextQty - reviseTarget.stockAkhir;
+                      return (
+                        <div className="rounded-xl bg-white px-3 py-2 text-xs font-semibold border border-[#D9EEBE]">
+                          Perubahan stok:{' '}
+                          {diff === 0 ? (
+                            <span className="text-slate-500">
+                              Tidak berubah ({reviseTarget.stockAkhir})
+                            </span>
+                          ) : diff > 0 ? (
+                            <span className="font-extrabold text-emerald-700">
+                              +{diff} {reviseUnit || 'Pcs'} (
+                              {reviseTarget.stockAkhir} → {nextQty})
+                            </span>
+                          ) : (
+                            <span className="font-extrabold text-red-700">
+                              {diff} {reviseUnit || 'Pcs'} (
+                              {reviseTarget.stockAkhir} → {nextQty})
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Nama Admin
+                        </label>
+                        <input
+                          type="text"
+                          value={reviseAdmin}
+                          onChange={(e) => setReviseAdmin(e.target.value)}
+                          className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold focus:border-[#478A16] focus:outline-none sm:text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Alasan / Keterangan Revisi
+                        </label>
+                        <input
+                          type="text"
+                          value={reviseReason}
+                          onChange={(e) => setReviseReason(e.target.value)}
+                          placeholder="Contoh: Salah hitung stok awal"
+                          className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs focus:border-[#478A16] focus:outline-none sm:text-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Danger zone: Hapus jenis barang */}
+                  {onDeleteOpnameItem && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50/70 px-3.5 py-2.5">
+                      <span className="text-xs font-semibold text-red-800">
+                        {confirmDeleteItem
+                          ? `Hapus "${reviseTarget.name}" beserta seluruh riwayatnya?`
+                          : 'Salah menambah jenis barang ini?'}
+                      </span>
+                      {confirmDeleteItem ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteItem(false)}
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingReviseItem}
+                            onClick={handleConfirmDeleteItem}
+                            className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-60"
+                          >
+                            Ya, Hapus Barang
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteItem(true)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-extrabold text-red-700 hover:bg-red-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus Barang</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setReviseItemKey(null)}
+                      className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingReviseItem}
+                      className="rounded-xl bg-[#478A16] px-5 py-2 text-xs font-extrabold text-white hover:bg-[#3A7312] disabled:opacity-60"
+                    >
+                      {savingReviseItem ? 'Menyimpan...' : 'SIMPAN REVISI'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-600">
+                    Edit atau hapus transaksi yang salah input (jumlah masuk
+                    terlalu banyak/sedikit atau jumlah keluar keliru). Sisa stok
+                    akan dihitung ulang otomatis secara kronologis.
+                  </p>
+                  {reviseTargetEntries.length === 0 ? (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs font-medium text-slate-500">
+                      Belum ada riwayat transaksi untuk barang ini.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-slate-200">
+                      <table className="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead className="bg-slate-100 text-slate-800">
+                          <tr>
+                            <th className="px-3 py-2 text-left font-bold">
+                              Tanggal
+                            </th>
+                            <th className="px-3 py-2 text-left font-bold">
+                              Jenis &amp; Keterangan
+                            </th>
+                            <th className="px-3 py-2 text-right font-bold">
+                              Masuk
+                            </th>
+                            <th className="px-3 py-2 text-right font-bold">
+                              Keluar
+                            </th>
+                            <th className="px-3 py-2 text-right font-bold">
+                              Sisa
+                            </th>
+                            <th className="px-3 py-2 text-center font-bold">
+                              Aksi
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white">
+                          {reviseTargetEntries.map((ent) => {
+                            const badge = getEntryBadge(ent);
+                            const isConfirming =
+                              confirmDeleteEntryId === ent.id;
+                            return (
+                              <tr key={ent.id} className="hover:bg-slate-50">
+                                <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-700">
+                                  <div>{normalizeDatePrefix(ent.tanggal)}</div>
+                                  <div className="text-[10px] text-slate-500">
+                                    {ent.namaPJ || '-'}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2">
+                                  <span
+                                    className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold ${badge.className}`}
+                                  >
+                                    {badge.label}
+                                  </span>
+                                  {ent.keteranganSTP && (
+                                    <div className="mt-0.5 text-[11px] text-slate-600">
+                                      {ent.keteranganSTP}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2 text-right font-extrabold text-emerald-700">
+                                  {(Number(ent.stock) || 0) > 0
+                                    ? `+${ent.stock}`
+                                    : '-'}
+                                </td>
+                                <td className="px-3 py-2 text-right font-extrabold text-red-700">
+                                  {(Number(ent.jumlah) || 0) > 0
+                                    ? `-${ent.jumlah}`
+                                    : '-'}
+                                </td>
+                                <td className="px-3 py-2 text-right font-bold text-slate-900">
+                                  {Number(ent.totalKeseluruhan) || 0}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 text-center">
+                                  {isConfirming ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setConfirmDeleteEntryId(null)
+                                        }
+                                        className="rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-bold text-slate-600"
+                                      >
+                                        Batal
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleConfirmDeleteEntry(ent)
+                                        }
+                                        className="rounded-lg bg-red-600 px-2 py-1 text-[10px] font-extrabold text-white"
+                                      >
+                                        Hapus
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1">
+                                      {onUpdateOpnameEntry && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleOpenEditEntry(ent)
+                                          }
+                                          className="inline-flex items-center gap-1 rounded-lg border border-[#8A22A7]/30 bg-[#FAF6FC] px-2 py-1 text-[10px] font-extrabold text-[#6B1A82] hover:bg-[#EFE0F5]"
+                                        >
+                                          <Edit3 className="h-3 w-3" />
+                                          <span>Edit</span>
+                                        </button>
+                                      )}
+                                      {onDeleteOpnameEntry && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setConfirmDeleteEntryId(ent.id)
+                                          }
+                                          title="Hapus transaksi ini"
+                                          className="rounded-lg border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL REVISI TRANSAKSI INDIVIDU (KHUSUS ADMIN) */}
+      {editingEntry && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-[#6B1A82]">
+                  Revisi Transaksi Stok
+                </h3>
+                <p className="text-xs font-semibold text-slate-600">
+                  {editingEntry.kategori} · {getGroupLabel(editingEntry.group)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEntry(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitEditEntry} className="mt-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Jumlah Masuk
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={editEntryMasuk}
+                    onChange={(e) => setEditEntryMasuk(e.target.value)}
+                    className="min-h-[42px] w-full rounded-xl border border-emerald-300 bg-emerald-50/40 px-3 text-sm font-extrabold text-emerald-800 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Jumlah Keluar
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={editEntryKeluar}
+                    onChange={(e) => setEditEntryKeluar(e.target.value)}
+                    className="min-h-[42px] w-full rounded-xl border border-red-300 bg-red-50/40 px-3 text-sm font-extrabold text-red-800 focus:border-red-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {(() => {
+                const oldNet =
+                  (Number(editingEntry.stock) || 0) -
+                  (Number(editingEntry.jumlah) || 0);
+                const newNet =
+                  Math.max(0, Math.floor(Number(editEntryMasuk) || 0)) -
+                  Math.max(0, Math.floor(Number(editEntryKeluar) || 0));
+                const delta = newNet - oldNet;
+                return (
+                  <div className="rounded-xl border border-[#E9D5F2] bg-[#FAF6FC] px-3 py-2 text-xs text-slate-700">
+                    Dampak ke sisa stok:{' '}
+                    {delta === 0 ? (
+                      <strong>Tidak berubah</strong>
+                    ) : delta > 0 ? (
+                      <strong className="text-emerald-700">
+                        +{delta} dari sebelumnya
+                      </strong>
+                    ) : (
+                      <strong className="text-red-700">
+                        {delta} dari sebelumnya
+                      </strong>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Tanggal Transaksi
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={editEntryDate}
+                  onChange={(e) => setEditEntryDate(e.target.value)}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold focus:border-[#8A22A7] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Nama PJ / Admin
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editEntryPJ}
+                  onChange={(e) => setEditEntryPJ(e.target.value)}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold focus:border-[#8A22A7] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Keterangan
+                </label>
+                <input
+                  type="text"
+                  value={editEntryNote}
+                  onChange={(e) => setEditEntryNote(e.target.value)}
+                  placeholder="Contoh: Revisi salah input jumlah"
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm focus:border-[#8A22A7] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEntryEdit}
+                  className="rounded-xl bg-[#8A22A7] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#701B88] disabled:opacity-60"
+                >
+                  {savingEntryEdit ? 'Menyimpan...' : 'SIMPAN REVISI'}
                 </button>
               </div>
             </form>
